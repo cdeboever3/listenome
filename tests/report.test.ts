@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { analyze } from '../src/analytics/report.ts'
-import type { Coverage, Duration, Library, Observation, Query } from '../src/domain/model.ts'
+import type { CanonicalEvent, Coverage, Duration, History, Query } from '../src/domain/model.ts'
 
 const listen = (ms: number): Duration => ({ kind: 'observed', ms })
 const unknown: Duration = { kind: 'unknown' }
@@ -11,19 +11,24 @@ function event(
   at: string,
   trackId: string | null,
   duration = listen(1000),
-  accountId = 'spotify',
-): Observation {
-  const common = {
-    id: `${accountId}-${at}-${trackId}`,
+  support: Partial<
+    Pick<CanonicalEvent, 'listenerId' | 'accountIds' | 'observationIds' | 'qualifies' | 'evidence'>
+  > = {},
+): CanonicalEvent {
+  const id = `${support.accountIds?.join('-') ?? 'spotify'}-${at}-${trackId}`
+  return {
+    id,
     atMs: Date.parse(at),
     trackId,
     duration,
-    accountId,
-    importId: accountId,
+    accountIds: ['spotify'],
+    listenerId: 'one',
+    observationIds: [`raw-${id}`],
+    qualifies: true,
+    completion: duration.kind === 'unknown' ? 'unknown' : 'assumed',
+    evidence: [],
+    ...support,
   }
-  if (accountId === 'lastfm')
-    return { ...common, kind: 'scrobble', precision: 'minute', timestamp: 'reported' }
-  return { ...common, kind: 'playback', precision: 'second', timestamp: 'end' }
 }
 
 function coverage(
@@ -37,7 +42,6 @@ function coverage(
 
 const query: Query = {
   listenerId: 'one',
-  accountId: 'spotify',
   timeZone: 'UTC',
   startDate: '2024-01-01',
   endDate: '2024-05-01',
@@ -46,7 +50,7 @@ const query: Query = {
   artistId: null,
 }
 
-const fixture: Library = {
+const fixture: History = {
   listeners: [
     { id: 'one', name: 'One', timeZone: 'UTC' },
     { id: 'two', name: 'Two', timeZone: 'UTC' },
@@ -81,25 +85,29 @@ const fixture: Library = {
   ],
   coverage: [
     coverage('2024-01-15', '2024-03-01'),
-    coverage('2024-01-01', '2024-01-20'),
+    coverage('2024-01-01', '2024-01-20', 'observed', 'lastfm'),
     coverage('2024-03-02', '2024-03-04'),
     coverage('2024-03-04', '2024-03-05'),
     coverage('2024-04-01', '2024-05-01', 'uncertain'),
-    coverage('2024-01-01', '2024-05-01', 'observed', 'lastfm'),
     coverage('2024-01-01', '2024-05-01', 'observed', 'other'),
   ],
-  observations: [
+  events: [
     event('2024-03-04T00:00:00Z', 'a2', listen(0)),
     event('2024-01-06T00:00:00Z', 'b1', unknown),
     event('2024-01-05T00:00:00Z', 'a1', estimated),
     event('2024-01-03T00:00:00Z', 'b1', listen(180_000)),
-    event('2024-01-01T00:00:00Z', 'a1', listen(120_000)),
+    event('2024-01-01T00:00:00Z', 'a1', listen(120_000), {
+      accountIds: ['spotify', 'lastfm'],
+      observationIds: ['linked-playback', 'linked-repeat', 'linked-scrobble'],
+      evidence: ['repeat', 'cross-start'],
+    }),
     event('2024-01-02T00:00:00Z', 'a2', listen(60_000)),
     event('2024-01-04T00:00:00Z', null, listen(30_000)),
     event('2024-03-02T00:00:00Z', 'missing', listen(15_000)),
-    event('2024-02-05T00:00:00Z', 'b1', estimated, 'lastfm'),
-    event('2024-02-06T00:00:00Z', 'b1', unknown, 'lastfm'),
-    event('2024-04-01T00:00:00Z', 'a1', listen(60_000), 'other'),
+    event('2024-02-05T00:00:00Z', 'b1', estimated, { accountIds: ['lastfm'] }),
+    event('2024-02-06T00:00:00Z', 'b1', unknown, { accountIds: ['lastfm'] }),
+    event('2024-03-03T00:00:00Z', 'b1', listen(3000), { qualifies: false }),
+    event('2024-04-01T00:00:00Z', 'a1', listen(60_000), { listenerId: 'two', accountIds: ['other'] }),
   ],
   rules: [],
 }
@@ -108,20 +116,24 @@ test('aggregates event count, separate unknown tracks, stable rankings, coverage
   const report = analyze(fixture, { ...query, artistId: 'a' })
   assert.deepEqual(report.months, [
     { key: '2024-01', coverage: 'observed', value: 6 },
-    { key: '2024-02', coverage: 'observed', value: 0 },
+    { key: '2024-02', coverage: 'observed', value: 2 },
     { key: '2024-03', coverage: 'partial', value: 2 },
     { key: '2024-04', coverage: 'unknown', value: null },
   ])
-  assert.equal(report.count, 8)
-  assert.equal(report.total, 8)
+  assert.equal(report.count, 10)
+  assert.equal(report.total, 10)
+  assert.equal(report.rawCount, 13)
+  assert.equal(report.nonQualifyingCount, 1)
+  assert.equal(report.observedCount, 6)
+  assert.equal(report.estimatedCount, 2)
   assert.equal(report.unknownDurationCount, 2)
   assert.equal(report.unknownTrackValue, 2)
-  assert.deepEqual(report.byCategory, { personal: 8, shared: 0, child: 0, excluded: 0 })
+  assert.deepEqual(report.byCategory, { personal: 10, shared: 0, child: 0, excluded: 0 })
   assert.deepEqual(
     report.artists.map((artist) => [artist.id, artist.value, artist.share]),
     [
-      ['a', 4, 0.5],
-      ['b', 2, 0.25],
+      ['a', 4, 0.4],
+      ['b', 4, 0.4],
     ],
   )
   assert.strictEqual(report.selected, report.artists[0])
@@ -129,7 +141,7 @@ test('aggregates event count, separate unknown tracks, stable rankings, coverage
     id: 'a',
     name: 'Baker',
     value: 4,
-    share: 0.5,
+    share: 0.4,
     series: [3, 0, 1, null],
     firstDate: '2024-01-01',
     peakMonth: { key: '2024-01', coverage: 'observed', value: 3 },
@@ -142,26 +154,28 @@ test('aggregates event count, separate unknown tracks, stable rankings, coverage
   assert.equal(analyze(fixture, { ...query, artistId: 'missing' }).selected, null)
 })
 
-test('duration sums observed milliseconds, preserving count, unknown-duration count and tie order', () => {
+test('duration sums observed and estimated milliseconds and omits unknown durations', () => {
   const report = analyze(fixture, { ...query, metric: 'duration' })
   assert.deepEqual(
     report.months.map((month) => month.value),
-    [390_000, 0, 15_000, null],
+    [480_000, 90_000, 15_000, null],
   )
-  assert.equal(report.total, 405_000)
-  assert.equal(report.count, 8)
+  assert.equal(report.total, 585_000)
+  assert.equal(report.observedMs, 405_000)
+  assert.equal(report.estimatedMs, 180_000)
+  assert.equal(report.count, 10)
   assert.equal(report.unknownDurationCount, 2)
   assert.equal(report.unknownTrackValue, 45_000)
   assert.deepEqual(
     report.artists.map((artist) => [artist.id, artist.value]),
     [
-      ['a', 180_000],
-      ['b', 180_000],
+      ['a', 270_000],
+      ['b', 270_000],
     ],
   )
   assert.deepEqual(
     report.artists.map((artist) => artist.share),
-    [180_000 / 405_000, 180_000 / 405_000],
+    [270_000 / 585_000, 270_000 / 585_000],
   )
   assert.equal(
     report.artists.reduce((value, artist) => value + artist.value, report.unknownTrackValue),
@@ -173,18 +187,20 @@ test('duration sums observed milliseconds, preserving count, unknown-duration co
   )
 })
 
-test('does not combine providers or allow a query to select an account from another listener', () => {
-  const accountQuery = { ...query, accountId: 'lastfm', artistId: 'b' }
-  const count = analyze(fixture, accountQuery)
-  assert.deepEqual(
-    count.months.map((month) => month.value),
-    [0, 2, 0, 0],
+test('unknown-only listener duration remains unavailable within confirmed coverage', () => {
+  const duration = analyze(
+    {
+      ...fixture,
+      coverage: [coverage('2024-01-01', '2024-05-01', 'observed', 'lastfm')],
+      events: [
+        event('2024-02-05T00:00:00Z', 'b1', unknown, { accountIds: ['lastfm'] }),
+        event('2024-02-06T00:00:00Z', 'b1', unknown, { accountIds: ['lastfm'] }),
+        event('2024-02-06T00:00:00Z', 'b1', listen(1000), { qualifies: false }),
+        event('2024-04-01T00:00:00Z', 'a1', listen(60_000), { listenerId: 'two', accountIds: ['other'] }),
+      ],
+    },
+    { ...query, metric: 'duration', artistId: 'b' },
   )
-  assert.deepEqual(
-    count.artists.map((artist) => artist.id),
-    ['b'],
-  )
-  const duration = analyze(fixture, { ...accountQuery, metric: 'duration' })
   assert.equal(duration.total, null)
   assert.equal(duration.count, 2)
   assert.equal(duration.unknownDurationCount, 2)
@@ -194,21 +210,23 @@ test('does not combine providers or allow a query to select an account from anot
     Array.from({ length: 4 }, () => ['observed', null]),
   )
 
-  const other = analyze(fixture, { ...query, accountId: 'other' })
+  const other = analyze(fixture, { ...query, listenerId: 'missing' })
   assert.equal(other.total, null)
   assert.equal(other.count, 0)
   assert.ok(other.months.every((month) => month.coverage === 'unknown'))
-  assert.equal(analyze(fixture, { ...query, listenerId: 'two', accountId: 'other' }).total, 1)
-  assert.equal(analyze(fixture, { ...query, accountId: 'missing' }).total, null)
+  const second = analyze(fixture, { ...query, listenerId: 'two' })
+  assert.equal(second.total, 1)
+  assert.equal(second.rawCount, 1)
+  assert.ok(second.months.every((month) => month.coverage === 'observed'))
 })
 
 test('distinguishes no observations, unknown duration, zero duration, partial coverage and unsupported query dates', () => {
   const report = analyze(
     {
       ...fixture,
-      observations: [
+      events: [
         event('2023-12-31T00:00:00Z', 'a1'),
-        event('2024-01-01T00:00:00Z', 'a2', estimated),
+        event('2024-01-01T00:00:00Z', 'a2', unknown),
         event('2024-03-03T00:00:00Z', 'b1', listen(0)),
       ],
     },
@@ -227,7 +245,7 @@ test('distinguishes no observations, unknown duration, zero duration, partial co
   assert.deepEqual(report.artists[0].peakMonth, { key: '2024-03', coverage: 'partial', value: 0 })
 
   const withoutCoverage = analyze(
-    { ...fixture, coverage: [], observations: [event('2024-04-01T00:00:00Z', 'a1')] },
+    { ...fixture, coverage: [], events: [event('2024-04-01T00:00:00Z', 'a1')] },
     query,
   )
   assert.deepEqual(
@@ -235,7 +253,7 @@ test('distinguishes no observations, unknown duration, zero duration, partial co
     ['unknown', 'unknown', 'unknown', 'partial'],
   )
   assert.equal(withoutCoverage.total, 1)
-  const empty = analyze({ ...fixture, observations: [] }, query)
+  const empty = analyze({ ...fixture, events: [] }, query)
   assert.deepEqual(
     empty.months.map((month) => month.value),
     [0, 0, 0, null],
@@ -248,9 +266,47 @@ test('distinguishes no observations, unknown duration, zero duration, partial co
   assert.deepEqual(analyze(fixture, { ...query, startDate: query.endDate }).months, [])
 })
 
+test('attributes linked events once from any supporting account and retains distinct canonical events', () => {
+  const at = '2024-01-06T00:00:00Z'
+  const history: History = {
+    ...fixture,
+    events: [
+      event('2024-01-01T00:00:00Z', 'a1', listen(120_000), {
+        accountIds: ['spotify', 'lastfm'],
+        observationIds: ['linked-playback', 'linked-scrobble'],
+        evidence: ['cross-start'],
+      }),
+      event(at, 'b1', listen(30_000)),
+      event(at, 'b1', estimated, { accountIds: ['lastfm'] }),
+      event('2024-04-01T00:00:00Z', 'a1', listen(2000), { qualifies: false }),
+    ],
+    rules: [
+      { id: 'spotify', listenerId: 'one', priority: 1, accountId: 'spotify', category: 'personal' },
+      { id: 'lastfm', listenerId: 'one', priority: 2, accountId: 'lastfm', category: 'shared' },
+    ],
+  }
+  const complete = analyze(history, { ...query, metric: 'duration' })
+  const personal = analyze(history, { ...query, metric: 'duration', view: 'personal' })
+  assert.deepEqual(complete.byCategory, { personal: 1, shared: 2, child: 0, excluded: 0 })
+  assert.deepEqual(personal.byCategory, complete.byCategory)
+  assert.equal(complete.count, 3)
+  assert.equal(personal.count, 1)
+  assert.equal(complete.rawCount, 5)
+  assert.equal(personal.rawCount, 5)
+  assert.equal(complete.nonQualifyingCount, 1)
+  assert.equal(personal.nonQualifyingCount, 1)
+  assert.equal(complete.months.at(-1)?.coverage, 'partial')
+  assert.equal(complete.total, 240_000)
+  assert.equal(personal.total, 30_000)
+  assert.equal(personal.observedMs, 30_000)
+  assert.equal(personal.observedCount, 1)
+  assert.equal(personal.estimatedMs, 0)
+  assert.equal(personal.estimatedCount, 0)
+})
+
 test('uses priority, specificity, stable rule IDs, local times and all scopes without changing events', () => {
   const at = (localTimeZ: string, trackId = 'a1') => event(`2024-01-${localTimeZ}Z`, trackId)
-  const observations = [
+  const events = [
     at('07T07:59:00'), // Saturday near midnight, before the rule's local start date.
     at('07T08:00:00'), // Sunday midnight. Excluded by the higher-priority rule.
     at('07T09:00:00'), // Sunday 01:00. The higher-priority window has ended.
@@ -274,9 +330,9 @@ test('uses priority, specificity, stable rule IDs, local times and all scopes wi
     weekdays: [0],
     minutes: [1320, 120] as const,
   }
-  const library: Library = {
+  const library: History = {
     ...fixture,
-    observations,
+    events,
     rules: [
       { ...scoped, id: 'z-tie', category: 'shared' },
       { id: '0-general', priority: 2, listenerId: 'one', trackId: 'a1', category: 'personal' },
@@ -315,9 +371,9 @@ test('uses priority, specificity, stable rule IDs, local times and all scopes wi
 })
 
 test('prefers narrower entity scope when priority and condition count are equal', () => {
-  const library: Library = {
+  const library: History = {
     ...fixture,
-    observations: [event('2024-01-01T00:00:00Z', 'a1'), event('2024-01-02T00:00:00Z', 'a2')],
+    events: [event('2024-01-01T00:00:00Z', 'a1'), event('2024-01-02T00:00:00Z', 'a2')],
     rules: [
       { id: 'a-artist', priority: 1, listenerId: 'one', artistId: 'a', category: 'excluded' },
       { id: 'b-album', priority: 1, listenerId: 'one', albumId: 'album-a', category: 'shared' },
@@ -331,7 +387,7 @@ test('uses local date/month boundaries rather than UTC date and measures clipped
   const library = {
     ...fixture,
     coverage: [coverage('2024-02-01T07:00:00Z', '2024-02-02T08:00:00Z')],
-    observations: [
+    events: [
       event('2024-02-01T07:59:59Z', 'a2'),
       event('2024-02-01T08:00:00Z', 'a1'),
       event('2024-02-02T07:59:59Z', 'a1'),
@@ -354,10 +410,10 @@ test('uses local date/month boundaries rather than UTC date and measures clipped
 })
 
 test('spring DST day covers 23 hours and rules use the actual local clock', () => {
-  const library: Library = {
+  const library: History = {
     ...fixture,
     coverage: [coverage('2024-03-10T08:00:00Z', '2024-03-11T07:00:00Z')],
-    observations: [
+    events: [
       event('2024-03-10T07:59:59Z', 'a1'),
       event('2024-03-10T08:00:00Z', 'a1'),
       event('2024-03-10T09:59:59Z', 'a1'),
@@ -379,10 +435,10 @@ test('spring DST day covers 23 hours and rules use the actual local clock', () =
 })
 
 test('fall DST repeats the same local rule window across 25 hours of coverage', () => {
-  const library: Library = {
+  const library: History = {
     ...fixture,
     coverage: [coverage('2024-11-03T07:00:00Z', '2024-11-04T08:00:00Z')],
-    observations: [
+    events: [
       event('2024-11-03T08:30:00Z', 'a1'),
       event('2024-11-03T09:30:00Z', 'a1'),
       event('2024-11-04T07:59:59Z', 'a1'),

@@ -4,7 +4,7 @@ Build **Listenome**, a private-by-default music-history explorer that helps peop
 
 ## Current state
 
-M1 is implemented locally on the foundation branch. The [README](README.md) contains the runnable commands and [roadmap](docs/roadmap.md) separates delivered work from future plans. The app is synthetic-only. The [read-only survey and proposed ingestion](docs/imports.md) describe private reference formats. Design review and explicit authorization are required before implementing local ingestion. A separate exploratory prototype used synthetic monthly data, vanilla JavaScript, and custom SVG charts; it is a design reference, not the implementation to port. An older Python Dash proof of concept supplied useful analytical ideas, but no source or visual assets need to be reused. Do not assume either project is available locally.
+M2 implements unified local listening histories. The [README](README.md) covers setup, [import findings](docs/imports.md) document results and [roadmap](docs/roadmap.md) separates delivered work from future proposals. M1 remains the accepted foundation. Both Archive and Atlas use canonical events. Preserve the synthetic-only startup and explicit loopback file picker. The owner authorized local processing only. No deployment, sharing, external enrichment or further milestone is authorized.
 
 - [Product](docs/product.md): intended users, workflows, feature scope and non-goals.
 - [Architecture](docs/architecture.md): technical choices, proposed contracts and data semantics.
@@ -23,7 +23,7 @@ Update the Current state section or link to an appropriate status document after
 - Calculate summaries from canonical analytics modules, not independently inside visualization components. Maintain deterministic fixtures and documented metrics, including treatment of missing values, ties, timezone and denominator.
 - Prefer a few well-integrated visualizations to a crowded dashboard. Keep chart components aligned to design tokens and shared query state; do not hardcode fake numbers in interactive views.
 - Explain concrete requirements and tradeoffs before adding a major dependency, charting library, database, service, web worker or new backend. Use ECharts as a candidate analytical workhorse and introduce D3/Visx only for a demonstrated custom visualization need. Do not install multiple overlapping libraries speculatively.
-- Synthetic data only until real-data ingestion and permissions are explicitly authorized. Use fictional personas; no actual household history, credentials, exported IP addresses, or private records in tracked files or demo builds. Do not introduce external tracking, analytics, live APIs or LLM calls as incidental dependencies.
+- Keep raw exports read-only in the sibling `../listenome-data/` and all mappings, ledgers and snapshots in `../listenome-private/`. Report aggregates only. Use synthetic data for tests, screenshots and demo builds. Use fictional personas; no actual household history, credentials, exported IP addresses, or private records in tracked files or demo builds. Do not introduce external tracking, analytics, live APIs or LLM calls as incidental dependencies.
 
 ## Git workflow and milestone delivery
 
@@ -39,6 +39,9 @@ Use the pinned Node/npm versions and lockfile. The project scripts are listed be
 | Command | Purpose |
 | --- | --- |
 | `npm ci` | Reproduce installed dependencies. |
+| `npm run map` | Prepare or validate the private account mapping. |
+| `npm run import` | Rebuild private ledgers and browser projection from approved files. |
+| `npm run benchmark` | Check the local private import against a production build without recording images. |
 | `npm run dev` | Run local development server. |
 | `npm run typecheck` | Strict TypeScript verification. |
 | `npm run lint` | Static checks. |

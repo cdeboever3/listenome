@@ -1,3 +1,4 @@
+import { useDirectory } from './Directory.tsx'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import type { RankedArtist } from '../domain/report.ts'
 import { amount, month, percent } from '../app/format.ts'
@@ -30,6 +31,7 @@ export function Rankings({
   expand,
   units,
 }: ChartProps & { expanded: boolean }) {
+  const { page, tools } = useDirectory(report.artists)
   return (
     <section className="rankings" id="rankings">
       <div className="section-title">
@@ -42,22 +44,25 @@ export function Rankings({
               </>
             ) : (
               <>
-                View all {report.artists.length} <ArrowDown />
+                Browse {report.artists.length} <ArrowDown />
               </>
             )}
           </button>
         )}
       </div>
-      {report.artists.slice(0, expanded ? undefined : 8).map((row, i) => (
+      {expanded && tools}
+      {(expanded ? page : report.artists.slice(0, 8)).map((row) => (
         <button
           className="rank"
           key={row.id}
           onClick={() => select(row.id)}
           aria-pressed={row === report.selected}
         >
-          <small>{String(i + 1).padStart(2, '0')}</small>
+          <small>{String(report.artists.indexOf(row) + 1).padStart(2, '0')}</small>
           <i style={{ background: color(row.id) }} />
-          <strong>{row.name}</strong>
+          <strong className="clamp" title={row.name}>
+            {row.name}
+          </strong>
           <Sparkline row={row} color={color(row.id)} />
           <span>
             {amount(row.value, metric)} <span className="sr">{units}</span>
@@ -111,7 +116,7 @@ function Sleeve({ artist, hue }: { artist: RankedArtist; hue: string }) {
           style={{ mixBlendMode: 'overlay' }}
         />
         <text x="12" y="23" fill="#fff9ea" fontFamily="Newsreader" fontSize="17" fontStyle="italic">
-          {artist.name}
+          {artist.name.length > 19 ? artist.name.slice(0, 18) + '…' : artist.name}
         </text>
       </svg>
     </div>
@@ -134,7 +139,9 @@ export function Spotlight({ report, metric, units, color, clear }: ChartProps & 
       <div className="feature">
         <Sleeve artist={artist} hue={color(artist.id)} />
         <div className="artist-summary">
-          <h3>{artist.name}</h3>
+          <h3 className="clamp" title={artist.name}>
+            {artist.name}
+          </h3>
           <p>
             {amount(artist.value, metric)} {units} <span>·</span> {percent(artist.share)} of total
           </p>

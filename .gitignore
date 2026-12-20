@@ -16,3 +16,8 @@ raw/
 endsong*.json
 StreamingHistory*.json
 Streaming_History*.json
+listenome-private/
+*.listenome.gz
+*.ndjson.gz
+accounts.json
+diagnostics.json

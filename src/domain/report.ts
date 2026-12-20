@@ -28,7 +28,13 @@ export interface Report {
   selected: RankedArtist | null
   total: number | null
   count: number
+  observedMs: number
+  estimatedMs: number
+  observedCount: number
+  estimatedCount: number
   unknownDurationCount: number
   unknownTrackValue: number
-  byCategory: Record<Category, number> // event counts before view filtering
+  nonQualifyingCount: number // canonical events before view filtering
+  rawCount: number // supporting observations before qualification and view filtering
+  byCategory: Record<Category, number> // qualifying event counts before view filtering
 }

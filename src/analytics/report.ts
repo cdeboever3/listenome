@@ -1,4 +1,4 @@
-import type { Artist, Category, Library, Query, Rule, Track } from '../domain/model.ts'
+import type { Artist, CanonicalEvent, Category, History, Query, Rule, Track } from '../domain/model.ts'
 import type { CoverageStatus, Month, RankedArtist, RankedTrack, Report } from '../domain/report.ts'
 import { civilTime, DAY_MS, offsetIntervals, parseCivilDate, utcIntervals } from './calendar.ts'
 import type { Interval } from './calendar.ts'
@@ -6,7 +6,7 @@ import type { Interval } from './calendar.ts'
 interface MonthlyTotals {
   month: Month
   count: number
-  observedDurationCount: number
+  knownDurationCount: number
   value: number
 }
 
@@ -27,11 +27,11 @@ function byRank(left: { id: string; value: number }, right: { id: string; value:
   return right.value - left.value || compareIds(left.id, right.id)
 }
 
-function mergeCoverage(library: Library, accountId: string): Interval[] {
-  const sorted = library.coverage
+function mergeCoverage(history: History, accountIds: ReadonlySet<string>): Interval[] {
+  const sorted = history.coverage
     .filter(
       (interval) =>
-        interval.accountId === accountId &&
+        accountIds.has(interval.accountId) &&
         interval.status === 'observed' &&
         interval.startMs < interval.endMs,
     )
@@ -62,13 +62,9 @@ function coverageStatus(windows: Interval[], observed: Interval[]): CoverageStat
   return 'unknown'
 }
 
-function compileRules(library: Library, query: Query) {
-  return library.rules
-    .filter(
-      (rule) =>
-        rule.listenerId === query.listenerId &&
-        (rule.accountId === undefined || rule.accountId === query.accountId),
-    )
+function compileRules(history: History, listenerId: string) {
+  return history.rules
+    .filter((rule) => rule.listenerId === listenerId)
     .map((rule) => ({
       rule,
       startMs: rule.startDate === undefined ? -Infinity : parseCivilDate(rule.startDate),
@@ -94,10 +90,21 @@ function compileRules(library: Library, query: Query) {
     )
 }
 
-function matchesRule(rule: Rule, trackId: string | null, track: Track | undefined, date: Date): boolean {
-  if (rule.trackId !== undefined && rule.trackId !== trackId) return false
-  if (rule.albumId !== undefined && rule.albumId !== track?.albumId) return false
-  if (rule.artistId !== undefined && rule.artistId !== track?.artistId) return false
+function matchesRule(rule: Rule, event: CanonicalEvent, tracks: Map<string, Track>, date: Date): boolean {
+  if (rule.accountId !== undefined && !event.accountIds.includes(rule.accountId)) return false
+  if (rule.trackId || rule.albumId || rule.artistId) {
+    // A corroborating source may point at a different edition. Match one complete
+    // entity scope at a time, then assign the event exactly once.
+    const applies = (id: string | null) => {
+      const track = id ? tracks.get(id) : undefined
+      return (
+        (!rule.trackId || rule.trackId === id) &&
+        (!rule.albumId || rule.albumId === track?.albumId) &&
+        (!rule.artistId || rule.artistId === track?.artistId)
+      )
+    }
+    if (!applies(event.trackId) && !event.alternateTrackIds?.some(applies)) return false
+  }
   if (rule.weekdays !== undefined && !rule.weekdays.includes(date.getUTCDay())) return false
   if (rule.minutes === undefined) return true
 
@@ -109,13 +116,13 @@ function matchesRule(rule: Rule, trackId: string | null, track: Track | undefine
 
 function attribution(
   rules: ReturnType<typeof compileRules>,
-  trackId: string | null,
-  track: Track | undefined,
+  event: CanonicalEvent,
+  tracks: Map<string, Track>,
   date: Date,
 ): Category {
   const ms = date.getTime()
   for (const { rule, startMs, endMs } of rules) {
-    if (ms >= startMs && ms < endMs && matchesRule(rule, trackId, track, date)) return rule.category
+    if (ms >= startMs && ms < endMs && matchesRule(rule, event, tracks, date)) return rule.category
   }
   return 'personal'
 }
@@ -142,15 +149,21 @@ function rankArtist(totals: ArtistTotals, months: Month[], total: number | null)
   }
 }
 
-export function analyze(library: Library, query: Query): Report {
+export function analyze(history: History, query: Query): Report {
   const result: Report = {
     months: [],
     artists: [],
     selected: null,
     total: null,
     count: 0,
+    observedMs: 0,
+    estimatedMs: 0,
+    observedCount: 0,
+    estimatedCount: 0,
     unknownDurationCount: 0,
     unknownTrackValue: 0,
+    nonQualifyingCount: 0,
+    rawCount: 0,
     byCategory: { personal: 0, shared: 0, child: 0, excluded: 0 },
   }
   const startMs = parseCivilDate(query.startDate)
@@ -158,11 +171,13 @@ export function analyze(library: Library, query: Query): Report {
   if (!(startMs < endMs)) return result
 
   const start = new Date(startMs)
-  const account = library.accounts.find(
-    (item) => item.id === query.accountId && item.listenerId === query.listenerId,
+  const hasListener = history.listeners.some((listener) => listener.id === query.listenerId)
+  const accountIds = new Set(
+    history.accounts
+      .filter((account) => account.listenerId === query.listenerId)
+      .map((account) => account.id),
   )
-  const hasSource = Boolean(account && library.listeners.some((listener) => listener.id === query.listenerId))
-  const observed = hasSource ? mergeCoverage(library, query.accountId) : []
+  const observed = hasListener ? mergeCoverage(history, accountIds) : []
   const sourceStart = startMs - DAY_MS
   const sourceEnd = endMs + DAY_MS
   const offsets = offsetIntervals(sourceStart, sourceEnd, query.timeZone)
@@ -176,22 +191,22 @@ export function analyze(library: Library, query: Query): Report {
     const monthEnd = Math.min(cursor.getTime(), endMs)
     const coverage = coverageStatus(utcIntervals(monthStart, monthEnd, offsets), observed)
     const month = { key, coverage, value: null }
-    buckets.push({ month, count: 0, observedDurationCount: 0, value: 0 })
+    buckets.push({ month, count: 0, knownDurationCount: 0, value: 0 })
     result.months.push(month)
   }
-  if (!hasSource) return result
+  if (!hasListener) return result
 
-  const tracks = new Map(library.tracks.map((track) => [track.id, track]))
-  const artists = new Map(library.artists.map((artist) => [artist.id, artist]))
-  const albumNames = new Map(library.albums.map((album) => [album.id, album.name]))
+  const tracks = new Map(history.tracks.map((track) => [track.id, track]))
+  const artists = new Map(history.artists.map((artist) => [artist.id, artist]))
+  const albumNames = new Map(history.albums.map((album) => [album.id, album.name]))
   const artistTotals = new Map<string, ArtistTotals>()
-  const rules = compileRules(library, query)
-  let sourceHasDuration = false
+  const rules = compileRules(history, query.listenerId)
+  let listenerHasDuration = false
 
-  for (const event of library.observations) {
-    if (event.accountId !== query.accountId) continue
-    const duration = event.duration.kind === 'observed' ? event.duration.ms : null
-    if (duration !== null) sourceHasDuration = true
+  for (const event of history.events) {
+    if (event.listenerId !== query.listenerId) continue
+    const duration = event.duration.kind === 'unknown' ? null : event.duration.ms
+    if (event.qualifies && duration !== null) listenerHasDuration = true
     if (event.atMs < sourceStart || event.atMs >= sourceEnd) continue
     const localMs = civilTime(event.atMs, offsets)
     if (localMs < startMs || localMs >= endMs) continue
@@ -201,15 +216,29 @@ export function analyze(library: Library, query: Query): Report {
       (local.getUTCFullYear() - start.getUTCFullYear()) * 12 + local.getUTCMonth() - start.getUTCMonth()
     const bucket = buckets[monthIndex]
     if (bucket.month.coverage === 'unknown') bucket.month.coverage = 'partial'
+    result.rawCount += event.observationIds.length
+    if (!event.qualifies) {
+      result.nonQualifyingCount++
+      continue
+    }
     const track = event.trackId === null ? undefined : tracks.get(event.trackId)
-    const category = attribution(rules, event.trackId, track, local)
+    const category = attribution(rules, event, tracks, local)
     result.byCategory[category]++
     if (query.view === 'personal' && category !== 'personal') continue
 
     result.count++
     bucket.count++
-    if (duration === null) result.unknownDurationCount++
-    else bucket.observedDurationCount++
+    if (event.duration.kind === 'unknown') result.unknownDurationCount++
+    else {
+      bucket.knownDurationCount++
+      if (event.duration.kind === 'observed') {
+        result.observedCount++
+        result.observedMs += event.duration.ms
+      } else {
+        result.estimatedCount++
+        result.estimatedMs += event.duration.ms
+      }
+    }
     const value = query.metric === 'count' ? 1 : duration
     if (value !== null) bucket.value += value
 
@@ -246,7 +275,7 @@ export function analyze(library: Library, query: Query): Report {
     if (bucket.month.coverage === 'unknown') continue
     if (
       query.metric === 'duration' &&
-      (!sourceHasDuration || (bucket.count > 0 && bucket.observedDurationCount === 0))
+      (!listenerHasDuration || (bucket.count > 0 && bucket.knownDurationCount === 0))
     )
       continue
     bucket.month.value = bucket.value

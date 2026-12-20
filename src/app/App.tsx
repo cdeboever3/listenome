@@ -6,7 +6,7 @@ import {
   Clock3,
   Disc3,
   GalleryVerticalEnd,
-  Layers,
+  FolderOpen,
   Music2,
   PanelsTopLeft,
   UserRound,
@@ -15,11 +15,12 @@ import {
 } from 'lucide-react'
 import { analyze } from '../analytics/report.ts'
 import { Matrix, Timeline } from '../charts/Timeline.tsx'
+import { Quality } from '../components/Quality.tsx'
 import { Dates } from '../components/Dates.tsx'
 import { Rankings, Spotlight } from '../components/Artists.tsx'
-import type { Library, Query } from '../domain/model.ts'
-import { amount, count, month, palette, sources, unit } from './format.ts'
-import { initialQuery, periods, updateQuery } from './query.ts'
+import type { History, Query } from '../domain/model.ts'
+import { amount, count, month, palette, unit } from './format.ts'
+import { initialQuery, range, updateQuery } from './query.ts'
 
 type Option = readonly [string, string]
 function Choice({
@@ -56,23 +57,45 @@ function Choice({
   )
 }
 
-export function App({ data }: { data: Library }) {
+interface Props {
+  data: History
+  privateData: boolean
+  status: string
+  open?: (file?: File) => void
+  reset: () => void
+  atlas: boolean
+  setAtlas: (value: boolean) => void
+}
+export function App({ data, privateData, status, open, reset, atlas, setAtlas }: Props) {
   const [query, setQuery] = useState(() => initialQuery(data))
   const dialog = useRef<HTMLDialogElement>(null)
-  const [atlas, setAtlas] = useState(false)
   const [history, setHistory] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const change = (changes: Partial<Query>) => setQuery((q) => updateQuery(data, q, changes))
   const people = data.listeners
   const listener = people.find((p) => p.id === query.listenerId)!
-  const accounts = data.accounts.filter((a) => a.listenerId === listener.id)
-  const provider = accounts.find((a) => a.id === query.accountId)!.provider
-  const units = unit(query.metric, provider)
-  const color = useMemo(() => palette(data.artists.map((a) => a.id)), [data])
-  const report = useMemo(() => analyze(data, query), [data, query])
+  const limits = useMemo(() => range(data, listener.id), [data, listener.id])
+  const { periods } = limits
+  const units = unit(query.metric)
+  const color = useMemo(() => {
+    // Imported catalog order follows lifetime play rank per listener, independent of filters.
+    const ids = privateData
+      ? data.artists.filter((a) => a.ownerId === listener.id).map((a) => a.id)
+      : data.artists.map((a) => a.id)
+    return palette(ids)
+  }, [data, privateData, listener.id])
+  const { listenerId, timeZone, startDate, endDate, metric, view, artistId } = query
+  // Focusing an artist should never rescan the listener's full history.
+  const totals = useMemo(
+    () => analyze(data, { listenerId, timeZone, startDate, endDate, metric, view, artistId: null }),
+    [data, listenerId, timeZone, startDate, endDate, metric, view],
+  )
+  const report = useMemo(
+    () => ({ ...totals, selected: totals.artists.find((a) => a.id === artistId) ?? null }),
+    [totals, artistId],
+  )
   const { months, byCategory } = report
-  const gaps = months.filter((m) => m.coverage === 'unknown').length
-  const partial = months.filter((m) => m.coverage === 'partial').length
+  const filterKey = [listenerId, startDate, endDate, metric, view].join('/')
   const select = (id: string) => change({ artistId: query.artistId === id ? null : id })
   const clear = () => change({ artistId: null })
   const showAll = () => {
@@ -93,7 +116,7 @@ export function App({ data }: { data: Library }) {
       </button>
     </nav>
   )
-  const preset = query.endDate === '2026-01-01' && periods.some(([start]) => start === query.startDate)
+  const preset = query.endDate === limits.endDate && periods.some(([start]) => start === query.startDate)
   const controls = (
     <div className="controls">
       <Choice
@@ -106,18 +129,10 @@ export function App({ data }: { data: Library }) {
         value={preset ? query.startDate : 'active'}
         onChange={(startDate) => {
           if (startDate === 'custom' || startDate === 'active') dialog.current?.showModal()
-          else change({ startDate, endDate: '2026-01-01', artistId: null })
+          else change({ startDate, endDate: limits.endDate, artistId: null })
         }}
       >
         <CalendarDays />
-      </Choice>
-      <Choice
-        label="Source"
-        options={accounts.map((a) => [a.id, sources[a.provider]])}
-        value={query.accountId}
-        onChange={(accountId) => change({ accountId })}
-      >
-        <Layers />
       </Choice>
       <Choice
         label="Attribution"
@@ -133,17 +148,34 @@ export function App({ data }: { data: Library }) {
       <div className="switch metric" role="group" aria-label="Listening metric">
         <button aria-pressed={query.metric === 'count'} onClick={() => change({ metric: 'count' })}>
           <Music2 />
-          {provider === 'spotify' ? 'Plays' : 'Scrobbles'}
+          Plays
         </button>
-        <button
-          aria-pressed={query.metric === 'duration'}
-          disabled={provider === 'lastfm'}
-          onClick={() => change({ metric: 'duration' })}
-        >
+        <button aria-pressed={query.metric === 'duration'} onClick={() => change({ metric: 'duration' })}>
           <Clock3 />
           Hours
         </button>
       </div>
+      {open &&
+        (privateData ? (
+          <button className="choice open" onClick={reset}>
+            <FolderOpen />
+            Use demo
+          </button>
+        ) : (
+          <label className="choice open">
+            <FolderOpen />
+            Open history
+            <input
+              type="file"
+              aria-label="Open local history"
+              accept=".gz"
+              onChange={(e) => {
+                open(e.currentTarget.files?.[0])
+                e.currentTarget.value = ''
+              }}
+            />
+          </label>
+        ))}
     </div>
   )
   const spotlight = <Spotlight {...shared} clear={clear} />
@@ -152,6 +184,8 @@ export function App({ data }: { data: Library }) {
       <Dates
         key={query.startDate + query.endDate}
         dialog={dialog}
+        min={limits.from}
+        max={limits.through}
         from={from}
         through={through!}
         apply={(startDate, endDate) => change({ startDate, endDate, artistId: null })}
@@ -226,32 +260,37 @@ export function App({ data }: { data: Library }) {
                     {through !== from && ' – ' + month(through)}
                   </span>
                 )}
-                <span className="synthetic">Synthetic data</span>
               </div>
             </div>
             {!atlas && controls}
           </div>
-          {provider === 'lastfm' && (
-            <p className="notice">Last.fm scrobbles have no observed duration. Hours are unavailable.</p>
-          )}
-          {(gaps > 0 || partial > 0) && (
-            <p className="notice">
-              Incomplete coverage · {gaps} missing months (gaps) · {partial} partial months. Underlines mark
-              partial periods. Totals include recorded activity only.
+          {status && (
+            <p className="notice" role="status">
+              {status}
             </p>
           )}
+          <Quality
+            report={report}
+            query={query}
+            privateData={privateData}
+            stats={data.diagnostics?.[listenerId]}
+          />
           {!report.artists.length ? (
             <p className="empty">
-              {report.total === null ? 'No coverage for this period.' : 'No identified artists in this view.'}
+              {report.count > 0 && metric === 'duration' && report.total === null
+                ? 'No reliable listening time for this period. Select Plays to explore it.'
+                : report.total === null
+                  ? 'No coverage for this period.'
+                  : 'No identified artists in this view.'}
             </p>
           ) : (
             <>
               {(atlas || matrix) && spotlight}
               {matrix ? (
-                <Matrix {...shared} key={query.accountId + query.startDate + query.endDate} />
+                <Matrix {...shared} key={filterKey} />
               ) : (
                 <>
-                  <Timeline {...shared} key={query.accountId + query.startDate + query.endDate} />
+                  <Timeline {...shared} key={filterKey} />
                   {report.selected && (
                     <div className="selection">
                       <button onClick={clear}>
@@ -261,7 +300,12 @@ export function App({ data }: { data: Library }) {
                     </div>
                   )}
                   <div className="details">
-                    <Rankings {...shared} expanded={expanded} expand={() => setExpanded(!expanded)} />
+                    <Rankings
+                      key={filterKey}
+                      {...shared}
+                      expanded={expanded}
+                      expand={() => setExpanded(!expanded)}
+                    />
                     {!atlas && spotlight}
                   </div>
                 </>
@@ -270,8 +314,8 @@ export function App({ data }: { data: Library }) {
           )}
           <footer>
             <div>
-              <Disc3 /> {sources[provider]} · {listener.timeZone} ·{' '}
-              {accounts.length > 1 ? 'Overlapping sources shown separately' : 'One source'}
+              <Disc3 /> {listener.timeZone} ·{' '}
+              {privateData ? 'Private, on this device' : 'Fictional listening history'}
             </div>
             <div>
               {query.view === 'personal' ? 'Filtered out' : 'Included'} (events) · {count(byCategory.child)}{' '}
@@ -281,7 +325,7 @@ export function App({ data }: { data: Library }) {
               {amount(report.unknownTrackValue, query.metric)} {units} with unknown tracks
               {query.metric === 'duration' &&
                 report.unknownDurationCount > 0 &&
-                ` · ${count(report.unknownDurationCount)} missing durations omitted`}
+                ` · ${count(report.unknownDurationCount)} unknown durations omitted`}
             </div>
           </footer>
         </main>

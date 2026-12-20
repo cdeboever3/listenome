@@ -5,10 +5,11 @@ import { analyze } from '../src/analytics/report.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
 import { initialQuery, updateQuery } from '../src/app/query.ts'
 
-const library = generateLibrary()
+import { reconcile } from '../src/analytics/reconcile.ts'
+const library = reconcile(generateLibrary()).history
 const initial = initialQuery(library)
 
-test('source change resets incompatible metric and selection, preserving range and attribution', () => {
+test('listener change clears selection and preserves metric, custom range and attribution', () => {
   const state = {
     ...initial,
     metric: 'duration',
@@ -17,12 +18,12 @@ test('source change resets incompatible metric and selection, preserving range a
     startDate: '2021-01-01',
   } as const
   const switched = updateQuery(library, state, { listenerId: 'inez-marsh' })
-  assert.equal(switched.metric, 'count')
+  assert.equal(switched.metric, 'duration')
   assert.equal(switched.artistId, null)
   assert.equal(switched.timeZone, 'America/New_York')
   assert.equal(switched.startDate, state.startDate)
   assert.equal(switched.view, state.view)
-  assert.equal(switched.accountId, 'inez-marsh-lastfm')
+  assert.ok(!('accountId' in switched))
 })
 
 test('lower-ranked artist focus preserves monthly totals including Other and missing tracks', () => {
@@ -47,7 +48,7 @@ test('smoothing, stream gaps and narrow matrix bins respect unknown months', () 
   const values = [0, 3, null, 10]
   assert.deepEqual(smooth(values, 1), [1, 2, null, 10])
   assert.equal(stack([{ id: 'id', name: 'test', values }], 1)[0].bounds[2], null)
-  const report = analyze(library, { ...initial, accountId: 'mira-ellis-lastfm' })
+  const report = analyze(library, { ...initial, listenerId: 'noa-bennett', timeZone: 'Asia/Tokyo' })
   const { bins, rows } = matrixData(report, true)
   assert.equal(bins.length, 44)
   assert.equal(bins[0].coverage, 'unknown')

@@ -385,7 +385,7 @@ function makeCatalog() {
       return songs.map(([title, seconds], index) => {
         const id = `${albumId}-${index + 1}`
         const recordingId = `recording-${id}`
-        recordings.push({ id: recordingId, name: title, artistId })
+        recordings.push({ id: recordingId, name: title, artistId, durationMs: seconds * 1000 })
         tracks.push({ id, name: title, albumId, recordingId, artistId })
         return { id, ms: seconds * 1_000 }
       })

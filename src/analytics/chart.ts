@@ -80,3 +80,10 @@ export function matrixData(report: Report, compact: boolean) {
   }))
   return { bins, rows, quarterly, maximum: Math.max(...rows.flatMap((a) => a.series.map((n) => n ?? 0)), 1) }
 }
+
+export function streamComposition(report: Report) {
+  const all = bands(report)
+  const named = all.filter((row) => row.id !== 'other')
+  const value = named.reduce((sum, row) => sum + row.values.reduce<number>((s, n) => s + (n ?? 0), 0), 0)
+  return { all, named, share: report.total ? value / report.total : null }
+}

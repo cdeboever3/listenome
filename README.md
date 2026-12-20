@@ -1,24 +1,33 @@
 # Listenome
 
-Listenome is a private music-history explorer for tracing how taste changes over time. **M1 is a synthetic-only local prototype.** Five fictional listeners share an invented catalog across 2015–2025. No real accounts, uploads, credentials, API calls or backend are required.
+Explore one person's music history across services. M2 includes two interactive designs, five fictional listeners across 2015–2025 and an optional local importer for Spotify and Last.fm. The demo runs independently of every private file.
 
 ## Run locally
 
-From the `listenome/` repository, use Node **26.5.0** and npm **11.17.0**, as pinned in `.nvmrc` and `package.json`. With nvm, run `nvm install` and `nvm use` first. Check `node --version` and `npm --version`. If necessary, install the pinned npm in that Node environment with `npm install --global npm@11.17.0`.
+From the `listenome/` repository use Node **26.5.0** and npm **11.17.0**. With nvm, run `nvm install` and `nvm use` first. Check `node --version` and `npm --version`. If needed, run `npm install --global npm@11.17.0` in that Node environment.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [Listenome locally](http://127.0.0.1:5173/). To build and review the static output in `dist/`, run `npm run build`, then `npm run preview` and visit [the production preview](http://127.0.0.1:4173/).
+Open [Listenome](http://127.0.0.1:5173/). For static output in `dist/`, run `npm run build`, then `npm run preview` and visit [the production preview](http://127.0.0.1:4173/).
 
-## Try the two designs
+## Import authorized histories on this Mac
 
-- **Archive** opens with a labeled artist streamgraph. Choose **History** for the ranked heatmap. **Atlas** opens with record artwork and the heatmap. Its **Timeline** returns to the stream. The header switch keeps your query.
-- Choose a listener, date preset or custom months, source, personal or complete history, and plays or hours. Presets end in December 2025. Last.fm supports scrobble counts only. Overlapping accounts always appear separately.
-- Select ribbons, legend entries or ranking rows to link the spotlight, tracks and artist history. Use Tab, arrow keys, Enter or Space, and Clear selection. Other opens the full ranking.
-- Try Mira Ellis, Spotify, all years. Switch from Personal to Complete and select Sunroom Radio to see how bedtime plays of *Paper Moons* affect the ranking. Daytime plays remain personal. See the footer for event counts.
+1. Keep originals outside the repository in `../listenome-data/spotify/<account>/` or `../listenome-data/lastfm/<account>/`. Nested folders, JSON and ZIP copies are supported. See [accepted inputs](docs/imports.md).
+2. Run `npm run map`. It creates `../listenome-private/accounts.json` once. Subsequent runs validate the existing file and count unmapped directories. Each new proposal starts with one separate listener per folder.
+3. Review that private file. Set listener `name` and IANA `timeZone`. Link confirmed accounts by assigning the same `listenerId` to both account entries and removing the unused listener. Keep account IDs stable. Put the default listener first. For a later folder, add an account with a unique ID, provider, provider-relative path such as `spotify/example` in `directory`, and a valid listener ID. Leave uncertain associations separate.
+4. Run `npm run import`. This rebuilds the private ledgers, browser file and aggregate diagnostics from the mapped originals. Check counts and rejections in `../listenome-private/diagnostics.json`. Repeat after changing the mapping or exports.
+5. On the local app choose **Open history** and select **`../listenome-private/history.listenome.gz`**. Use the generated file from your own import. **Use demo** or reload to return to fictional data.
+
+The file picker appears only on loopback hosts. The browser reads the selected snapshot into memory. No automatic load, upload, browser database or server-side history route exists. Private files contain all mapped histories and are unencrypted. Keep both sibling folders private and outside Git, static assets, screenshots and shared logs. The tools require no credentials, Python, APIs or cloud services.
+
+## Explore
+
+- **Archive** starts with the artist stream and small multiples. **History** opens the heatmap. **Atlas** leads with a record sleeve, tracks and the collection matrix. **Timeline** opens the stream. The design switch retains the query.
+- Change listener, months, **Plays / Hours** or **Personal / Complete**. Open **Data details** for gaps, source spans, reconciliation and estimated time. A scrobble counts once even if its duration is unknown. Hours include estimates and omit unknown time.
+- Focus an artist in the stream, legend, rankings or matrix. Use Tab, arrow keys, Enter or Space and **Clear selection**. **Browse** opens searchable rankings. Try Mira Ellis with all years and switch to Complete to see bedtime and shared music. Imported histories start without attribution rules.
 
 ## Verify
 
@@ -29,12 +38,9 @@ npm test
 npm run build
 npx playwright install chromium --only-shell
 npm run test:e2e
+npm run benchmark
 ```
 
-Stop any manual preview first. Playwright serves the existing build on port 4173. It writes ignored full-page screenshots to `screenshots/{archive,atlas}-{desktop,tablet,mobile}.png`. The browser suite targets Chromium. No Python environment is needed for the app or its tests.
+Stop a manual preview before the synthetic Chromium suite on port 4173. It writes ignored captures to `screenshots/{archive,atlas}-{desktop,tablet,mobile}.png`. The optional final command needs the private import and runs a separate Chromium check on port 4193 without screenshots or traces. It reports timings, heap, errors and blocked requests.
 
-## Privacy and next steps
-
-Keep private exports in the **sibling** directory `../listenome-data/`, outside this repository, the development server and static output. Never copy private histories, pickle files, account identifiers or credentials into fixtures, screenshots, logs or Git. The app never reads this directory. Earlier experiments in `../../spotify-analysis/` and `../../spotify-dash-viz/` are references only.
-
-Review the [designs](docs/design.md), [data model and analytics](docs/architecture.md), and [import findings and proposal](docs/imports.md). After design review and separate authorization, [M2](docs/roadmap.md) can start with local import previews. Curation, comparisons, recommendations and private hosting remain future work.
+See [analysis and storage](docs/architecture.md), [import results](docs/imports.md), [design questions](docs/design.md) and the [roadmap](docs/roadmap.md). Local review and reversible curation are proposed next. Sharing and deployment require separate approval.

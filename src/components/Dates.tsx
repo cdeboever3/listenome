@@ -3,17 +3,19 @@ import type { RefObject } from 'react'
 
 interface Props {
   dialog: RefObject<HTMLDialogElement | null>
+  min: string
+  max: string
   from: string
   through: string
   apply: (startDate: string, endDate: string) => void
 }
 
-const validMonth = (month: string) => /^20(1[5-9]|2[0-5])-(0[1-9]|1[0-2])$/.test(month)
+const validMonth = (month: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month)
 
-export function Dates({ dialog, from, through, apply }: Props) {
+export function Dates({ dialog, min, max, from, through, apply }: Props) {
   const [start, setStart] = useState(from)
   const [end, setEnd] = useState(through)
-  const valid = validMonth(start) && validMonth(end) && start <= end
+  const valid = validMonth(start) && validMonth(end) && start <= end && start >= min && end <= max
   return (
     <dialog
       ref={dialog}
@@ -39,8 +41,8 @@ export function Dates({ dialog, from, through, apply }: Props) {
           <input
             type="month"
             value={start}
-            min="2015-01"
-            max="2025-12"
+            min={min}
+            max={max}
             required
             placeholder="YYYY-MM"
             onChange={(event) => setStart(event.target.value)}
@@ -52,13 +54,17 @@ export function Dates({ dialog, from, through, apply }: Props) {
             type="month"
             value={end}
             min={start}
-            max="2025-12"
+            max={max}
             required
             placeholder="YYYY-MM"
             onChange={(event) => setEnd(event.target.value)}
           />
         </label>
-        {!valid && <p role="alert">Choose months in order between January 2015 and December 2025.</p>}
+        {!valid && (
+          <p role="alert">
+            Choose months in order between {min} and {max}.
+          </p>
+        )}
         <div>
           <button type="button" onClick={() => dialog.current?.close()}>
             Cancel

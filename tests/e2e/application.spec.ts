@@ -4,7 +4,8 @@ import { analyze } from '../../src/analytics/report.ts'
 import { initialQuery } from '../../src/app/query.ts'
 import { amount } from '../../src/app/format.ts'
 
-const library = generateLibrary()
+import { reconcile } from '../../src/analytics/reconcile.ts'
+const library = reconcile(generateLibrary()).history
 
 const errors: string[] = []
 test.beforeEach(async ({ page }) => {
@@ -42,7 +43,7 @@ for (const [device, width, height] of [
   })
 }
 
-test('Filters, account isolation, attribution and measured time', async ({ page }) => {
+test('Filters, unified listeners, attribution and measured time', async ({ page }) => {
   const total = page.getByTestId('total')
   const start = initialQuery(library)
   const personal = analyze(library, start)
@@ -56,16 +57,23 @@ test('Filters, account isolation, attribution and measured time', async ({ page 
   const recent = analyze(library, { ...start, startDate: '2023-01-01', view: 'complete', metric: 'duration' })
   await expect(total).toHaveText(amount(recent.total, 'duration') + ' hours')
   await expect(page.locator('.rank').first()).toContainText(recent.artists[0].name)
-  await page.getByLabel('Source').selectOption('mira-ellis-lastfm')
-  await expect(page.getByRole('button', { name: 'Hours' })).toBeDisabled()
-  await expect(total).toContainText('scrobbles')
-  await expect(page.getByText(/no observed duration/)).toBeVisible()
+  await expect(page.getByLabel('Source')).toHaveCount(0)
+  await page.getByLabel('Listener').selectOption('inez-marsh')
+  await expect(page.getByRole('button', { name: 'Hours', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(page.locator('.quality summary')).toContainText('estimated hours')
+  await expect(total).toContainText('hours')
   await page.getByLabel('Listener').selectOption('noa-bennett')
-  await expect(page.getByText(/Incomplete coverage/)).toBeVisible()
+  await expect(page.locator('.quality summary')).toContainText('Incomplete coverage')
+  await page.getByRole('button', { name: 'Plays', exact: true }).click()
   await expect(total).toContainText('plays')
-  await page.getByLabel('Listener').selectOption('dev-sarin')
-  await page.getByLabel('Source').selectOption('dev-sarin-lastfm')
-  await expect(page.getByText('No coverage for this period.')).toBeVisible()
+  await page.getByRole('button', { name: 'Atlas', exact: true }).click()
+  await page.getByLabel('Find artist').fill('Glass Orchard')
+  await expect(page.locator('button.matrix-row')).toHaveCount(1)
+  await page.locator('button.matrix-row').first().click()
+  await expect(page.locator('h3')).toHaveText('Glass Orchard')
 })
 
 test('Ribbon, tooltip, ranking, matrix and concept share focus', async ({ page }) => {
@@ -145,5 +153,5 @@ test('Resizing with a late monthly tooltip and cancelling custom dates are safe'
   await expect(page.getByRole('tooltip')).toContainText('Dec 2025')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator('.matrix .caption')).toContainText('Quarterly')
-  await expect(page.locator('h3')).toHaveText('Velvet Coast')
+  await expect(page.locator('h3')).toHaveText(analyze(library, initialQuery(library)).artists[0].name)
 })

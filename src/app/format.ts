@@ -1,9 +1,8 @@
-import type { Provider, Query } from '../domain/model.ts'
+import type { Query } from '../domain/model.ts'
 
 export const sources = { spotify: 'Spotify', lastfm: 'Last.fm' }
 export const count = (n: number) => n.toLocaleString('en-US')
-export const unit = (metric: Query['metric'], provider: Provider) =>
-  metric === 'duration' ? 'hours' : provider === 'spotify' ? 'plays' : 'scrobbles'
+export const unit = (metric: Query['metric']) => (metric === 'duration' ? 'hours' : 'plays')
 export function amount(value: number | null, metric: Query['metric']) {
   if (value === null) return 'Unavailable'
   if (metric === 'count') return count(value)

@@ -2,17 +2,15 @@
 
 ## North star
 
-A personal and social music observatory, not a Spotify player or Wrapped clone. Longitudinal listening data becomes an interactive record collection: explore changing tastes, compare friends, and uncover music through relationships that matter. Make it inviting for nontechnical friends while retaining credible exploratory analysis for a computationally minded owner.
+Listenome turns a person's listening life into an interactive record collection. Explore changing tastes and eventually compare histories and discover music through friends and family. Keep it inviting to nontechnical listeners while retaining credible analysis and transparent uncertainty.
 
-Start with a single owner and a small group of consenting family/friends. Design for multiple listeners and sources, not public-scale social media. Use the local, clearly labeled synthetic dataset until consented ingestion is approved.
+## M2 experience
 
-## What M1 delivers
+Start with a person. A change of service should never require a different chart or a second session. Overview and History use one listener, date range, metric, attribution view and artist focus across all mapped accounts. Service names appear in Data details for provenance, observed dates and reconciliation. The local file picker is explicit. Every fresh session opens with five fictional listeners across 2015–2025.
 
-The two local concepts cover Overview and History. Both share one listener, source account, date range, metric, attribution view and artist focus. The app uses five fictional listeners and 11 calendar years of synthetic observations. Source histories may overlap. The owner can switch accounts but cannot combine them. Last.fm shows scrobble counts, Spotify offers playback counts or observed hours. Counts include skips and observed zero-duration plays. No estimates are shown. Unknown periods appear as gaps and incomplete periods are marked.
+A qualifying event contributes one play. Hours include observed and clearly identified estimated time. All unknown durations remain visible as a count. Gaps and partial months communicate incomplete information. Reconciled events have one effective attribution. For the all-years Mira Ellis demo, compare 53,359 personal plays with 55,728 complete plays. Nightly plays of *Paper Moons* account for 1,904 and shared seasonal music for 465. Daytime plays of the song remain personal. Imported histories have no inferred household rules.
 
-Try the all-years Mira Ellis Spotify scenario. The complete 55,649 records include 1,904 child-attributed bedtime plays of *Paper Moons* and 465 shared seasonal plays. The 53,280 personal records still include daytime plays of the same track. Rules are fixed for the demonstration and totals are derived on each query. Other sources without rules keep their full history in either view.
-
-The remainder of this document describes product direction. Comparisons, recommendations, profiles, editing and real imports have not shipped.
+The remaining sections describe future product direction. Comparisons, recommendations, profiles and rule editing remain open.
 
 ## Information architecture
 
@@ -57,4 +55,4 @@ Playback is not a reliable indicator of personal preference. Repeated bedtime li
 
 Not a player, social feed, generic chart gallery, public data-sharing service or AI chat application in the initial build. Do not require Spotify OAuth, a paid account, live API calls, background synchronization, an LLM or cloud credentials for the demo. Do not create automatic playlists initially. Support future platforms through adapters rather than promising every importer at launch.
 
-Use synthetic data with fictional people and clearly labeled fictional behavior; real artist names may be used illustratively without implying endorsement or actual history. Before real data handling, agree on data-source terms, consent, sharing controls, deletion/export and privacy defaults.
+Use synthetic data with fictional people and clearly labeled fictional behavior; real artist names may be used illustratively without implying endorsement or actual history. Use authorized exports locally. Before sharing, agree on provider terms, consent, access controls, deletion, export and privacy defaults.

@@ -4,5 +4,5 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   base: './',
-  server: { fs: { strict: true } },
+  server: { fs: { strict: true, allow: ['.'] } },
 })

@@ -7,6 +7,8 @@ export type ImportBatch = Readonly<{
   format: 'spotify-extended' | 'spotify-standard' | 'lastfm-pages'
   version: string
   synthetic: boolean
+  fingerprint?: string
+  locations?: readonly string[]
 }>
 export type Coverage = Readonly<{
   accountId: string
@@ -19,9 +21,9 @@ type Entity = Readonly<{
   name: string
   identifiers?: Readonly<Partial<Record<Provider | 'musicbrainz', string>>>
 }>
-export type Artist = Entity
+export type Artist = Entity & Readonly<{ ownerId?: string }>
 export type Album = Entity & Readonly<{ artistId: string }>
-export type Recording = Entity & Readonly<{ artistId: string }>
+export type Recording = Entity & Readonly<{ artistId: string; durationMs?: number }>
 export type Track = Entity & Readonly<{ albumId: string; recordingId: string; artistId: string }>
 export type Duration =
   | { readonly kind: 'observed'; readonly ms: number }
@@ -30,6 +32,9 @@ export type Duration =
 export type Observation = Readonly<{
   id: string
   importId: string
+  original?: Original
+  locator?: string
+  identity?: 'identifier' | 'text' | 'ambiguous' | 'unmatched'
   accountId: string
   atMs: number
   precision: 'second' | 'minute'
@@ -37,6 +42,7 @@ export type Observation = Readonly<{
   duration: Duration
   context?: Readonly<{
     platform?: string
+    reportedDateText?: string
     shuffle?: boolean
     skipped?: boolean
     startReason?: string
@@ -76,11 +82,51 @@ export interface Library {
 }
 export interface Query {
   listenerId: string
-  accountId: string
   timeZone: string
   startDate: string
   endDate: string
   metric: 'count' | 'duration'
   view: 'personal' | 'complete'
   artistId: string | null
+}
+
+export type Original = Readonly<{
+  timestamp: string
+  artist?: string
+  album?: string
+  title?: string
+  spotifyUri?: string
+  episodeShow?: string
+  artistMbid?: string
+  albumMbid?: string
+  recordingMbid?: string
+  media?: 'episode' | 'music' | 'unknown'
+}>
+export type CanonicalEvent = Readonly<{
+  id: string
+  listenerId: string
+  accountIds: readonly string[]
+  observationIds: readonly string[]
+  alternateTrackIds?: readonly string[]
+  confidence?: 'high' | 'single'
+  atMs: number
+  trackId: string | null
+  duration: Duration
+  qualifies: boolean
+  completion: 'assumed' | 'likely' | 'partial' | 'unknown'
+  evidence: readonly ('repeat' | 'spotify-overlap' | 'cross-start' | 'cross-release')[]
+}>
+export type Catalog = Pick<Library, 'artists' | 'albums' | 'recordings' | 'tracks'>
+export type History = Omit<Library, 'observations'> & {
+  readonly events: readonly CanonicalEvent[]
+  readonly diagnostics?: Readonly<Record<string, ListenerStats>>
+}
+export type ListenerStats = {
+  raw: number
+  repeats: number
+  spotifyOverlap: number
+  cross: number
+  ambiguous: number
+  canonical: number
+  sources: { provider: Provider; rows: number; startMs: number; endMs: number }[]
 }

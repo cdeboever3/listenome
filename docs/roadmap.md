@@ -1,23 +1,18 @@
 # Listenome implementation roadmap
 
-M1 is implemented and locally validated. Design review is the next decision gate. No later milestone is authorized. Each slice should remain runnable, testable, and sufficiently documented to hand off between agents.
+M1 is accepted. M2 is implemented locally and ready for review. Stop here pending the owner's next assignment.
 
 ## M1 — Foundation and design exploration
 
-Delivered a static React and TypeScript prototype, synthetic event generator, isolated provider queries, reversible attribution and linked Archive and Atlas designs. Reproducible commands and review paths are in the [README](../README.md). Tests cover analytics, coverage, DST, attribution, responsive controls, graph selections and concept switching. Local Chromium screenshots were inspected at desktop, tablet and phone widths. No real data is loaded in the product. Browser coverage beyond Chromium, assistive-technology testing and production infrastructure remain open.
+The accepted foundation includes the React and TypeScript shell, synthetic generator, reversible attribution and linked Archive and Atlas concepts. M2 supersedes the original per-account filters.
 
-**Decision gate:** user reviews visual directions and chooses one or requests revision. Don't proceed into all feature areas automatically.
+## M2 — Unified local histories
 
-## M2 — Real local data ingestion (requires explicit approval)
-
-- Review [local format findings](imports.md). First prototype local previews with fictional files for Spotify standard, extended and paginated Last.fm. Require explicit account mapping, transparent missing durations and separate source histories.
-- Verify applicable provider export formats and terms before implementation. Build import adapters with previews, normalization, deduplication, coverage and safe failure behavior. Begin with user-authorized files locally only.
-- Do not reuse the old pickle file as a production format. If user specifically authorizes using old data, review provenance and convert safely from a trusted source with a reproducible process; do not deserialize untrusted pickle. Preserve boundaries and remove unnecessary identifiers.
-- Benchmark real permitted data and measure bottlenecks; consider DuckDB-Wasm, worker or preaggregation only when justified.
-- Gate: repeated import idempotence, valid/invalid fixture handling, deletion and export workflows, data-size performance. No unconsented external data transfer.
+Delivered private mapping, Spotify standard and extended JSON, Last.fm pages, ZIP handling, identity resolution, one-to-one event reconciliation and explicit local file loading. Both designs use canonical events and expose uncertainty through Data details. See [reproduction](../README.md), [results and limits](imports.md) and [analytical semantics](architecture.md). Chromium and synthetic fixtures cover the primary interactions. Broader browser and assistive technology checks remain open.
 
 ## M3 — Personal history and curation
 
+- Start with a local review of candidate pairs and edition conflicts. Allow reversible accept/reject overrides with provenance, preview the impact on totals and persist decisions separately from imports. Validate timezone defaults, standard end-time convention, short plays and estimated lengths.
 - Refine chosen UI, implement real route navigation and profiles, timeline/ranks/heatmaps, time resolution, search and finer date controls.
 - Track/album/artist views, shared state, selected metric, coverage and empty states.
 - Manual reversible attribution-rule editor with preview, time/date/account conditions, priority and undo; personal/complete/family categories. Persist demo settings locally only if clearly explained and testable.
@@ -49,16 +44,13 @@ Keep changes within approved roadmap scope.
 
 | Question | Starting position | Resolve by |
 | --- | --- | --- |
-| Visual theme and navigation | Explore at least two concepts; editorial + collection for friendly pages, analytical detail views | M1 review |
-| Frontend and visualization dependencies | React, strict TypeScript, Vite and custom SVG. Reassess after profiling | M1 |
-| Account attribution | Manual rules, personal vs complete first; virtual kids/family profile later; default private | M1 contract / M3 interface |
-| Query metric | Duration and observed event count, normalized shares for comparisons, explicit minimum-duration controls | M1/M2 |
-| Date and coverage semantics | UTC source records and selected IANA timezone for views, known gaps not zero | M1/M2 |
+| Visual direction | Keep both through review, compare the stream and collection as starting points | M3 |
+| Account attribution | Preview local rules on linked events, keep complete history | M3 |
+| Metrics | Evaluate short-play thresholds and track equivalents only after reviewing duration confidence | M3 |
+| Identity | Assess edition ambiguity, overrides and shared entity keys before comparisons | M3/M4 |
+| Storage | Keep gzip ledgers and in-memory reports, profile a worker or columnar reads if volume grows | M3/M5 |
 | Exact genre data/source | Multi-label, weighted/nonexclusive clearly documented; no dependency until authorized metadata | M4/M6 |
 | Recommendation scoring | Transparent normalized share gaps; predictive version requires temporal evaluation | M4/M6 |
-| Real history and provider permissions | Manual consented exports first, not live API; verify current terms | M2 |
-| Identity and matching | Stable provider-neutral IDs; preserve uncertain matches/provenance | M2 |
-| Local storage/analytics engine | In-memory fixtures first; measured need for DuckDB, persistence or workers | M2 |
 | Sharing granularity | Summary-level opt-in; owner raw access only; kids private | M5 |
 | Cloudflare persistence/hosting | Static first, evaluate Worker/D1/R2 after workload and privacy design | M5 |
 | Generative analysis | Later, permission-aware analytics functions, not raw-history upload | M6 |

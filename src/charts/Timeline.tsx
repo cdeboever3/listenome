@@ -1,7 +1,8 @@
+import { useDirectory } from '../components/Directory.tsx'
 import { useMemo, useRef, useState, useLayoutEffect } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
-import { bands, stack, matrixData } from '../analytics/chart.ts'
-import { amount, month } from '../app/format.ts'
+import { streamComposition, stack, matrixData } from '../analytics/chart.ts'
+import { amount, month, percent } from '../app/format.ts'
 import type { Query } from '../domain/model.ts'
 import type { Report } from '../domain/report.ts'
 
@@ -101,7 +102,12 @@ export function Timeline({ report, metric, units, color, select, expand }: Chart
   const dx = width / months.length
   const ticks = axis(months, width)
   const radius = months.length > 60 ? 3 : months.length > 12 ? 1 : 0
-  const layers = useMemo(() => stack(bands(report), radius), [report, radius])
+  const composition = useMemo(() => streamComposition(report), [report])
+  const [showAll, setShowAll] = useState((composition.share ?? 1) >= 0.5)
+  const layers = useMemo(
+    () => stack(showAll ? composition.all : composition.named, radius),
+    [composition, radius, showAll],
+  )
   const shapes = useMemo(
     () =>
       layers.map((row) => ({
@@ -128,6 +134,16 @@ export function Timeline({ report, metric, units, color, select, expand }: Chart
   }
   return (
     <section className="stream" aria-label="Listening by artist over time">
+      {composition.all.length > composition.named.length && ((composition.share ?? 1) < 0.5 || !showAll) && (
+        <div className="scope">
+          <span>
+            {composition.named.length} featured artists · {percent(composition.share)} of {units}
+          </span>
+          <button aria-pressed={showAll} onClick={() => setShowAll(!showAll)}>
+            {showAll ? 'Hide Other' : 'Include Other'}
+          </button>
+        </div>
+      )}
       <div
         className="plot"
         ref={ref}
@@ -260,12 +276,13 @@ export function Matrix({ report, metric, units, color, select }: ChartProps) {
   const { ref, width } = useWidth()
   const [hover, setHover] = useState<(Tip & { bins: number }) | null>(null)
   const compact = width < 360
+  const { page, tools } = useDirectory(report.artists)
   const {
     bins: months,
     rows: artists,
     quarterly,
     maximum,
-  } = useMemo(() => matrixData(report, compact), [report, compact])
+  } = useMemo(() => matrixData({ ...report, artists: page }, compact), [report, compact, page])
   const tip = hover?.bins === months.length ? hover : null
   const setTip = (next: Tip | null) => setHover(next && { ...next, bins: months.length })
   const dx = width / months.length
@@ -279,6 +296,7 @@ export function Matrix({ report, metric, units, color, select }: ChartProps) {
       className="matrix"
       aria-label={quarterly ? 'Artist rankings by quarter' : 'Artist rankings by month'}
     >
+      {tools}
       <div className="matrix-row matrix-heading">
         <span>Artist</span>
         <div ref={ref}>
@@ -312,10 +330,10 @@ export function Matrix({ report, metric, units, color, select }: ChartProps) {
             }
           }}
         >
-          <span className="matrix-name">
-            <small>{rank + 1}</small>
+          <span className="matrix-name" title={row.name}>
+            <small>{report.artists.indexOf(page[rank]) + 1}</small>
             <i style={{ background: color(row.id) }} />
-            {row.name}
+            <span className="clamp">{row.name}</span>
           </span>
           <div
             className="cells"
@@ -363,8 +381,8 @@ export function Matrix({ report, metric, units, color, select }: ChartProps) {
         </button>
       ))}
       <p className="caption">
-        {quarterly ? 'Quarterly' : 'Monthly'} {units} · Stronger color means more activity. Tap a cell or use
-        arrow keys for values.
+        {quarterly ? 'Quarterly' : 'Monthly'} {units} · Color intensity is relative to this page. Tap a cell
+        or use arrow keys for values.
       </p>
     </section>
   )
