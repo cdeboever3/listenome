@@ -4,7 +4,15 @@
 
 A personal and social music observatory, not a Spotify player or Wrapped clone. Longitudinal listening data becomes an interactive record collection: explore changing tastes, compare friends, and uncover music through relationships that matter. Make it inviting for nontechnical friends while retaining credible exploratory analysis for a computationally minded owner.
 
-Start with a single owner and a small group of consenting family/friends. Design for multiple listeners and sources, not public-scale social media. Use a local, clearly labeled synthetic dataset before acquiring real data.
+Start with a single owner and a small group of consenting family/friends. Design for multiple listeners and sources, not public-scale social media. Use the local, clearly labeled synthetic dataset until consented ingestion is approved.
+
+## What M1 delivers
+
+The two local concepts cover Overview and History. Both share one listener, source account, date range, metric, attribution view and artist focus. The app uses five fictional listeners and 11 calendar years of synthetic observations. Source histories may overlap. The owner can switch accounts but cannot combine them. Last.fm shows scrobble counts, Spotify offers playback counts or observed hours. Counts include skips and observed zero-duration plays. No estimates are shown. Unknown periods appear as gaps and incomplete periods are marked.
+
+Try the all-years Mira Ellis Spotify scenario. The complete 55,649 records include 1,904 child-attributed bedtime plays of *Paper Moons* and 465 shared seasonal plays. The 53,280 personal records still include daytime plays of the same track. Rules are fixed for the demonstration and totals are derived on each query. Other sources without rules keep their full history in either view.
+
+The remainder of this document describes product direction. Comparisons, recommendations, profiles, editing and real imports have not shipped.
 
 ## Information architecture
 
@@ -28,7 +36,7 @@ Every entity (artist, album, track, listener) should eventually have a profile/d
 
 ## Listening attribution (de-kidding)
 
-Playback is not a reliable indicator of personal preference. For example, repeated plays of Spice Girls' *Viva Forever* at bedtime may be for a child rather than the account owner. Never delete or rewrite the original events.
+Playback is not a reliable indicator of personal preference. Repeated bedtime listening can serve a child while daytime listening to the same recording reflects personal taste. Never delete or rewrite the original events.
 
 - Begin with manual rules scoped to source account and stable artist/album/track IDs; allow optional date/time and weekday conditions. Time-of-day conditions use selected local timezone; support windows crossing midnight.
 - Offer explicit attribution categories: self, shared family, child/family, excluded/other. Complete history always includes all permitted imported events. Personal taste excludes nonpersonal categories by default, with transparent filtering. A separate virtual family profile is a later enhancement, private by default.

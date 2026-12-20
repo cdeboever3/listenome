@@ -4,7 +4,7 @@ Build **Listenome**, a private-by-default music-history explorer that helps peop
 
 ## Current state
 
-This is a greenfield repository. The planning documents describe proposed scope, not completed implementation. A separate exploratory prototype used synthetic monthly data, vanilla JavaScript, and custom SVG charts; it is a design reference, not the implementation to port. An older Python Dash proof of concept supplied useful analytical ideas, but no source or visual assets need to be reused. Do not assume either project is available locally.
+M1 is implemented locally on the foundation branch. The [README](README.md) contains the runnable commands and [roadmap](docs/roadmap.md) separates delivered work from future plans. The app is synthetic-only. The [read-only survey and proposed ingestion](docs/imports.md) describe private reference formats. Design review and explicit authorization are required before implementing local ingestion. A separate exploratory prototype used synthetic monthly data, vanilla JavaScript, and custom SVG charts; it is a design reference, not the implementation to port. An older Python Dash proof of concept supplied useful analytical ideas, but no source or visual assets need to be reused. Do not assume either project is available locally.
 
 - [Product](docs/product.md): intended users, workflows, feature scope and non-goals.
 - [Architecture](docs/architecture.md): technical choices, proposed contracts and data semantics.
@@ -34,7 +34,7 @@ Update the Current state section or link to an appropriate status document after
 
 ## Verification and handoff
 
-Define actual project scripts during scaffolding, document exact Node/npm requirements and lock dependencies. Target commands such as:
+Use the pinned Node/npm versions and lockfile. The project scripts are listed below.
 
 | Command | Purpose |
 | --- | --- |
@@ -47,6 +47,6 @@ Define actual project scripts during scaffolding, document exact Node/npm requir
 | `npm run preview` | Inspect built application. |
 | `npm run test:e2e` | Browser interaction and rendering checks. |
 
-These names are proposed until implemented. Run the established applicable checks and test the built app, not just the dev server. Use Playwright or equivalent for meaningful chart selection, time ranges, attribution filters, navigation, keyboard interaction, responsive layouts and no-console-error smoke checks. For visual work, inspect actual screenshots at desktop and a narrower width; verify readable labels, no clipping, coherent tooltips, and usable interactions. Add regression cases for every material analytics change. If an environment cannot support a check, state exactly what was not verified.
+These commands are implemented. Build before running the browser suite. Run the established applicable checks and test the built app, not just the dev server. Use Playwright or equivalent for meaningful chart selection, time ranges, attribution filters, navigation, keyboard interaction, responsive layouts and no-console-error smoke checks. For visual work, inspect actual screenshots at desktop and a narrower width; verify readable labels, no clipping, coherent tooltips, and usable interactions. Add regression cases for every material analytics change. If an environment cannot support a check, state exactly what was not verified.
 
 At the end of a task report the branch, commit hash/message if committed, scope and changes, test results, manual visual checks, remaining uncommitted/untracked files, assumptions, blockers and the next milestone. Do not imply deployment or browser testing occurred if it did not. Keep production deployment and real user data outside ordinary development unless explicitly authorized.

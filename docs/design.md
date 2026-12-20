@@ -6,7 +6,17 @@ A distinctive music-centered data experience: editorial typography and rhythm, d
 
 The prior synthetic prototype was dark forest/charcoal with warm muted artist colors and record-groove motifs. Treat that as one option, not a permanent brand. The old Dash app is a functional reference only. Do not copy any commercial site's interface or use proprietary album artwork without a suitable source/permission. In early demos use intentional type, color, generated visual motifs and clearly licensed or original assets instead of relying on third-party album images. Avoid ornamental badges, decorative numbering and redundant copy.
 
-## Explore before choosing
+## M1 design review
+
+**Archive** opens on the flow of listening over time. Newsreader and DM Sans, warm paper, labeled ribbons and a restrained header lead into a ranked list of small multiples and a record spotlight. History shows the exact artist-by-period grid. The centered stream emphasizes eras. Use its tooltip for original monthly observations and the matrix to compare aligned periods.
+
+**Atlas** opens on the selected artist, their illustrated sleeve, leading tracks and ranked matrix. The dark canvas uses DM Sans, persistent desktop controls in a left rail and lime navigation. Timeline reveals the same stream below the artist. Both designs share selection and query state. The active navigation position carries across concepts, so switching from the opening Archive view opens Collection.
+
+All artwork is original geometric SVG/CSS. Colors follow synthetic catalog order across sorts. The matrix uses a common maximum and square-root opacity scale. Unavailable bins are transparent, known zeros faint, and partial bins underlined. Smaller screens move controls above the music and aggregate longer matrices to quarters. Keyboard focus or pointer inspection gives exact amounts. Reduced motion disables transitions. Persistent selection updates the ranking, chart and spotlight without changing the global denominator. Clear selection returns the spotlight to the leader.
+
+Run the browser suite for ignored desktop (1440 × 960), tablet (768 × 1024) and mobile (390 × 844) full-page captures in `screenshots/`. Review the same data and date range first. Which should open first, the listening story or the collection? Is a separate History tab useful, or should it be a view switch? Is seven-month smoothing too broad? Should attribution context and coverage be more prominent? Decide after testing with the prototype.
+
+## Original exploration brief
 
 Compare the same usable overview/history slice with consistent synthetic data and shared query state under two or three genuinely different treatments:
 

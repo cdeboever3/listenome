@@ -1,5 +1,7 @@
 # Initial Codex implementation prompt — Listenome
 
+> Historical assignment, superseded by the M1 handoff. See [current scope](../README.md) and the [roadmap](roadmap.md). The expanded assignment included Last.fm, source-specific queries and a read-only aggregate survey. It did not authorize real ingestion.
+
 Open the local Listenome repository in Codex. Paste the following prompt. It assumes AGENTS.md and the docs directory from this starter are at the repository root.
 
 ---
