@@ -4,11 +4,11 @@ Build **Listenome**, a private-by-default music-history explorer that helps peop
 
 ## Current state
 
-M3 implements the Personal Listening Explorer on top of the unified local listening histories. The [README](README.md) covers setup, [import findings](docs/imports.md) document results and the [roadmap](docs/roadmap.md) separates delivered work from future proposals.
+M4 adds year and month summaries, daily listening diaries, On This Day, and contextual chart help to the Personal Listening Explorer. The [README](README.md) covers setup, [import findings](docs/imports.md) document results and the [roadmap](docs/roadmap.md) separates delivered work from future proposals.
 
-Archive is the design system. Overview pairs all-listening bars with featured-artist ribbons. History coordinates the streamgraph, heatmap and full-population rank trajectories with one featured set, date range, focus and pinned period. Listening activity provides calendar totals and local listening rhythm. Artist profiles link to album and track profiles. Keep the shared chart state through navigation and restore it on Back. Synthetic links can carry query and entity state. Keep private query and entity state in memory, and theme preference separate from both.
+Archive is the design system. Overview pairs all-listening bars with featured-artist ribbons. History coordinates the streamgraph, heatmap and full-population rank trajectories with one featured set, date range, focus and pinned period. Listening activity provides calendar totals and local listening rhythm. Artist profiles link to album and track profiles. Keep the shared chart state through navigation and restore it on Back. Synthetic links can carry query, entity and period state. Keep private exploration state in memory. Theme and tour preferences use separate local storage keys.
 
-New local mappings default to `America/Los_Angeles`. Local development loads the prepared private snapshot on a loopback-only listener. Preserve synthetic startup for builds and previews and the manual loopback file picker. The owner authorized local processing only. No deployment, sharing, external enrichment or further milestone is authorized.
+Archive uses `America/Los_Angeles` for calendar queries. New local mappings use the same default. Local development loads the prepared private snapshot on a loopback-only listener. Preserve synthetic startup for builds and previews and the manual loopback file picker. The owner authorized local processing only. No deployment, sharing, external enrichment or further milestone is authorized.
 
 - [Product](docs/product.md): intended users, workflows, feature scope and non-goals.
 - [Architecture](docs/architecture.md): technical choices, proposed contracts and data semantics.

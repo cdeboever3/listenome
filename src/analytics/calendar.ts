@@ -76,3 +76,68 @@ export function utcIntervals(startMs: number, endMs: number, offsets: readonly O
   }
   return intervals
 }
+
+export const archiveTimeZone = 'America/Los_Angeles'
+export const HOUR_MS = DAY_MS / 24
+
+export type CalendarScale = 'year' | 'month' | 'day'
+export type CalendarPeriod = { scale: CalendarScale; key: string }
+export type ChartPeriod = { scale: CalendarScale | 'week'; key: string }
+
+export function civilKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10)
+}
+
+export function localDay(atMs: number, timeZone = archiveTimeZone): string {
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(atMs)
+}
+
+export function mondayIndex(date: Date): number {
+  return (date.getUTCDay() + 6) % 7
+}
+
+export function calendarPeriod(scale: CalendarScale, key: string): CalendarPeriod | null {
+  const length = { year: 4, month: 7, day: 10 }[scale]
+  if (key.length !== length || key.slice(0, 4) < '0001' || key.slice(0, 4) > '9998') return null
+  return Number.isFinite(parseCivilDate(key + '-01-01'.slice(0, 10 - length))) ? { scale, key } : null
+}
+
+export function chartPeriod(scale: ChartPeriod['scale'], key: string): ChartPeriod | null {
+  if (scale !== 'week') return calendarPeriod(scale, key)
+  return calendarPeriod('day', key) && mondayIndex(new Date(parseCivilDate(key))) === 0 ? { scale, key } : null
+}
+
+export function periodRange({ scale, key }: ChartPeriod) {
+  const startDate = key + (scale === 'year' ? '-01-01' : scale === 'month' ? '-01' : '')
+  const next = new Date(parseCivilDate(startDate))
+  if (scale === 'year') next.setUTCFullYear(next.getUTCFullYear() + 1)
+  else if (scale === 'month') next.setUTCMonth(next.getUTCMonth() + 1)
+  else next.setUTCDate(next.getUTCDate() + (scale === 'week' ? 7 : 1))
+  return { startDate, endDate: civilKey(next.getTime()) }
+}
+
+export function periodOn(date: string, scale: ChartPeriod['scale']): ChartPeriod {
+  if (scale === 'year') return { scale, key: date.slice(0, 4) }
+  if (scale === 'month') return { scale, key: date.slice(0, 7) }
+  if (scale === 'day') return { scale, key: date }
+  const ms = parseCivilDate(date)
+  return { scale, key: civilKey(ms - mondayIndex(new Date(ms)) * DAY_MS) }
+}
+
+export function adjacentPeriod(period: CalendarPeriod, direction: -1 | 1): CalendarPeriod | null {
+  const { startDate, endDate } = periodRange(period)
+  const date = direction === 1 ? endDate : civilKey(parseCivilDate(startDate) - DAY_MS)
+  return calendarPeriod(period.scale, periodOn(date, period.scale).key)
+}
+
+export function civilDays(startDate: string, endDate: string): string[] {
+  const start = parseCivilDate(startDate)
+  const end = parseCivilDate(endDate)
+  return Array.from({ length: Math.max(0, (end - start) / DAY_MS) }, (_, i) => civilKey(start + i * DAY_MS))
+}
+
+export function validMonthDay(key: string): boolean {
+  return key.length === 5 && Number.isFinite(parseCivilDate('2000-' + key))
+}

@@ -6,7 +6,7 @@ import type { Report } from '../domain/report.ts'
 
 export function EntityProfile({
   route, report, metric, openProfile,
-}: { route: EntityRoute; report: Report; metric: Query['metric']; openProfile: (route: EntityRoute) => void }) {
+}: { route: EntityRoute; report: Report; metric: Query['metric']; openProfile: (route: EntityRoute, opener?: HTMLElement) => void }) {
   const track = route.kind === 'track' ? report.getTrackProfile(route.id) : null
   const entity = route.kind === 'album' ? report.getAlbumProfile(route.id) : track
   if (!entity) return <p className="empty">No listening for this {route.kind} with the current filters.</p>
@@ -18,11 +18,11 @@ export function EntityProfile({
   return (
     <section className="entity-profile" aria-label={title}>
       <div className="entity-profile-links">
-        <button className="plain profile-link" onClick={() => openProfile({ kind: 'artist', id: entity.artistId })}>
+        <button className="plain profile-link" data-nav-focus="related-artist" onClick={(event) => openProfile({ kind: 'artist', id: entity.artistId }, event.currentTarget)}>
           {entity.artistName} <ArrowUpRight />
         </button>
         {track && (
-          <button className="plain profile-link" onClick={() => openProfile({ kind: 'album', id: track.albumId })}>
+          <button className="plain profile-link" data-nav-focus="related-album" onClick={(event) => openProfile({ kind: 'album', id: track.albumId }, event.currentTarget)}>
             {track.album} <ArrowUpRight />
           </button>
         )}
@@ -43,7 +43,7 @@ export function EntityProfile({
           <h2>Top tracks</h2>
           {!related.length && <p className="caption">No tracks with available {unit(metric)}.</p>}
           {related.map((track) => (
-            <button className="track track-album" key={track.id} onClick={() => openProfile({ kind: 'track', id: track.id })}>
+            <button className="track track-album" key={track.id} data-nav-focus={'related-track:' + track.id} onClick={(event) => openProfile({ kind: 'track', id: track.id }, event.currentTarget)}>
               <strong>{track.name}</strong>
               <span>{amount(track.value, metric)} {unit(metric)}</span>
             </button>

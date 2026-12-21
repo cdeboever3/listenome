@@ -10,7 +10,8 @@ import type {
   RankedTrack,
   Report,
 } from '../domain/report.ts'
-import { civilTime, DAY_MS, offsetIntervals, parseCivilDate, utcIntervals } from './calendar.ts'
+import { civilKey, civilTime, DAY_MS, HOUR_MS, mondayIndex, offsetIntervals, parseCivilDate, utcIntervals } from './calendar.ts'
+import { compareIds, eventsIn, hasDuration } from './events.ts'
 import type { Interval, OffsetInterval } from './calendar.ts'
 
 interface PeriodTotals {
@@ -33,11 +34,6 @@ interface ArtistTotals {
   durationDetails?: Map<number, MonthDurationDetail>
   tracks: Map<string, RankedTrack>
   albums: Map<string, RankedAlbum>
-}
-
-function compareIds(left: string, right: string): number {
-  if (left < right) return -1
-  return left > right ? 1 : 0
 }
 
 function byRank(left: { id: string; value: number }, right: { id: string; value: number }): number {
@@ -79,12 +75,6 @@ function coverageStatus(windows: Interval[], observed: Interval[]): CoverageStat
   return 'unknown'
 }
 
-const HOUR_MS = DAY_MS / 24
-
-function weekday(date: Date): number {
-  return (date.getUTCDay() + 6) % 7
-}
-
 function buildPeriods(
   aggregation: Aggregation | 'day',
   startMs: number,
@@ -93,7 +83,7 @@ function buildPeriods(
   observed: Interval[],
 ): PeriodTotals[] {
   const cursor = new Date(startMs)
-  if (aggregation === 'week') cursor.setUTCDate(cursor.getUTCDate() - weekday(cursor))
+  if (aggregation === 'week') cursor.setUTCDate(cursor.getUTCDate() - mondayIndex(cursor))
   if (aggregation === 'month') cursor.setUTCDate(1)
   if (aggregation === 'year') cursor.setUTCMonth(0, 1)
   const buckets: PeriodTotals[] = []
@@ -116,7 +106,7 @@ function record(bucket: PeriodTotals, value: number | null, duration: number | n
 }
 
 function finishBucket(bucket: PeriodTotals, metric: Query['metric'], listenerHasDuration: boolean) {
-  if (bucket.month.coverage === 'unknown') return
+  if (bucket.month.coverage === 'unknown' || (bucket.month.coverage === 'partial' && !bucket.count)) return
   if (metric === 'duration' && (!listenerHasDuration || (bucket.count > 0 && bucket.knownDurationCount === 0))) return
   bucket.month.value = bucket.value
 }
@@ -214,6 +204,88 @@ function attribution(
   return 'personal'
 }
 
+const catalogs = new WeakMap<History, {
+  tracks: Map<string, Track>
+  artists: Map<string, Artist>
+  albumNames: Map<string, string>
+}>()
+
+function catalogFor(history: History) {
+  const existing = catalogs.get(history)
+  if (existing) return existing
+  const catalog = {
+    tracks: new Map(history.tracks.map((track) => [track.id, track])),
+    artists: new Map(history.artists.map((artist) => [artist.id, artist])),
+    albumNames: new Map(history.albums.map((album) => [album.id, album.name])),
+  }
+  catalogs.set(history, catalog)
+  return catalog
+}
+
+type SelectedEvent = {
+  event: CanonicalEvent
+  local: Date
+  localMs: number
+  track: Track | undefined
+  category: Category | null
+  included: boolean
+}
+
+function* selection(history: History, query: Query, startMs: number, endMs: number, offsets: OffsetInterval[]) {
+  const { tracks } = catalogFor(history)
+  const rules = compileRules(history, query.listenerId)
+  for (const event of eventsIn(history, query.listenerId, startMs - DAY_MS, endMs + DAY_MS)) {
+    const localMs = civilTime(event.atMs, offsets)
+    if (localMs < startMs || localMs >= endMs) continue
+    const local = new Date(localMs)
+    const track = event.trackId === null ? undefined : tracks.get(event.trackId)
+    const category = event.qualifies ? attribution(rules, event, tracks, local) : null
+    const included = category !== null && (query.view === 'complete' || category === 'personal')
+    yield { event, local, localMs, track, category, included } satisfies SelectedEvent
+  }
+}
+
+const firstObservedCache = new WeakMap<History, Map<string, ReturnType<typeof collectFirstObserved>>>()
+
+function collectFirstObserved(history: History, query: Query) {
+  const start = parseCivilDate(query.startDate)
+  const end = parseCivilDate(query.endDate)
+  const artists = new Map<string, string>()
+  const tracks = new Map<string, string>()
+  if (!(start < end)) return { artists, tracks }
+  const offsets = offsetIntervals(start - DAY_MS, end + DAY_MS, query.timeZone)
+  for (const { included, track, localMs } of selection(history, query, start, end, offsets)) {
+    if (!included || !track) continue
+    if (tracks.has(track.id) && artists.has(track.artistId)) continue
+    const key = civilKey(localMs)
+    if (!artists.has(track.artistId)) artists.set(track.artistId, key)
+    if (!tracks.has(track.id)) tracks.set(track.id, key)
+  }
+  return { artists, tracks }
+}
+
+// The caller supplies the complete evidence range. Preserve first-observed dates across metrics.
+export function firstObserved(history: History, query: Query) {
+  let cache = firstObservedCache.get(history)
+  if (!cache) firstObservedCache.set(history, cache = new Map())
+  const key = JSON.stringify([query.listenerId, query.timeZone, query.view, query.startDate, query.endDate])
+  const existing = cache.get(key)
+  if (existing) return existing
+  const result = collectFirstObserved(history, query)
+  cache.set(key, result)
+  return result
+}
+
+export interface DiaryEntry {
+  event: CanonicalEvent
+  track: Track | undefined
+}
+
+export interface DiaryDetails {
+  entries: DiaryEntry[]
+  hours: (Month & { skipped: boolean; repeated: boolean })[]
+}
+
 function rankArtist(
   totals: ArtistTotals,
   months: Month[],
@@ -272,7 +344,7 @@ function rankArtist(
   }
 }
 
-export function analyze(history: History, query: Query, aggregation: Aggregation = 'month'): Report {
+export function analyze(history: History, query: Query, aggregation: Aggregation = 'month', diary?: DiaryDetails): Report {
   const allTracks = new Map<string, RankedTrack>()
   const allAlbums = new Map<string, RankedAlbum>()
   let albums: RankedAlbum[] | undefined
@@ -334,12 +406,10 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
   result.days = daily.map((bucket) => bucket.month)
   const activeRanks = buckets.map(() => new Map<string, number>())
   result.ranks = activeRanks
-  const weekStartMs = startMs - weekday(start) * DAY_MS
+  const weekStartMs = startMs - mondayIndex(start) * DAY_MS
   if (!hasListener) return result
 
-  const tracks = new Map(history.tracks.map((track) => [track.id, track]))
-  const artists = new Map(history.artists.map((artist) => [artist.id, artist]))
-  const albumNames = new Map(history.albums.map((album) => [album.id, album.name]))
+  const { artists, albumNames } = catalogFor(history)
   const rhythm = Array.from({ length: 7 }, () =>
     Array.from({ length: 24 }, (): PeriodTotals => ({
       month: { key: '', coverage: 'unknown', value: null },
@@ -353,7 +423,7 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
     const { coverage } = daily[index].month
     if (coverage === 'unknown') continue
     const dayStart = startMs + index * DAY_MS
-    const hours = rhythm[(weekday(start) + index) % 7]
+    const hours = rhythm[(mondayIndex(start) + index) % 7]
     for (const [hour, bucket] of hours.entries()) {
       if (bucket.month.coverage === 'observed') continue
       const hourStart = dayStart + hour * HOUR_MS
@@ -364,24 +434,16 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
     }
   }
   const artistTotals = new Map<string, ArtistTotals>()
-  const rules = compileRules(history, query.listenerId)
-  let listenerHasDuration = false
+  const listenerHasDuration = hasDuration(history, query.listenerId)
 
-  for (const event of history.events) {
-    if (event.listenerId !== query.listenerId) continue
+  for (const { event, local, localMs, track, category, included } of selection(history, query, startMs, endMs, offsets)) {
     const duration = event.duration.kind === 'unknown' ? null : event.duration.ms
-    if (event.qualifies && duration !== null) listenerHasDuration = true
-    if (event.atMs < sourceStart || event.atMs >= sourceEnd) continue
-    const localMs = civilTime(event.atMs, offsets)
-    if (localMs < startMs || localMs >= endMs) continue
-
-    const local = new Date(localMs)
     const yearIndex = local.getUTCFullYear() - start.getUTCFullYear()
     const monthIndex = yearIndex * 12 + local.getUTCMonth() - start.getUTCMonth()
     const weekIndex = Math.floor((localMs - weekStartMs) / (7 * DAY_MS))
     const dayIndex = Math.floor((localMs - startMs) / DAY_MS)
     const periodIndex = aggregation === 'year' ? yearIndex : aggregation === 'week' ? weekIndex : monthIndex
-    const hour = rhythm[weekday(local)][local.getUTCHours()]
+    const hour = rhythm[mondayIndex(local)][local.getUTCHours()]
     const day = daily[dayIndex]
     const eventBuckets = [monthly[monthIndex], yearly[yearIndex], day, hour]
     if (aggregation === 'week') eventBuckets.push(weekly[weekIndex])
@@ -389,14 +451,13 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
       if (bucket.month.coverage === 'unknown') bucket.month.coverage = 'partial'
     }
     result.rawCount += event.observationIds.length
-    if (!event.qualifies) {
+    if (category === null) {
       result.nonQualifyingCount++
       continue
     }
-    const track = event.trackId === null ? undefined : tracks.get(event.trackId)
-    const category = attribution(rules, event, tracks, local)
     result.byCategory[category]++
-    if (query.view === 'personal' && category !== 'personal') continue
+    if (!included) continue
+    diary?.entries.push({ event, track })
 
     result.count++
     if (event.duration.kind === 'unknown') result.unknownDurationCount++
@@ -471,6 +532,15 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
   }
   for (const { month } of buckets) {
     if (month.value !== null) result.total = (result.total ?? 0) + month.value
+  }
+  if (diary) {
+    diary.entries.sort((a, b) => a.event.atMs - b.event.atMs || compareIds(a.event.id, b.event.id))
+    diary.hours = rhythm[mondayIndex(start)].map(({ month }, hour) => {
+      const wallTime = startMs + hour * HOUR_MS
+      const windows = utcIntervals(wallTime, wallTime + HOUR_MS, offsets)
+      const elapsed = windows.reduce((sum, window) => sum + window.endMs - window.startMs, 0)
+      return { ...month, key: String(hour), skipped: elapsed === 0, repeated: elapsed > HOUR_MS }
+    })
   }
   result.rhythm = rhythm.map((hours) => hours.map(({ month }) => month.value))
   result.ranks = activeRanks.map((values) => new Map(

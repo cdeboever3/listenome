@@ -6,6 +6,9 @@ import type { Query } from '../domain/model.ts'
 import type { Aggregation, RankedArtist, Report } from '../domain/report.ts'
 import { area, quantityAxis, TimeGrid, useWidth } from './plot.tsx'
 import type { Bounds, Point } from './plot.tsx'
+import { ChartHelp } from '../components/ChartHelp.tsx'
+import { OpenPeriod } from '../components/PeriodLinks.tsx'
+import type { PeriodActions } from '../components/PeriodLinks.tsx'
 import './history.css'
 
 export interface ChartProps {
@@ -18,6 +21,7 @@ export interface ChartProps {
   expand: () => void
   featured: RankedArtist[]
   period: string | null
+  periodActions: PeriodActions
   setPeriod: (key: string | null) => void
   radius: number
   showOther: boolean
@@ -104,7 +108,7 @@ type Inspection = {
 }
 
 export function Timeline({
-  report, selected, metric, units, color, select, expand, featured, period, setPeriod, radius, showOther, setShowOther,
+  report, selected, metric, units, color, select, expand, featured, period, periodActions, setPeriod, radius, showOther, setShowOther,
 }: ChartProps) {
   const { ref, width } = useWidth()
   const [inspection, setInspection] = useState<Inspection | null>(null)
@@ -231,6 +235,10 @@ export function Timeline({
           <h2>Total listening</h2>
           <span>{periodNames[aggregation]} {units}</span>
         </div>
+        <ChartHelp title="Total listening" metric={metric}>
+          <p>Bar heights show absolute {units} from all listening under the current filters. The bars and ribbons share the same calendar scale. Shading marks gaps and underline marks partial coverage.</p>
+          <p>Move the pointer or use arrow keys to inspect. Click, tap or press Enter to pin a period. Use Open period below the chart to visit the summary.</p>
+        </ChartHelp>
         <div className="plot">
           <svg
             className="listening-totals"
@@ -302,6 +310,11 @@ export function Timeline({
             </button>
           )}
         </div>
+        <ChartHelp title="Featured artists" metric={metric}>
+          <p>Ribbon thickness represents {units} for each artist. The annotation is the named artists’ share of all {units} across the selected range. Other, when included, combines remaining and unidentified listening.</p>
+          <p>{radius ? `Current smoothing blends ${radius * 2 + 1} periods using a centered triangular average. Inspected values are unsmoothed.` : 'Ribbons use unsmoothed values.'} Gaps indicate unavailable data.</p>
+          <p>Use pointer or arrow keys to inspect. Click or tap to pin a period and use the legend to focus an artist.</p>
+        </ChartHelp>
         <div className="plot">
           <svg
             className="artist-stream"
@@ -392,11 +405,12 @@ export function Timeline({
         {radius > 0 && `Streamgraph uses ${radius * 2 + 1}-${aggregation} smoothing · `}
         Use arrow keys to inspect · Click the chart or press Enter on the totals to pin a {aggregation}
       </p>
+      <OpenPeriod actions={periodActions} period={period ? { scale: aggregation, key: period } : null} context="timeline-period" />
     </section>
   )
 }
 
-export function Matrix({ report, selected, metric, units, color, select, featured, period, setPeriod, normalize, openProfile }: ChartProps) {
+export function Matrix({ report, selected, metric, units, color, select, featured, period, periodActions, setPeriod, normalize, openProfile }: ChartProps) {
   const { ref, width } = useWidth()
   const [inspection, setInspection] = useState<{ id: string; key: string } | null>(null)
   const instructionsId = useId()
@@ -409,6 +423,13 @@ export function Matrix({ report, selected, metric, units, color, select, feature
 
   return (
     <section className="matrix" aria-label={`Artist listening by ${aggregation}`}>
+      <div className="timeline-heading"><h2>Artist heatmap</h2></div>
+      <ChartHelp title="Artist heatmap" metric={metric}>
+        <p>Rows represent artists and columns represent calendar periods. {normalize
+          ? 'Each row’s strongest color represents that artist’s own peak. Compare changes within a row.'
+          : 'Color intensity uses one shared scale, so stronger color represents more listening across artists.'} The intensity scale uses a square root.</p>
+        <p>Use arrow keys or hover to inspect. Enter, click or tap a cell to pin. Shading indicates gaps, and underlines indicate partial coverage.</p>
+      </ChartHelp>
       <div className="matrix-entry matrix-header">
         <div className="matrix-row matrix-heading">
           <span>Artist</span>
@@ -515,11 +536,12 @@ export function Matrix({ report, selected, metric, units, color, select, feature
         {periodNames[aggregation]} {units} · {normalize ? 'Color intensity relative to each artist’s peak' : 'Color intensity uses one shared scale'}.
         Use arrow keys to inspect and Enter or tap a cell to pin.
       </p>
+      <OpenPeriod actions={periodActions} period={period ? { scale: aggregation, key: period } : null} context="matrix-period" />
     </section>
   )
 }
 
-export function Bump({ report, selected, metric, units, color, select, featured, period, setPeriod }: ChartProps) {
+export function Bump({ report, selected, metric, units, color, select, featured, period, periodActions, setPeriod }: ChartProps) {
   const { ref, width } = useWidth()
   const [inspection, setInspection] = useState<{ key: string; id?: string } | null>(null)
   const instructionsId = useId()
@@ -559,6 +581,11 @@ export function Bump({ report, selected, metric, units, color, select, featured,
         <h2>Artist ranks</h2>
         <span>{maxRank ? periodNames[aggregation] + ' rank by ' + units : 'No ranked featured artists'}{logarithmic && ' · Log scale'}</span>
       </div>
+      <ChartHelp title="Artist ranks" metric={metric}>
+        <p>Lines follow featured artists’ ranks by {units} over time. Rank 1 is highest, using all eligible artists in each period. {logarithmic
+          ? 'A logarithmic vertical axis gives more room to higher ranks.' : 'Equal steps on the vertical axis represent equal changes in rank.'}</p>
+        <p>Lines break where a rank is unavailable. Hover or use arrow keys to inspect, then click, tap or press Enter to pin. Use Open period to visit the summary.</p>
+      </ChartHelp>
       <div className="plot" ref={ref} onPointerLeave={(e) => {
         if (e.pointerType !== 'touch') setInspection(null)
       }}>
@@ -645,6 +672,7 @@ export function Bump({ report, selected, metric, units, color, select, featured,
         Ranks use all eligible artists for each period. Gaps indicate unavailable or inactive periods.
         Use arrow keys to inspect and Enter or tap the chart to pin.
       </p>
+      <OpenPeriod actions={periodActions} period={period ? { scale: aggregation, key: period } : null} context="ranks-period" />
     </section>
   )
 }

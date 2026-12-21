@@ -42,7 +42,10 @@ const fixture: History = {
     { id: 'track', albumId: 'album', recordingId: 'recording', artistId: 'artist', name: 'Fixture Song' },
   ],
   rules: [],
-  coverage: [],
+  coverage: [{
+    accountId: 'fixture-account', status: 'observed',
+    startMs: Date.parse('2020-01-01T08:00:00Z'), endMs: Date.parse('2020-01-02T08:00:00Z'),
+  }],
 }
 
 test('local startup opens a prepared history and falls back to the demo when necessary', async ({
@@ -83,8 +86,36 @@ test('local startup opens a prepared history and falls back to the demo when nec
     })
     expect(otherOrigin.status()).toBe(204)
 
+    await page.getByRole('button', { name: 'History', exact: true }).click()
+    await page.getByRole('button', { name: 'Listening activity' }).click()
+    const date = page.getByRole('link', { name: /Jan 1, 2024 · 1 play/ })
+    await date.click()
+    await expect(page.getByRole('heading', { name: 'Listening diary' })).toBeVisible()
+    expect(new URL(page.url()).hash).toBe('#/history')
+    const privateEntry = await page.evaluate(() => JSON.stringify(history.state))
+    for (const privateValue of ['fixture', '2024', 'Jan', 'duration', 'calendar'])
+      expect(privateEntry).not.toContain(privateValue)
+    await page.goBack()
+    await expect(date).toBeFocused()
+    await page.goForward()
+    await expect(page.getByRole('heading', { name: 'Listening diary' })).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('heading', { name: 'Artist history', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Listening diary' })).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'On This Day' }).click()
+    const memories = page.getByRole('region', { name: 'Historical listening memories' })
+    await memories.getByRole('combobox', { name: 'Month', exact: true }).selectOption('01')
+    await memories.getByRole('combobox', { name: 'Day', exact: true }).selectOption('01')
+    await expect(memories.getByRole('article').filter({ has: page.getByRole('heading', { name: '2020', exact: true }) }))
+      .toContainText('Confirmed inactivity')
+    await expect(memories.getByRole('article').filter({ has: page.getByRole('heading', { name: '2021', exact: true }) }))
+      .toContainText('Missing coverage')
+    await expect(memories.getByRole('article').filter({ has: page.getByRole('heading', { name: '2024', exact: true }) }))
+      .toContainText('Partial coverage')
+
     await page.getByRole('button', { name: 'Use demo' }).click()
-    await expect(demo).toBeVisible()
+    await expect(page.locator('footer')).toContainText('Fictional listening history')
     await page.reload()
     await expect(page.getByText('Fixture Listener', { exact: true })).toBeVisible()
     await page.goto(new URL('?demo=1', origin).href)

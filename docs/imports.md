@@ -33,7 +33,7 @@ See the [README](../README.md) for exact commands. The CLI scans mapped director
 
 Detect formats from the dominant Spotify row shape or nested Last.fm track arrays. Count unrecognized documents, invalid JSON, row, timestamp, duration and now-playing rejections separately. Only recognized listening fields are retained. Platform is coarsened, reasons allowlisted, and IP, location, usernames from payloads, device identifiers, URLs and images are excluded. The local provenance ledger contains relative paths. Treat it as private.
 
-The mapping is authoritative. The current six local listeners use `America/Los_Angeles` for calendar queries. New mappings default to the same timezone and remain editable. Each import ID depends on a stable account ID and SHA-256 file digest. Identical bytes under the same account add locations to one batch. The record key includes the row locator or flattened page and track indices. Different file contents produce new source IDs even when rows overlap. Rebuilds start from mapped originals. Three successive imports produced byte-identical browser files and ledgers. Timing diagnostics vary.
+The mapping is authoritative. Archive uses `America/Los_Angeles` for calendar queries. New mappings default to the same timezone and retain the mapped timezone as metadata. Each import ID depends on a stable account ID and SHA-256 file digest. Identical bytes under the same account add locations to one batch. The record key includes the row locator or flattened page and track indices. Different file contents produce new source IDs even when rows overlap. Rebuilds start from mapped originals. Three successive imports produced byte-identical browser files and ledgers. Timing diagnostics vary.
 
 ### Identity and event policy
 
@@ -84,6 +84,24 @@ The local benchmark reused the 31.6 MB private projection for six listeners and 
 Sampled browser JS heap was 640 MiB after exercising the new views. The sample includes allocations awaiting garbage collection. All six listeners matched their import play totals and used America/Los_Angeles. The benchmark recorded zero browser errors and zero external requests. Private verification emits aggregate output. The screenshots use the fictional library.
 
 Metric changes and full-history aggregation remain the most expensive interactive queries. Use M4 diary and longest-history workloads to decide whether a disposable query cache or worker is warranted.
+
+## M4 performance sample
+
+Headless Chromium 161.0.8219.4 at 1440 × 960 used the production build and the same six-listener local projection as M3. The benchmark opened the year before the latest year in the primary history, then a month and day with recorded plays. Timings include browser automation and two animation frames.
+
+| Interaction | Milliseconds |
+| --- | ---: |
+| Year summary with first-observed cache cold | 331 |
+| Month summary | 101 |
+| Open a daily diary | 67 |
+| Next day, median of five | 67 |
+| Open On This Day | 83 |
+| Change comparison date, median of five | 33 |
+| Switch On This Day to Hours | 67 |
+| Synthetic startup / local file through first chart | 530 / 1,350 |
+| Switch from Plays to Hours across full history | 683 |
+
+Sampled live JS heap after explicit garbage collection was 244 MiB before the temporal sequence and 249 MiB after it. The ordinary M3-style sample earlier in the run was 601 MiB including allocations awaiting collection. All six listener totals matched the import diagnostics. The run recorded zero browser errors and zero external requests. The private workload emits performance and aggregate verification results. Browser screenshots and accessibility checks use fictional data.
 
 ## Questions for review
 

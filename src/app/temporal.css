@@ -1,0 +1,430 @@
+.chart-help {
+  margin: 3px 0 9px;
+  color: var(--muted);
+}
+.chart-help > button {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  gap: 5px;
+  min-height: 27px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.chart-help > button svg {
+  width: 14px;
+  height: 14px;
+}
+.chart-help > button:hover,
+.chart-help[data-open] > button {
+  color: var(--ink);
+}
+.chart-help-copy {
+  max-width: 68ch;
+  margin: 5px 0 13px;
+  padding: 10px 14px;
+  border-left: 2px solid var(--line);
+  background: var(--soft);
+  font-size: 13px;
+}
+.chart-help-copy p + p {
+  margin-top: 6px;
+}
+.chart-help > button:focus-visible,
+.period-action summary:focus-visible,
+.first-observed summary:focus-visible,
+.activity-plot:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.period-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 12px;
+  margin-top: 7px;
+}
+.period-action details ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  list-style: none;
+  padding: 0;
+}
+.period-link,
+.period-action summary {
+  color: var(--ink);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.period-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+}
+.period-link svg,
+.calendar-month svg {
+  width: 13px;
+  height: 13px;
+}
+.period-hint {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chart-units {
+  margin: 0 0 6px;
+}
+.temporal-nav {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 22px;
+  border-bottom: 1px solid var(--faint);
+  padding: 0 0 5px;
+}
+.temporal-nav nav {
+  margin: 0;
+  width: auto;
+  height: auto;
+  order: 0;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.temporal-nav a {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 32px;
+  text-underline-offset: 3px;
+}
+.breadcrumbs {
+  color: var(--muted);
+}
+.breadcrumbs [aria-current] {
+  color: var(--ink);
+}
+.period-steps a {
+  text-decoration: none;
+  font-weight: 600;
+}
+.period-steps a:hover {
+  text-decoration: underline;
+}
+.temporal {
+  display: grid;
+  gap: 32px;
+}
+.period-totals {
+  padding: 13px 0 16px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--faint);
+}
+.period-coverage {
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.035em;
+  font-weight: 650;
+}
+.period-coverage[data-coverage='observed'] {
+  color: light-dark(#28645b, #9ec4b9);
+}
+.period-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 32px;
+  margin: 5px 0 2px;
+  color: var(--muted);
+}
+.period-figures strong {
+  color: var(--ink);
+  font: 500 clamp(27px, 4.8vw, 46px)/1.12 var(--heading);
+}
+.period-figures strong span {
+  font-size: 0.67em;
+}
+.period-totals.compact {
+  padding: 0;
+  border: 0;
+}
+.period-totals.compact .period-figures strong {
+  font-size: 28px;
+}
+.temporal .section-title {
+  margin: 0;
+}
+.month-calendar {
+  max-width: 560px;
+  margin-top: 14px;
+}
+.annual-calendar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 19px 24px;
+  margin-top: 15px;
+}
+.calendar-month {
+  min-width: 0;
+}
+.annual-calendar .calendar-month {
+  border-top: 1px solid var(--faint);
+  padding-top: 9px;
+}
+.calendar-month h3 {
+  font: 500 20px/1.2 var(--heading);
+  margin-bottom: 5px;
+}
+.calendar-month h3 a {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  text-decoration: none;
+}
+.calendar-month h3 a:hover {
+  text-decoration: underline;
+}
+.calendar-tile a {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 33px;
+  outline: none;
+  text-decoration: none;
+}
+.annual-calendar .calendar-tile,
+.annual-calendar .calendar-tile a {
+  min-height: 25px;
+}
+.daily-listening > .period-link {
+  margin-bottom: 10px;
+}
+.period-highlights,
+.first-observed-lists {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 15px 24px;
+}
+.period-highlights section,
+.first-observed-lists section {
+  min-width: 0;
+}
+.period-highlights :is(ol, ul),
+.first-observed ul,
+.diary ol {
+  margin: 10px 0 0;
+  list-style: none;
+  padding: 0;
+}
+.period-ranked {
+  display: flex;
+  gap: 8px 12px;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 9px 2px;
+  border-top: 1px solid var(--faint);
+  color: var(--ink);
+  text-decoration: none;
+}
+.period-ranked strong,
+.diary a {
+  overflow-wrap: anywhere;
+}
+.period-ranked:hover strong,
+.diary a:hover {
+  text-decoration: underline;
+}
+.period-ranked small {
+  display: block;
+  color: var(--muted);
+}
+.ranking-value {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.first-observed-lists {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 15px;
+}
+.first-observed-lists h3 {
+  font: 500 23px/1.2 var(--heading);
+}
+.first-observed summary {
+  color: var(--muted);
+  cursor: pointer;
+  padding-block: 8px;
+}
+.diary-row {
+  display: grid;
+  grid-template-columns: 105px minmax(0, 1fr) max-content;
+  gap: 4px 16px;
+  align-items: baseline;
+  padding: 11px 0;
+  border-top: 1px solid var(--faint);
+}
+.diary-row time,
+.diary-duration,
+.diary-credits {
+  color: var(--muted);
+  font-size: 12px;
+}
+.diary-track {
+  font-weight: 660;
+}
+.diary a {
+  text-underline-offset: 3px;
+}
+.diary-credits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+.temporal .empty,
+.memories .empty {
+  min-height: 0;
+  padding-top: 10px;
+}
+.memory-entry,
+.memory-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  justify-content: space-between;
+}
+.memory-entry {
+  border-block: 1px solid var(--faint);
+  margin: 23px 0;
+  padding: 13px 0;
+}
+.memory-entry p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.memory-picker {
+  border-top: 1px solid var(--line);
+  margin: 0 0 12px;
+  padding-top: 14px;
+}
+.memory-picker h2 {
+  font-size: clamp(26px, 4vw, 40px);
+}
+.memory-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.memory-today {
+  min-height: 31px;
+  padding-inline: 9px;
+}
+.memory-year {
+  display: grid;
+  grid-template-columns: 125px minmax(0, 1fr);
+  gap: 8px 24px;
+  padding: 17px 0 20px;
+  border-top: 1px solid var(--faint);
+}
+.memory-stamp h3 {
+  font: 500 38px/1.05 var(--heading);
+}
+.period-highlights.compact {
+  margin-top: 12px;
+}
+.period-highlights.compact h4 {
+  color: var(--muted);
+  font-size: 12px;
+}
+.period-highlights.compact ol {
+  margin-top: 5px;
+}
+.period-highlights.compact .period-ranked {
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.tour-trigger {
+  font-size: 12px;
+  min-height: 30px;
+}
+.guided-tour {
+  padding: 20px;
+}
+.guided-tour h2 {
+  margin: 5px 0 9px;
+}
+.tour-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+@media (max-width: 800px) {
+  header > nav {
+    order: 4;
+    width: 100%;
+  }
+}
+@media (max-width: 680px) {
+  .memory-year {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .memory-stamp {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 14px;
+  }
+  .period-highlights,
+  .first-observed-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .diary-row {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+  .diary-duration {
+    grid-column: 2;
+  }
+}
+
+.temporal .caption,
+.memories .caption {
+  text-align: left;
+}
+.month-calendar .caption {
+  min-height: 18px;
+}
+.day-reading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 0.42fr);
+  align-items: start;
+  gap: 28px;
+}
+.day-reading .period-highlights {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 960px) {
+  .annual-calendar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .annual-calendar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .day-reading {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 510px) {
+  .annual-calendar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

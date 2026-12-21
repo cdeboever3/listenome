@@ -1,28 +1,11 @@
 import type { History, Query } from '../domain/model.ts'
-import type { Aggregation } from '../domain/report.ts'
+import { archiveTimeZone } from '../analytics/calendar.ts'
+import { evidenceDates } from '../analytics/events.ts'
 
 export function range(data: History, listenerId: string) {
-  const person = data.listeners.find((l) => l.id === listenerId)!
-  const accounts = new Set(data.accounts.filter((a) => a.listenerId === listenerId).map((a) => a.id))
-  let first = Infinity,
-    last = -Infinity
-  for (const e of data.events)
-    if (e.listenerId === listenerId) {
-      first = Math.min(first, e.atMs)
-      last = Math.max(last, e.atMs)
-    }
-  for (const c of data.coverage)
-    if (accounts.has(c.accountId)) {
-      first = Math.min(first, c.startMs)
-      last = Math.max(last, c.endMs - 1)
-    }
-  const formatter = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: person.timeZone,
-    year: 'numeric',
-    month: '2-digit',
-  })
-  const from = Number.isFinite(first) ? formatter.format(first) : '2015-01'
-  const through = Number.isFinite(last) ? formatter.format(last) : '2025-12'
+  const span = evidenceDates(data, listenerId, archiveTimeZone)
+  const from = span?.first.slice(0, 7) ?? '2015-01'
+  const through = span?.last.slice(0, 7) ?? '2025-12'
   const end = new Date(through + '-01T00:00:00Z')
   end.setUTCMonth(end.getUTCMonth() + 1)
   const endDate = end.toISOString().slice(0, 10)
@@ -40,7 +23,7 @@ export function initialQuery(data: History, listener = data.listeners[0]): Query
   const limits = range(data, listener.id)
   return {
     listenerId: listener.id,
-    timeZone: listener.timeZone,
+    timeZone: archiveTimeZone,
     startDate: limits.from + '-01',
     endDate: limits.endDate,
     metric: 'count',
@@ -59,20 +42,8 @@ export function updateQuery(data: History, query: Query, changes: Partial<Query>
       next.startDate = startDate
       next.endDate = endDate
     }
-    next.timeZone = listener.timeZone
+    next.timeZone = archiveTimeZone
     next.artistId = null
   }
   return next
-}
-
-export function periodKey(date: string, aggregation: Aggregation) {
-  if (aggregation === 'year') return date.slice(0, 4)
-  if (aggregation === 'month') return date.slice(0, 7)
-  const week = new Date(date + 'T00:00:00Z')
-  week.setUTCDate(week.getUTCDate() - ((week.getUTCDay() + 6) % 7))
-  return week.toISOString().slice(0, 10)
-}
-
-export function periodStart(key: string) {
-  return key.length === 4 ? key + '-01-01' : key.length === 7 ? key + '-01' : key
 }

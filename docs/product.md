@@ -16,7 +16,7 @@ Archive aligns monthly totals and a featured-artist streamgraph on Overview. His
 
 Overview keeps the paired timeline and spotlight. History adds full-population artist ranks, flexible period and artist controls, and local calendar and listening rhythm views. Artist, album and track rankings link to profiles. The shared context travels between views and returns with Back. See [Explore](../README.md#explore).
 
-The remaining sections describe future product direction. Addressable period summaries, diaries, comparisons, recommendations and rule editing remain open.
+M4 extends this experience with calendar summaries and diaries. Comparisons, recommendations and rule editing remain future work.
 
 ## Information architecture
 
@@ -42,8 +42,9 @@ Every entity (artist, album, track, listener) should eventually have a profile/d
 
 - Open a year, month or day summary from an available timeline period, a calendar day or a synthetic deep link. Move between levels and use Previous or Next to visit the adjacent period. A weekly chart bin offers links to the days it represents.
 - A summary covers the complete local calendar period and shows totals, highlights and coverage. If the chart date range clipped the source bin, make the wider scope clear on the destination. Carry the selected listener, metric and attribution view into each period. Back restores the original range, chart, featured artists and pinned period.
-- Open a month’s calendar heatmap and select a day to view its summary and chronological diary. Show qualifying plays in the listener’s local time, including unidentified tracks and plays whose duration is unknown. Label unavailable or partial days and distinguish them from confirmed inactivity.
-- Open **On This Day** from History. Start on today's month and day in the selected listener’s timezone and let the user pick any valid month and day. Compare that date across historical years within the listener’s history, including years with missing coverage. Show each year’s totals and coverage, and link to its daily diary. February 29 compares leap years.
+- Open a month’s calendar heatmap and select a day to view its summary and chronological diary. Show qualifying plays in Pacific time, including unidentified tracks and plays whose duration is unknown. Label unavailable or partial days and distinguish them from confirmed inactivity.
+- Open **On This Day** from the main navigation or the Overview entry point. Start on today’s month and day in America/Los_Angeles and choose any valid month and day. The newest years appear first, with totals, representative artists, albums, tracks and links to historical daily diaries. Future dates, confirmed inactivity and gaps have distinct labels. February 29 compares leap years.
+- Annual and monthly highlights link to profiles scoped to the period. First observed artists and tracks come from qualifying evidence across the full available history under the active attribution filter. The annual summary lists first observed artists. The monthly summary also lists first observed tracks.
 
 Every temporal view uses the same canonical listening history, qualification rules and attribution filters as Overview and History across providers. Keep measured and estimated listening time visible and count plays with unknown duration. See [temporal architecture](architecture.md#m4-temporal-drill-down).
 
@@ -53,13 +54,13 @@ Every temporal view uses the same canonical listening history, qualification rul
 - Give each major visualization a consistent, unobtrusive **Chart help** control. Explain how to read the chart, the active metrics and normalization, how to interact with it, and any data limitations that could change interpretation. Complex charts may offer a separate optional interactive walkthrough.
 - Make the tour, help and walkthroughs usable with keyboard, touch and assistive technology on desktop, tablet and phone, in both light and dark modes. Keep essential units and coverage cues on the charts themselves.
 
-M4 establishes the reusable contextual help framework and uses it on the temporal views and the existing major charts they build on. Deliver the polished application-wide tour once the core exploration and People and Discover workflows are established. See [design conventions](design.md#onboarding-and-contextual-visualization-guidance).
+M4 applies shared contextual help to temporal views, the main Overview and History charts, and the artist timeline. The optional temporal walkthrough uses the shared tour controls. Deliver the app-wide tour once the core exploration and People and Discover workflows are established. See [design conventions](design.md#onboarding-and-contextual-visualization-guidance).
 
 ## Listening attribution (de-kidding)
 
 Playback is not a reliable indicator of personal preference. Repeated bedtime listening can serve a child while daytime listening to the same recording reflects personal taste. Never delete or rewrite the original events.
 
-- Begin with manual rules scoped to source account and stable artist/album/track IDs; allow optional date/time and weekday conditions. Time-of-day conditions use selected local timezone; support windows crossing midnight.
+- Begin with manual rules scoped to source account and stable artist/album/track IDs; allow optional date/time and weekday conditions. Time-of-day conditions use the Archive calendar’s timezone and support windows crossing midnight.
 - Offer explicit attribution categories: self, shared family, child/family, excluded/other. Complete history always includes all permitted imported events. Personal taste excludes nonpersonal categories by default, with transparent filtering. A separate virtual family profile is a later enhancement, private by default.
 - Preview matching count/duration plus sample events before applying. Show active rules, overlap behavior and undo/edit/delete; make derived results reproducible. For a given event, assignment must be unambiguous. Rules should remain understandable and not label all plays by an artist when only a single track is implicated.
 - Synthetic fixtures include repeated bedtime listening and legitimate non-bedtime plays of the same song to test selective rules. Include a shared Christmas/party pattern.

@@ -28,7 +28,7 @@ test('listener change clears selection and preserves metric, custom range and at
   const switched = updateQuery(library, state, { listenerId: 'inez-marsh' })
   assert.equal(switched.metric, 'duration')
   assert.equal(switched.artistId, null)
-  assert.equal(switched.timeZone, 'America/New_York')
+  assert.equal(switched.timeZone, 'America/Los_Angeles')
   assert.equal(switched.startDate, state.startDate)
   assert.equal(switched.view, state.view)
   assert.ok(!('accountId' in switched))

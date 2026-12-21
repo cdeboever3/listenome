@@ -12,7 +12,8 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
-import { analyze } from '../analytics/report.ts'
+import { analyze, firstObserved } from '../analytics/report.ts'
+import { summarizePeriod } from '../analytics/temporal.ts'
 import { Bump, Matrix, Timeline } from '../charts/Timeline.tsx'
 import type { ChartProps } from '../charts/Timeline.tsx'
 import { Activity } from '../components/Activity.tsx'
@@ -23,14 +24,19 @@ import { ThemeToggle } from '../components/ThemeToggle.tsx'
 import { Dates } from '../components/Dates.tsx'
 import { ArtistFeature, Rankings, Spotlight } from '../components/Artists.tsx'
 import type { History, Query } from '../domain/model.ts'
-import { amount, count, day, month, palette, unit } from './format.ts'
-import { range, updateQuery, periodKey, periodStart } from './query.ts'
+import { amount, count, day, month, palette, periodName, unit } from './format.ts'
+import { range, updateQuery } from './query.ts'
+import { OnThisDay, memoryDateName } from '../components/OnThisDay.tsx'
+import { Temporal, TemporalNav, periodDateLabel } from '../components/Temporal.tsx'
+import { ArchiveLink } from '../components/PeriodLinks.tsx'
+import { GuidedTour } from '../components/GuidedTour.tsx'
 
 import type { Aggregation } from '../domain/report.ts'
-import { DAY_MS, parseCivilDate } from '../analytics/calendar.ts'
+import { DAY_MS, localDay, parseCivilDate, periodOn, periodRange } from '../analytics/calendar.ts'
 import { featuredLimit, useExplorer } from './explorer.ts'
 import type { EntityKind, EntityRoute, HistoryChart } from './explorer.ts'
 import './explorer.css'
+import './temporal.css'
 
 type Option = readonly [string, string]
 function Choice({
@@ -82,14 +88,18 @@ const charts: readonly [HistoryChart, string][] = [
 ]
 
 export function App({ data, privateData, status, open, reset }: Props) {
-  const { state, update, navigate, back } = useExplorer(data, privateData)
-  const { query, entity, area, chart, aggregation, period } = state
+  const explorer = useExplorer(data, privateData)
+  const { state, update, navigate, back, arrival } = explorer
+  const { entity, area, chart, aggregation, period, destination } = state
   const history = area === 'history'
+  const memories = area === 'memories'
+  const now = Date.now()
+  const today = localDay(now)
+  const query = useMemo(() => destination
+    ? { ...state.query, ...periodRange(destination), artistId: null }
+    : state.query, [state.query, destination])
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const profileButton = useRef<HTMLButtonElement>(null)
-  const origins = useRef<{ route: string | null; scroll: number; label: string | null }[]>([])
-  const previousEntity = useRef<string | null>(null)
   const [expanded, setExpanded] = useState(false)
   const { listenerId, timeZone, startDate, endDate, metric, view, artistId } = query
   const people = data.listeners
@@ -102,10 +112,20 @@ export function App({ data, privateData, status, open, reset }: Props) {
     [data, privateData, listenerId],
   )
   const color = useMemo(() => palette(catalog.map((artist) => artist.id)), [catalog])
-  const report = useMemo(
-    () => analyze(data, { listenerId, timeZone, startDate, endDate, metric, view, artistId: null }, aggregation),
-    [data, listenerId, timeZone, startDate, endDate, metric, view, aggregation],
+  const temporal = useMemo(
+    () => destination && !entity ? summarizePeriod(data, query, destination, true) : null,
+    [data, query, destination, entity],
   )
+  const report = useMemo(
+    () => temporal?.report ?? analyze(data, {
+      listenerId, timeZone, startDate, endDate: memories ? startDate : endDate, metric, view, artistId: null,
+    }, aggregation),
+    [temporal, memories, data, listenerId, timeZone, startDate, endDate, metric, view, aggregation],
+  )
+  const discoveries = useMemo(() => {
+    if (!destination || destination.scale === 'day' || entity) return null
+    return firstObserved(data, { ...query, startDate: limits.from + '-01', endDate: limits.endDate })
+  }, [data, query, destination, entity, limits])
   const selected = report.artists.find((artist) => artist.id === artistId) ?? null
   const featured = useMemo(
     () => featuredArtists(report.artists, state.featuredCount, state.included, state.excluded, artistId),
@@ -117,7 +137,12 @@ export function App({ data, privateData, status, open, reset }: Props) {
     return [...report.artists, ...catalog.filter(({ id }) => !ranked.has(id))]
   }, [report.artists, catalog])
   const { months, byCategory } = report
-  const activePeriod = period && months.some(({ key }) => key === period) ? period : null
+  const pinned = period ? periodRange(period) : null
+  const pinnedDate = pinned && pinned.endDate > startDate && pinned.startDate < endDate
+    ? pinned.startDate < startDate ? startDate : pinned.startDate
+    : null
+  const pinKey = pinnedDate ? periodOn(pinnedDate, aggregation).key : null
+  const activePeriod = pinKey && months.some(({ key }) => key === pinKey) ? pinKey : null
   const filterKey = [listenerId, startDate, endDate, metric, view, aggregation].join('/')
   const from = limits.from + '-01'
   const allYears = startDate === from && endDate === limits.endDate
@@ -133,46 +158,37 @@ export function App({ data, privateData, status, open, reset }: Props) {
     (entity.kind === 'artist' ? catalog : entity.kind === 'album' ? data.albums : data.tracks)
       .find(({ id }) => id === entity.id)?.name ?? 'Listening profile'
   )
-  const profileKey = entity ? entity.kind + '/' + entity.id : null
   useLayoutEffect(() => {
-    if (previousEntity.current === profileKey) return
-    const origin = origins.current.at(-1)
-    if (previousEntity.current && origin?.route === profileKey) {
-      origins.current.pop()
-      const target = origin.label
-        ? document.querySelector<HTMLElement>('button[aria-label="' + CSS.escape(origin.label) + '"]')
-        : !profileKey ? profileButton.current : null
-      window.scrollTo(0, origin.scroll)
-      const focus = target ?? heading.current
-      focus?.focus({ preventScroll: true })
-    } else {
-      window.scrollTo(0, 0)
-      heading.current?.focus({ preventScroll: true })
+    if (!arrival) return
+    const position = arrival.position
+    const target = position?.key
+      ? document.querySelector<HTMLElement>('[data-nav-focus="' + CSS.escape(position.key) + '"]')
+      : position?.label ? document.querySelector<HTMLElement>('[aria-label="' + CSS.escape(position.label) + '"]') : null
+    if (target) {
+      let details = target.closest('details')
+      while (details) {
+        details.open = true
+        details = details.parentElement?.closest('details') ?? null
+      }
     }
-    previousEntity.current = profileKey
-  }, [profileKey])
+    window.scrollTo(position?.x ?? 0, position?.y ?? 0)
+    const focusTarget = target ?? heading.current
+    focusTarget?.focus({ preventScroll: true })
+  }, [arrival])
 
   function change(changes: Partial<Query>, clearPeriod = false) {
-    const next = updateQuery(data, query, changes)
-    const listenerChanged = next.listenerId !== listenerId
-    if (listenerChanged) {
-      if (entity) navigate(area)
+    const next = updateQuery(data, state.query, changes)
+    if (next.listenerId !== listenerId) {
+      if (entity) navigate(area, null, destination)
       setExpanded(false)
-      update({ query: next, period: null, included: [], excluded: [] })
-    } else update({ query: next, ...(clearPeriod ? { period: null } : {}) })
+      update({ query: next, period: null, detailPin: null, calendarMonth: null, included: [], excluded: [] })
+    } else update({ query: next, ...(clearPeriod ? { period: null, calendarMonth: null } : {}) })
   }
 
   const select = (id: string) => change({ artistId: artistId === id ? null : id })
   const clear = () => change({ artistId: null })
-  const openProfile = (route: EntityRoute) => {
-    origins.current.push({
-      route: profileKey,
-      scroll: window.scrollY,
-      label: document.activeElement?.getAttribute('aria-label') ?? null,
-    })
-    navigate(area, route)
-  }
-  const openArtist = (id: string) => openProfile({ kind: 'artist', id })
+  const openProfile = (route: EntityRoute, opener?: HTMLElement) => navigate(area, route, destination, opener)
+  const openArtist = (id: string, opener?: HTMLElement) => openProfile({ kind: 'artist', id }, opener)
   const showAll = () => {
     if (history) update({ ranking: 'artist' })
     setExpanded(true)
@@ -181,7 +197,8 @@ export function App({ data, privateData, status, open, reset }: Props) {
   const shared: ChartProps = {
     report, selected, metric, units, color, select, expand: showAll, featured,
     period: activePeriod,
-    setPeriod: (key) => update({ period: key }),
+    setPeriod: (key) => update({ period: key ? { scale: aggregation, key } : null }),
+    periodActions: { nav: explorer, startDate, endDate },
     radius: state.smoothing ?? (months.length > 60 ? 3 : months.length > 12 ? 1 : 0),
     showOther: state.other,
     setShowOther: (other) => update({ other }),
@@ -194,10 +211,11 @@ export function App({ data, privateData, status, open, reset }: Props) {
   const dateLabel = startDate.endsWith('-01') && endDate.endsWith('-01') ? month : day
   const rangeLabel = dateLabel(startDate) + (dateLabel(startDate) === dateLabel(lastDate) ? '' : ' – ' + dateLabel(lastDate))
   const spotlight = (
-    <Spotlight {...shared} clear={clear} openProfile={openArtist} profileButton={profileButton} />
+    <Spotlight {...shared} clear={clear} openProfile={openArtist} />
   )
   const showChart = !history || chart === 'streamgraph'
-  const overviewSummary = !entity && !history
+  const overviewSummary = !entity && !history && !memories
+  const hasDetail = !!entity || !!destination || memories
   const ranking = history ? state.ranking : 'artist'
   const rankings = (
     <Rankings
@@ -213,7 +231,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
 
   return (
     <div className="app">
-      <Dates
+      {!destination && !memories && <Dates
         key={startDate + '/' + endDate + '/' + listenerId}
         dialog={dialog}
         min={from}
@@ -221,15 +239,16 @@ export function App({ data, privateData, status, open, reset }: Props) {
         from={startDate}
         until={endDate}
         apply={(startDate, endDate) => change({ startDate, endDate, artistId: null }, true)}
-      />
+      />}
       <header>
         <div className="brand">
           <img alt="" src="./mark.svg" />
           Listenome
         </div>
         <nav aria-label="Explore">
-          <button aria-pressed={!history && !entity} onClick={() => navigate('overview')}>Overview</button>
-          <button aria-pressed={history && !entity} onClick={() => navigate('history')}>History</button>
+          <button aria-pressed={area === 'overview' && !entity} onClick={(event) => navigate('overview', null, null, event.currentTarget)} data-nav-focus="nav-overview">Overview</button>
+          <button aria-pressed={history && !hasDetail} onClick={(event) => navigate('history', null, null, event.currentTarget)} data-nav-focus="nav-history">History</button>
+          <button aria-pressed={memories} onClick={(event) => navigate('memories', null, null, event.currentTarget)} data-nav-focus="nav-memories">On This Day</button>
         </nav>
         <div className="header-actions">
           <ThemeToggle />
@@ -246,18 +265,22 @@ export function App({ data, privateData, status, open, reset }: Props) {
         </div>
       </header>
       <main className="layout">
-        {entity && (
+        {hasDetail && (
           <button className="plain back" onClick={back}>
-            <ArrowLeft /> Back to {origins.current.at(-1)?.route ? 'previous profile' : history ? 'History' : 'Overview'}
+            <ArrowLeft /> {entity && arrival?.parentEntity ? 'Back to previous profile' :
+              destination ? entity ? 'Back to period' : 'Back' : memories ? 'Back' :
+              'Back to ' + (history ? 'History' : 'Overview')}
           </button>
         )}
+        {destination && !entity && <TemporalNav period={destination} nav={explorer} />}
         <div className="intro">
           <div>
             <h1 ref={heading} tabIndex={-1} className={entity ? 'profile-heading' : undefined}>
-              {profileName ?? (history ? <>Artist <em>history</em></> : <>Listening <em>history</em></>)}
+              {profileName ?? (destination ? periodName(destination.key) : memories ? <>On <em>This Day</em></> :
+                history ? <>Artist <em>history</em></> : <>Listening <em>history</em></>)}
             </h1>
             <div className="summary" aria-live="polite">
-              {!entity && (
+              {!hasDetail && (
                 <>
                   <strong data-testid="total">
                     {report.total === null ? 'Unavailable' : amount(report.total, metric) + ' ' + units}
@@ -265,11 +288,12 @@ export function App({ data, privateData, status, open, reset }: Props) {
                   <span>{count(report.artists.length)} artists</span>
                 </>
               )}
-              <span>{rangeLabel}</span>
+              <span>{destination ? destination.scale === 'day' ? timeZone : periodDateLabel(destination)
+                : memories ? 'Same date, across your listening history' : rangeLabel}</span>
             </div>
           </div>
           <div className="controls">
-            <Choice
+            {!destination && !memories && <Choice
               label="Date range"
               options={[...periods, ...(preset ? [] : [['active', 'Custom'] as const]), ['custom', 'Choose dates…']]}
               value={preset ? startDate : 'active'}
@@ -279,7 +303,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
               }}
             >
               <CalendarDays />
-            </Choice>
+            </Choice>}
             <Choice
               label="Attribution"
               options={[['personal', 'Personal'], ['complete', 'Complete']]}
@@ -317,8 +341,13 @@ export function App({ data, privateData, status, open, reset }: Props) {
           </div>
         </div>
         {status && <p className="notice" role="status">{status}</p>}
-        <Quality report={report} query={query} privateData={privateData} stats={data.diagnostics?.[listenerId]} />
-        {isArtist ? (
+        {!memories && !temporal && <Quality report={report} query={query} privateData={privateData} stats={data.diagnostics?.[listenerId]} />}
+        {temporal && destination ? (
+          <Temporal key={destination.key} summary={temporal} period={destination} data={data} query={query} nav={explorer}
+            discoveries={discoveries} pin={state.detailPin} setPin={(detailPin) => update({ detailPin })} />
+        ) : memories ? (
+          <OnThisDay data={data} query={query} date={state.monthDay ?? today.slice(5)} setDate={(monthDay) => update({ monthDay })} nav={explorer} now={now} />
+        ) : isArtist ? (
           profileArtist ? (
             <section className="artist-profile" aria-label="Artist listening profile">
               <ArtistFeature
@@ -326,7 +355,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
                 metric={metric}
                 units={units}
                 color={color}
-                history={{ months, queryKey: filterKey, aggregation }}
+                history={{ months, queryKey: filterKey, aggregation, period: activePeriod, setPeriod: shared.setPeriod, actions: shared.periodActions }}
                 lifetimeShare={(lifetime ?? report).getArtistProfile(entity.id)?.share}
                 fullHistory={allYears}
                 openProfile={openProfile}
@@ -351,8 +380,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
                         Aggregation
                         <select value={aggregation} onChange={(event) => {
                           const next = event.target.value as Aggregation
-                          const date = activePeriod ? periodStart(activePeriod) : null
-                          update({ aggregation: next, period: date ? periodKey(date > startDate ? date : startDate, next) : null })
+                          update({ aggregation: next, period: pinnedDate ? periodOn(pinnedDate, next) : null })
                         }}>
                           <option value="week">Weekly</option>
                           <option value="month">Monthly</option>
@@ -411,9 +439,9 @@ export function App({ data, privateData, status, open, reset }: Props) {
               </>
             )}
             {history && chart === 'activity' ? (
-              <Activity report={report} query={query} period={activePeriod} pin={(date) => {
-                update({ period: periodKey(date >= startDate && date < endDate ? date : startDate, aggregation) })
-              }} />
+              <Activity key={filterKey} report={report} query={query} period={period} pin={(period) => update({ period })}
+                calendarMonth={state.calendarMonth} selectMonth={(calendarMonth) => update({ calendarMonth })}
+                totalsScale={state.totalsScale} setTotalsScale={(totalsScale) => update({ totalsScale })} actions={shared.periodActions} />
             ) : report.total === null || (!showChart && !featured.length) ? (
               <p className="empty">{report.total === null
                 ? report.count && metric === 'duration'
@@ -434,7 +462,13 @@ export function App({ data, privateData, status, open, reset }: Props) {
               </div>
             )}
             {overviewSummary ? (
-              <div className="details">{rankings}{spotlight}</div>
+              <>
+                <aside className="memory-entry">
+                  <div><h2>On This Day</h2><p>{memoryDateName(today.slice(5))} in your listening history</p></div>
+                  <ArchiveLink nav={explorer} area="memories" className="period-link" focusKey="overview-memories">Browse memories <span aria-hidden="true">↗</span></ArchiveLink>
+                </aside>
+                <div className="details">{rankings}{spotlight}</div>
+              </>
             ) : (
               <>
                 {chart !== 'activity' && <div className="history-spotlight">{spotlight}</div>}
@@ -466,16 +500,21 @@ export function App({ data, privateData, status, open, reset }: Props) {
           </>
         )}
         <footer>
-          <div><Disc3 /> {listener.timeZone} · {privateData ? 'Private, on this device' : 'Fictional listening history'}</div>
-          <div>
+          <div><Disc3 /> {timeZone} · {privateData ? 'Private, on this device' : 'Fictional listening history'}</div>
+          {!memories && <div>
             {query.view === 'personal' ? 'Filtered out' : 'Included'} (events) · {count(byCategory.child)}{' '}
             bedtime · {count(byCategory.shared)} shared · {count(byCategory.excluded)} other
-          </div>
-          <div>
+          </div>}
+          {!memories && <div>
             {amount(report.unknownTrackValue, metric)} {units} with unknown tracks
             {metric === 'duration' && report.unknownDurationCount > 0 &&
               ' · ' + count(report.unknownDurationCount) + ' unknown durations omitted'}
-          </div>
+          </div>}
+          <GuidedTour id="temporal-v1" title="Tour temporal exploration" steps={[
+            { title: 'From a chart to a calendar period', text: 'In Overview or History, move across a chart with the pointer or arrow keys. Click, tap or press Enter to pin. Open period takes you to the calendar summary.' },
+            { title: 'From a calendar to a diary', text: 'Select a day for its local listening diary. Breadcrumbs lead to larger periods, and Back returns to the chart or calendar you came from.' },
+            { title: 'Revisit a date', text: 'On This Day compares a calendar date across the years. Choose a month and day, then open a year’s diary to see the listening in order.' },
+          ]} />
         </footer>
       </main>
     </div>

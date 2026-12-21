@@ -56,8 +56,8 @@ test('compressed projection preserves canonical analytics, source links and cros
   const file = new File([Uint8Array.from(gzipSync(blob))], 'history.listenome.gz')
   const loaded = await openLocal(file)
   const query = initialQuery(loaded)
-  assert.equal(query.startDate, '2023-01-01')
-  assert.equal(query.endDate, '2024-02-01')
+  assert.equal(query.startDate, '2022-12-01')
+  assert.equal(query.endDate, '2024-01-01')
   const { getArtistProfile: loadedProfile, getAlbumProfile: loadedAlbum, getTrackProfile: loadedTrack, ...loadedReport } =
     analyze(loaded, query)
   const { getArtistProfile: originalProfile, getAlbumProfile: originalAlbum, getTrackProfile: originalTrack, ...originalReport } =

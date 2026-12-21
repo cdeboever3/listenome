@@ -162,6 +162,68 @@ try {
       check((await number()) === totals[i].plays)
       check((await page.locator('footer').innerText()).includes('America/Los_Angeles'))
     }
+    // Return to the primary fixture listener and exercise the same bounded
+    // analytics and UI paths a user reaches from the calendar and chart controls.
+    await page.getByLabel('Listener').selectOption({ index: 0 })
+    await page.getByRole('button', { name: 'History', exact: true }).click()
+    await page.getByRole('button', { name: 'Listening activity', exact: true }).click()
+    await page.getByLabel('Totals interval').selectOption('year')
+    const yearChart = page.getByRole('group', { name: 'Listening totals' })
+    await yearChart.press('End')
+    await yearChart.press('ArrowLeft')
+    await yearChart.press('Enter')
+    const yearLink = page.getByRole('link', { name: /^Open period/ })
+    await session.send('HeapProfiler.collectGarbage')
+    const temporalStartHeap = await session.send('Runtime.getHeapUsage')
+    await measure('yearSummaryColdMs', async () => {
+      await yearLink.click()
+      await page.getByRole('heading', { name: 'A year of listening' }).waitFor()
+    })
+    check(new URL(page.url()).hash === '#/history')
+    const activeDate = page.getByRole('link', { name: / · [1-9][0-9,]* plays? · / })
+    const activeMonth = page.locator('.annual-calendar .calendar-month').filter({ has: activeDate }).last()
+    await measure('monthSummaryMs', async () => {
+      await activeMonth.locator('h3 a').click()
+      await page.locator('.month-calendar').waitFor()
+    })
+    await measure('diaryMs', async () => {
+      await page.locator('.month-calendar').getByRole('link', { name: / · [1-9][0-9,]* plays? · / }).first().click()
+      await page.locator('.diary-row').first().waitFor()
+    })
+    const adjacent = []
+    for (let i = 0; i < 5; i++) {
+      await measure('adjacentDiarySample', async () => {
+        await page.getByRole('link', { name: /^Next day/ }).click()
+        await page.getByRole('heading', { name: 'Listening diary' }).waitFor()
+      })
+      adjacent.push(timings.adjacentDiarySample)
+    }
+    delete timings.adjacentDiarySample
+    timings.adjacentDiaryMedianMs = adjacent.sort((a, b) => a - b)[2]
+    await measure('memoriesMs', async () => {
+      await page.getByRole('button', { name: 'On This Day' }).click()
+      await page.locator('.memory-year').first().waitFor()
+    })
+    check(new URL(page.url()).hash === '#/memories')
+    const comparisons = []
+    const pickerMonth = page.getByRole('combobox', { name: 'Month', exact: true })
+    for (const value of ['02', '03', '04', '05', '06']) {
+      await measure('comparisonSample', async () => {
+        await pickerMonth.selectOption(value)
+        await page.locator('.memory-year').first().waitFor()
+      })
+      comparisons.push(timings.comparisonSample)
+    }
+    delete timings.comparisonSample
+    timings.arbitraryDateMedianMs = comparisons.sort((a, b) => a - b)[2]
+    await measure('memoriesHoursMs', async () => {
+      const hours = page.getByRole('button', { name: 'Hours', exact: true })
+      await hours.click()
+      check(await hours.getAttribute('aria-pressed') === 'true')
+      await page.locator('.memory-year').first().waitFor()
+    })
+    await session.send('HeapProfiler.collectGarbage')
+    const temporalEndHeap = await session.send('Runtime.getHeapUsage')
     await page.getByText('Use demo').click()
     await page.getByLabel('Open local history').waitFor({ state: 'attached' })
     step = 'privacy and console checks'
@@ -171,6 +233,8 @@ try {
       timings,
       usedHeapMiB: Math.round(heap.usedSize / 1048576),
       listeners: totals.length,
+      temporalBeforeHeapMiB: Math.round(temporalStartHeap.usedSize / 1048576),
+      temporalAfterHeapMiB: Math.round(temporalEndHeap.usedSize / 1048576),
       errors,
       external,
     })

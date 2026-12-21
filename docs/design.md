@@ -10,7 +10,7 @@ Archive is Listenome's design system. Warm paper, Newsreader headings, DM Sans c
 
 **History** defaults to the artist heatmap, with streamgraph, rank trajectory and listening activity available from the same view control. The three artist charts share calendar resolution, featured artists, artist focus and pinned periods. The featured-artist picker combines automatic top artists with manual inclusions and exclusions. Inspection uses pointer, touch or keyboard. The heatmap offers a shared absolute scale and per-artist peak intensity, with partial coverage marks and visible gaps. Artist rank lines use the full eligible population in each period and break where a rank is unavailable.
 
-An artist’s peak is visible through the peak-normalized heatmap and profile. A future first-observed selection can support temporal exploration once coverage is visible alongside the date.
+An artist’s peak appears in the peak-normalized heatmap and profile. Period summaries show first observed artists alongside coverage.
 
 The activity view combines monthly and yearly total bars, a daily calendar for one month and a weekday-by-hour heatmap. Daily hatching distinguishes unavailable observations from covered zeros. A time pin coordinates the charts without changing the analytical range.
 
@@ -30,7 +30,7 @@ The artist profile uses a zero-based area chart with unsmoothed period values. I
 
 ## Temporal drill-down
 
-Keep inspection, pinning and navigation distinct. Hover, focus and arrow keys inspect a bin. Provide a separate **Open period** action for the inspected or pinned bin, reachable with keyboard, touch and pointer. Monthly calendar days link directly to their summaries, including covered zeros and missing days within the navigable span. Give links accessible names that include the date, value or availability, and coverage. Reserve a distinct treatment for days outside the active range in an overview calendar. Show the destination's full local date span and use date-specific labels for previous, next and parent links.
+Keep inspection, pinning and navigation distinct. Hover, focus and arrow keys inspect a bin. Provide a separate **Open period** action for the pinned bin, reachable with keyboard, touch and pointer. Monthly calendar days link directly to their summaries, including covered zeros and missing days within the navigable span. Give links accessible names that include the date, value or availability, and coverage. Reserve a distinct treatment for days outside the active range in an overview calendar. Show the destination's full local date span and use date-specific labels for previous, next and parent links.
 
 ## Onboarding and contextual visualization guidance
 
@@ -40,7 +40,7 @@ Keep inspection, pinning and navigation distinct. Hover, focus and arrow keys in
 - Use a visible focus state, logical tab order and screen-reader-readable content. Inline help should leave focus on its trigger when opened. For a dialog, support Escape, keep focus in the dialog while open and return focus to the trigger on close. Help and walkthroughs must fit narrow screens, work without hover, respect reduced motion and use legible Archive tokens in both themes.
 - Keep the first-time tour short and optional. Introduce the active product capabilities, make skip and finish actions clear, and offer a discoverable **Restart tour** action. Persist only the tour preference locally, separate from the theme and listening state.
 
-Establish the reusable help control, content pattern and accessibility behavior in M4. Apply it to the temporal visualizations and the major charts that lead into them. The polished app-wide tour follows the core product workflows.
+M4 uses inline chart disclosures and a short, optional temporal walkthrough. The full application tour follows the core product workflows.
 
 ## Global interface
 

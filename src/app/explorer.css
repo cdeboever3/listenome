@@ -212,34 +212,32 @@ button.track:hover {
   font-size: 11px;
   color: var(--muted);
 }
-.local-calendar button,
+.calendar-tile,
 .calendar-outside {
   min-height: 34px;
-  padding: 3px;
   border-radius: 2px;
   font-size: 12px;
 }
-.local-calendar button,
 .rhythm-cell {
   background: color-mix(in srgb, light-dark(#29776e, #6db4a6) var(--intensity), var(--soft));
 }
-.local-calendar button {
+.calendar-tile {
   color: light-dark(#131b19, #f9fbf7);
   background: color-mix(in srgb, light-dark(#78aaa2, #385d55) var(--intensity), var(--soft));
 }
-.local-calendar button:hover,
-.local-calendar button:focus-visible,
+.calendar-tile:hover,
+.calendar-tile:focus-within,
 .rhythm-cell[data-active] {
   position: relative;
   z-index: 1;
   outline: 2px solid var(--focus);
   outline-offset: 0;
 }
-.local-calendar button[data-gap],
+.calendar-tile[data-gap],
 .rhythm-cell[data-gap] {
   background: repeating-linear-gradient(135deg, var(--paper) 0 3px, var(--faint) 3px 4px);
 }
-.local-calendar button[data-partial] {
+.calendar-tile[data-partial] {
   border-bottom: 2px solid var(--bar);
 }
 .calendar-outside {

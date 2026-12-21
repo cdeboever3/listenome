@@ -1,12 +1,12 @@
 import { useDirectory } from './Directory.tsx'
 import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, X } from 'lucide-react'
 import { useId, useMemo } from 'react'
-import type { Ref } from 'react'
 import type { Aggregation, Month, RankedAlbum, RankedArtist, RankedTrack } from '../domain/report.ts'
 import { amount, count, day, month, percent, periodName } from '../app/format.ts'
 import type { EntityKind, EntityRoute } from '../app/explorer.ts'
 import type { ChartProps } from '../charts/Timeline.tsx'
 import { ArtistHistory } from '../charts/ArtistHistory.tsx'
+import type { PeriodActions } from './PeriodLinks.tsx'
 import { area } from '../charts/plot.tsx'
 import { smooth } from '../analytics/chart.ts'
 
@@ -43,7 +43,7 @@ export function Rankings({
   expanded: boolean
   kind: EntityKind
   byShare: boolean
-  openProfile: (route: EntityRoute) => void
+  openProfile: (route: EntityRoute, opener?: HTMLElement) => void
 }) {
   const entries: (RankedArtist | RankedAlbum | RankedTrack)[] = kind === 'artist' ? report.artists : kind === 'album' ? report.albums : report.tracks
   const { page, tools } = useDirectory(entries, kind)
@@ -67,12 +67,13 @@ export function Rankings({
       {(expanded ? page : entries.slice(0, 8)).map((row) => {
         const artist = 'series' in row ? row : null
         const hue = color('artistId' in row ? row.artistId : row.id)
-        const open = () => openProfile({ kind, id: row.id })
+        const open = (event: React.MouseEvent<HTMLButtonElement>) => openProfile({ kind, id: row.id }, event.currentTarget)
         const share = report.total ? percent(row.value / report.total) : '—'
         return (
           <div className="rank-entry" key={row.id}>
             <button
               className={'rank' + (artist ? '' : ' rank-entity')}
+              data-nav-focus={artist ? undefined : 'rank:' + row.id}
               onClick={artist ? () => select(row.id) : open}
               aria-pressed={artist ? row.id === selected?.id : undefined}
             >
@@ -158,11 +159,9 @@ export function Spotlight({
   color,
   clear,
   openProfile,
-  profileButton,
 }: Pick<ChartProps, 'report' | 'selected' | 'metric' | 'units' | 'color'> & {
   clear: () => void
-  openProfile: (id: string) => void
-  profileButton: Ref<HTMLButtonElement>
+  openProfile: (id: string, opener?: HTMLElement) => void
 }) {
   const artist = selected ?? report.artists[0]
   if (!artist) return null
@@ -177,7 +176,7 @@ export function Spotlight({
         )}
       </div>
       <ArtistFeature artist={artist} metric={metric} units={units} color={color} aggregation={report.aggregation}>
-        <button className="plain profile-link" ref={profileButton} onClick={() => openProfile(artist.id)}>
+        <button className="plain profile-link" data-nav-focus="spotlight-profile" onClick={(event) => openProfile(artist.id, event.currentTarget)}>
           View artist profile <ArrowRight />
         </button>
       </ArtistFeature>
@@ -198,11 +197,11 @@ export function ArtistFeature({
   children,
 }: Pick<ChartProps, 'metric' | 'units' | 'color'> & {
   artist: RankedArtist
-  history?: { months: Month[]; queryKey: string; aggregation: Aggregation }
+  history?: { months: Month[]; queryKey: string; aggregation: Aggregation; period: string | null; setPeriod: (key: string | null) => void; actions: PeriodActions }
   lifetimeShare?: number | null
   aggregation?: Aggregation
   fullHistory?: boolean
-  openProfile?: (route: EntityRoute) => void
+  openProfile?: (route: EntityRoute, opener?: HTMLElement) => void
   children?: React.ReactNode
 }) {
   const TrackHeading = history ? 'h2' : 'h4'
@@ -263,6 +262,9 @@ export function ArtistFeature({
           artist={artist}
           months={history.months}
           aggregation={history.aggregation}
+          period={history.period}
+          setPeriod={history.setPeriod}
+          actions={history.actions}
           metric={metric}
           color={color(artist.id)}
         />
@@ -272,7 +274,7 @@ export function ArtistFeature({
           <h2>Top albums</h2>
           {!artist.albums.length && <p className="caption">No albums with available {units}.</p>}
           {artist.albums.slice(0, 12).map((album) => (
-            <button className="track track-album" key={album.id} onClick={() => openProfile?.({ kind: 'album', id: album.id })}>
+            <button className="track track-album" key={album.id} data-nav-focus={'profile-album:' + album.id} onClick={(event) => openProfile?.({ kind: 'album', id: album.id }, event.currentTarget)}>
               <strong>{album.name}</strong>
               <span>{amount(album.value, metric)} {units}</span>
             </button>
@@ -291,7 +293,7 @@ export function ArtistFeature({
             </>
           )
           return openProfile ? (
-            <button className="track" key={track.id} onClick={() => openProfile({ kind: 'track', id: track.id })}>
+            <button className="track" key={track.id} data-nav-focus={'profile-track:' + track.id} onClick={(event) => openProfile({ kind: 'track', id: track.id }, event.currentTarget)}>
               {content}
             </button>
           ) : <div className="track" key={track.id}>{content}</div>

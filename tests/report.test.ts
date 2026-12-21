@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { analyze } from '../src/analytics/report.ts'
+import { analyze, firstObserved } from '../src/analytics/report.ts'
+import { adjacentPeriod, calendarPeriod, chartPeriod, civilDays, localDay, periodRange, validMonthDay } from '../src/analytics/calendar.ts'
+import { memoriesOnDate, summarizePeriod } from '../src/analytics/temporal.ts'
 import type { CanonicalEvent, Coverage, Duration, History, Query } from '../src/domain/model.ts'
 
 const listen = (ms: number): Duration => ({ kind: 'observed', ms })
@@ -309,7 +311,7 @@ test('distinguishes no observations, unknown duration, zero duration, partial co
   const empty = analyze({ ...fixture, events: [] }, query)
   assert.deepEqual(
     empty.months.map((month) => month.value),
-    [0, 0, 0, null],
+    [0, 0, null, null],
   )
   assert.equal(empty.total, 0)
   assert.equal(empty.count, 0)
@@ -565,4 +567,105 @@ test('listening rhythm folds repeated fall local hours and does not invent a spr
   ])
   assert.equal(spring.rhythm[6][2], null)
   assert.equal(spring.rhythm[6][3], 0)
+})
+
+test('typed calendar destinations validate leap days, Monday bins and period boundaries', () => {
+  const february = calendarPeriod('month', '2024-02')!
+  const span = periodRange(february)
+  assert.deepEqual(span, { startDate: '2024-02-01', endDate: '2024-03-01' })
+  assert.equal(civilDays(span.startDate, span.endDate).length, 29)
+  assert.deepEqual(adjacentPeriod(calendarPeriod('day', '2024-03-01')!, -1), calendarPeriod('day', '2024-02-29'))
+  assert.equal(calendarPeriod('day', '2023-02-29'), null)
+  assert.equal(calendarPeriod('month', '2024-13'), null)
+  assert.equal(chartPeriod('week', '2024-02-02'), null)
+  assert.equal(periodRange(chartPeriod('week', '2024-01-29')!).endDate, '2024-02-05')
+  assert.equal(localDay(Date.parse('2024-03-01T07:59:59Z')), '2024-02-29')
+  assert.equal(localDay(Date.parse('2024-03-01T08:00:00Z')), '2024-03-01')
+  assert.ok(validMonthDay('02-29'))
+  assert.ok(!validMonthDay('04-31'))
+})
+
+test('diary events use report filters, preserve unknowns and distinguish the two fall clock hours', () => {
+  const personal: Query = { ...query, timeZone: 'America/Los_Angeles', view: 'personal', metric: 'duration' }
+  const instant = '2024-11-03T08:30:00Z'
+  const history: History = {
+    ...fixture,
+    coverage: [coverage('2024-11-03T07:00:00Z', '2024-11-04T08:00:00Z')],
+    events: [
+      { ...event('2024-11-03T09:15:00Z', null, unknown), id: 'unknown' },
+      event('2024-11-04T08:00:00Z', 'b1'),
+      { ...event(instant, 'a1', listen(1100)), id: 'z' },
+      { ...event(instant, 'a2', estimated), id: 'a' },
+      event('2024-11-03T06:59:59Z', 'b1'),
+      event('2024-11-03T09:30:00Z', 'b1'),
+      event('2024-11-03T10:00:00Z', 'a1', listen(1000), { qualifies: false }),
+      event(instant, 'a1', listen(500), { listenerId: 'two' }),
+    ],
+    rules: [{ id: 'child', listenerId: 'one', priority: 1, trackId: 'b1', category: 'child' }],
+  }
+  const period = calendarPeriod('day', '2024-11-03')!
+  const { coverage: status, report, diary } = summarizePeriod(history, personal, period, true)
+  assert.equal(status, 'observed')
+  assert.equal(report.count, 3)
+  assert.equal(report.observedMs, 1100)
+  assert.equal(report.estimatedMs, 90000)
+  assert.equal(report.unknownDurationCount, 1)
+  assert.deepEqual(diary?.entries.map(({ event }) => event.id), ['a', 'z', 'unknown'])
+  assert.deepEqual(diary?.hours[1], { key: '1', coverage: 'observed', value: 91100, skipped: false, repeated: true })
+  assert.equal(diary?.hours[2].value, 0)
+  const complete = summarizePeriod(history, { ...personal, view: 'complete' }, period, true)
+  assert.equal(complete.diary?.entries.length, 4)
+  assert.equal(complete.report.count, 4)
+
+  const spring = summarizePeriod({
+    ...history, events: [], coverage: [coverage('2024-03-10T08:00:00Z', '2024-03-11T07:00:00Z')],
+  }, { ...personal, metric: 'count' }, calendarPeriod('day', '2024-03-10')!, true)
+  assert.equal(spring.coverage, 'observed')
+  assert.equal(spring.report.count, 0)
+  assert.equal(spring.diary?.hours[2].skipped, true)
+  assert.equal(spring.diary?.hours[2].value, null)
+  assert.equal(spring.diary?.hours[3].value, 0)
+})
+
+test('historical memories distinguish future, missing, partial and inactive dates across leap years', () => {
+  const history: History = {
+    ...fixture,
+    coverage: [
+      coverage('2012-02-29T08:00:00Z', '2012-03-01T08:00:00Z'),
+      coverage('2020-02-29T18:00:00Z', '2020-03-01T08:00:00Z'),
+    ],
+    events: [event('2024-03-01T03:00:00Z', 'a1', unknown), event('2024-03-01T08:00:00Z', 'b1')],
+  }
+  const pacific = { ...query, timeZone: 'America/Los_Angeles' }
+  const matches = memoriesOnDate(history, pacific, '02-29', Date.parse('2028-02-29T07:59:59Z'))
+  assert.deepEqual(matches.map(({ period, summary }) => [period.key, summary?.coverage ?? 'future', summary?.report.total]), [
+    ['2028-02-29', 'future', undefined],
+    ['2024-02-29', 'partial', 1],
+    ['2020-02-29', 'partial', null],
+    ['2016-02-29', 'unknown', null],
+    ['2012-02-29', 'observed', 0],
+  ])
+  assert.equal(memoriesOnDate(history, pacific, '02-29', Date.parse('2028-02-29T08:00:00Z'))[0].summary?.coverage, 'unknown')
+  const timeMemories = memoriesOnDate(history, { ...pacific, metric: 'duration' }, '02-29', Date.parse('2024-03-01T08:00:00Z'))
+  assert.equal(timeMemories[0].summary?.report.total, null)
+  assert.equal(timeMemories[0].playHighlights?.artists[0].id, 'a')
+  assert.deepEqual(memoriesOnDate(history, pacific, '02-30'), [])
+})
+
+test('first observed dates use lifetime evidence and attribution independently of the metric', () => {
+  const history: History = {
+    ...fixture, events: [
+      event('2024-03-03T01:00:00Z', 'a1', unknown),
+      event('2024-02-01T03:00:00Z', 'a1', listen(2000), { accountIds: ['lastfm'] }),
+      event('2024-02-03T03:00:00Z', 'a2', unknown, { qualifies: false }),
+      event('2024-02-04T03:00:00Z', 'a2', unknown),
+    ],
+    rules: [{ id: 'shared', listenerId: 'one', accountId: 'lastfm', priority: 1, category: 'shared' }],
+  }
+  const complete = { ...query, timeZone: 'America/Los_Angeles' }
+  const personal = { ...complete, view: 'personal', metric: 'duration' } as const
+  assert.equal(firstObserved(history, complete).artists.get('a'), '2024-01-31')
+  assert.equal(firstObserved(history, personal).artists.get('a'), '2024-02-03')
+  assert.equal(firstObserved(history, personal).tracks.get('a1'), '2024-03-02')
+  assert.equal(firstObserved(history, personal), firstObserved(history, { ...personal, metric: 'count' }))
 })
