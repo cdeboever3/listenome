@@ -2,10 +2,15 @@ import { expect, test } from '@playwright/test'
 import { generateLibrary } from '../../src/data/synthetic.ts'
 import { analyze } from '../../src/analytics/report.ts'
 import { initialQuery } from '../../src/app/query.ts'
-import { amount } from '../../src/app/format.ts'
+import { amount, month, percent } from '../../src/app/format.ts'
 
+import { streamComposition } from '../../src/analytics/chart.ts'
+import type { Report } from '../../src/domain/report.ts'
 import { reconcile } from '../../src/analytics/reconcile.ts'
 const library = reconcile(generateLibrary()).history
+
+const featuredShare = (report: Report, units: string) =>
+  'Featured artists · ' + percent(streamComposition(report).share) + ' of total ' + units
 
 const errors: string[] = []
 test.beforeEach(async ({ page }) => {
@@ -31,15 +36,29 @@ for (const [device, width, height] of [
 ] as const) {
   test('Review ' + device, async ({ page }) => {
     await page.setViewportSize({ width, height })
-    for (const concept of ['Archive', 'Atlas']) {
-      await page.getByRole('button', { name: concept, exact: true }).click()
-      await expect(page.locator('.app')).toHaveClass(new RegExp(concept.toLowerCase()))
+    await expect(page.getByRole('group', { name: 'Design concept' })).toHaveCount(0)
+    for (const view of ['Overview', 'History']) {
+      await page.getByRole('button', { name: view, exact: true }).click()
+      const chart = view === 'History' ? '.matrix' : '.ribbon'
+      await expect(page.locator(chart).first()).toBeVisible()
+      if (view === 'Overview') {
+        const note = await page.locator('.featured-share').boundingBox()
+        const stream = await page.locator('.artist-stream').boundingBox()
+        const firstBar = await page.locator('.listening-bar').first().boundingBox()
+        expect(note!.x).toBeGreaterThanOrEqual(stream!.x)
+        expect(note!.x + note!.width).toBeLessThan(firstBar!.x)
+        expect(note!.height).toBeGreaterThan(note!.width)
+        expect(note!.y).toBeGreaterThan(stream!.y)
+        expect(note!.y + note!.height).toBeLessThan(stream!.y + stream!.height - 34)
+      }
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
-      await page.screenshot({
-        path: 'screenshots/' + concept.toLowerCase() + '-' + device + '.png',
-        fullPage: true,
-      })
+      await page.screenshot({ path: 'screenshots/' + view.toLowerCase() + '-' + device + '.png' })
     }
+    await page.getByRole('button', { name: 'View artist profile' }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
+    await expect(page.getByRole('region', { name: 'Artist listening profile' })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    await page.screenshot({ path: 'screenshots/artist-profile-' + device + '.png' })
   })
 }
 
@@ -69,14 +88,18 @@ test('Filters, unified listeners, attribution and measured time', async ({ page 
   await expect(page.locator('.quality summary')).toContainText('Incomplete coverage')
   await page.getByRole('button', { name: 'Plays', exact: true }).click()
   await expect(total).toContainText('plays')
-  await page.getByRole('button', { name: 'Atlas', exact: true }).click()
+  await page.getByRole('button', { name: 'History', exact: true }).click()
   await page.getByLabel('Find artist').fill('Glass Orchard')
   await expect(page.locator('button.matrix-row')).toHaveCount(1)
   await page.locator('button.matrix-row').first().click()
-  await expect(page.locator('h3')).toHaveText('Glass Orchard')
+  await expect(page.locator('#spotlight h3')).toHaveText('Glass Orchard')
 })
 
-test('Ribbon, tooltip, ranking, matrix and concept share focus', async ({ page }) => {
+test('Overview, History visualizations and artist profile share focus', async ({ page }) => {
+  await page.getByLabel('Attribution').selectOption('complete')
+  await page.getByRole('button', { name: 'Hours', exact: true }).click()
+  await page.getByLabel('Date range').selectOption('2023-01-01')
+  const total = await page.getByTestId('total').innerText()
   const row = page.locator('.rank').nth(1)
   const name = await row.locator('strong').innerText()
   const path = page.getByRole('button', { name: 'Select ' + name, exact: true })
@@ -85,19 +108,37 @@ test('Ribbon, tooltip, ranking, matrix and concept share focus', async ({ page }
   await expect(page.getByRole('tooltip')).toContainText(name)
   await path.press('Enter')
   await expect(row).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator('h3')).toHaveText(name)
-  await page.getByRole('button', { name: 'Atlas', exact: true }).click()
-  await expect(page.locator('h3')).toHaveText(name)
-  await expect(page.locator('button.matrix-row').nth(1)).toHaveAttribute('aria-pressed', 'true')
-  await page.locator('button.matrix-row').nth(2).click()
-  const next = await page.locator('h3').innerText()
-  expect(next).not.toEqual(name)
-  await page.getByRole('button', { name: 'Archive', exact: true }).click()
-  await expect(page.locator('.rank').nth(2)).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('button', { name: 'Clear selection' }).click()
-  await expect(page.locator('.selection')).toHaveCount(0)
+  await expect(page.locator('#spotlight h3')).toHaveText(name)
   await page.getByRole('button', { name: 'History', exact: true }).click()
-  await expect(page.locator('.matrix')).toBeVisible()
+  const selected = page.locator('button.matrix-row').nth(1)
+  await expect(selected).toHaveAttribute('aria-pressed', 'true')
+  await selected.focus()
+  await selected.press('ArrowRight')
+  await expect(page.getByRole('tooltip')).toContainText('Jan 2023')
+  await page.getByRole('button', { name: 'Streamgraph', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Select ' + name, exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(page.getByTestId('total')).toHaveText(total)
+  await expect(page.getByLabel('Date range')).toHaveValue('2023-01-01')
+  await expect(page.getByLabel('Attribution')).toHaveValue('complete')
+  await expect(page.getByRole('button', { name: 'Hours', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await page.getByRole('button', { name: 'Artist heatmap', exact: true }).click()
+  await expect(selected).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'View artist profile' }).click()
+  await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeFocused()
+  await expect(page.locator('.artist-profile .track').nth(3)).toBeVisible()
+  await expect(page.locator('.artist-profile .track').first()).toContainText('hours')
+  await page.getByRole('button', { name: 'Back to History' }).click()
+  await expect(page.getByRole('button', { name: 'View artist profile' })).toBeFocused()
+  await expect(selected).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('total')).toHaveText(total)
+  await page.getByRole('button', { name: 'Clear selection' }).click()
+  await expect(selected).toHaveAttribute('aria-pressed', 'false')
 })
 
 test('Custom month boundaries, single month, reset and pointer selection', async ({ page }) => {
@@ -112,18 +153,24 @@ test('Custom month boundaries, single month, reset and pointer selection', async
   })
   await expect(page.getByTestId('total')).toHaveText(amount(expected.total, 'count') + ' plays')
   await page.locator('.ribbon path').nth(1).click()
-  await expect(page.locator('h3')).toHaveText(expected.artists[1].name)
+  await expect(page.locator('#spotlight h3')).toHaveText(expected.artists[1].name)
   await page.getByLabel('Date range').selectOption('2015-01-01')
   await expect(page.locator('.selection')).toHaveCount(0)
-  await page.locator('.legend button').last().click()
+  await expect(page.getByRole('button', { name: 'Other', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Include Other' }).click()
+  await page.getByRole('button', { name: 'Other', exact: true }).click()
   await expect(page.locator('.rank')).toHaveCount(18)
   await page.locator('.rank').nth(10).click()
   await expect(page.locator('.legend [aria-pressed=true]')).toHaveCount(1)
+  const start = initialQuery(library)
+  const report = analyze(library, start)
+  const promoted = analyze(library, { ...start, artistId: report.artists[10].id })
+  await expect(page.locator('.featured-share')).toHaveText(featuredShare(promoted, 'plays'))
 })
 
 test('Compact tablet and phone layouts support interaction with a partial source', async ({ page }) => {
   await page.getByLabel('Listener').selectOption('inez-marsh')
-  await page.getByRole('button', { name: 'Atlas', exact: true }).click()
+  await page.getByRole('button', { name: 'History', exact: true }).click()
   for (const width of [1024, 820, 600, 360, 320]) {
     await page.setViewportSize({ width, height: 850 })
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
@@ -134,7 +181,7 @@ test('Compact tablet and phone layouts support interaction with a partial source
   await expect(page.locator('.matrix .caption')).toContainText('Quarterly')
   await page.locator('button.matrix-row').nth(3).click()
   await expect(page.locator('button.matrix-row').nth(3)).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('button', { name: 'Timeline', exact: true }).click()
+  await page.getByRole('button', { name: 'Streamgraph', exact: true }).click()
   await expect(page.locator('.ribbon [aria-pressed=true]')).toHaveCount(1)
 })
 
@@ -146,12 +193,140 @@ test('Resizing with a late monthly tooltip and cancelling custom dates are safe'
   await range.selectOption('custom')
   await expect(page.getByLabel('From')).toHaveValue('2015-01')
   await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('button', { name: 'Atlas', exact: true }).click()
+  await page.getByRole('button', { name: 'History', exact: true }).click()
   const cells = page.locator('.cells').first()
   const box = await cells.boundingBox()
   await cells.hover({ position: { x: box!.width - 2, y: 10 } })
   await expect(page.getByRole('tooltip')).toContainText('Dec 2025')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator('.matrix .caption')).toContainText('Quarterly')
-  await expect(page.locator('h3')).toHaveText(analyze(library, initialQuery(library)).artists[0].name)
+  await expect(page.locator('#spotlight h3')).toHaveText(
+    analyze(library, initialQuery(library)).artists[0].name,
+  )
+})
+
+test('Total listening shares month inspection and filters, independently of artist focus', async ({
+  page,
+}) => {
+  const totals = page.getByRole('group', { name: 'Total listening by month' })
+  const tooltip = page.getByRole('tooltip')
+  const barHeights = () =>
+    totals
+      .locator('.listening-bar')
+      .evaluateAll((bars) => bars.map((bar) => Number(bar.getAttribute('height'))))
+  const query = initialQuery(library)
+  const personal = analyze(library, query)
+  const share = page.locator('.artist-stream .featured-share')
+  await expect(share).toHaveText(featuredShare(personal, 'plays'))
+  await expect(page.locator('.artist-panel-heading')).not.toContainText('%')
+
+  await expect(totals.locator('.listening-bar')).toHaveCount(personal.months.length)
+  const heights = await barHeights()
+  const first = personal.months[0]
+  expect(heights[0] / heights[1]).toBeCloseTo(first.value! / personal.months[1].value!, 8)
+  await totals.press('Home')
+  await expect(tooltip).toContainText(month(first.key))
+  await expect(tooltip).toContainText(amount(first.value, 'count') + ' plays')
+  const cursors = page.locator('.listening-panels .cursor-line')
+  await expect(cursors).toHaveCount(2)
+  expect(await cursors.first().getAttribute('x1')).toEqual(await cursors.last().getAttribute('x1'))
+  await totals.press('Enter')
+  await expect(tooltip).toContainText('Month pinned')
+  await totals.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+
+  const bar = totals.locator('.listening-bar').nth(1)
+  await bar.hover()
+  await expect(tooltip).toContainText(month(personal.months[1].key))
+  await bar.click()
+  await page.getByRole('heading', { name: 'Listening history' }).hover()
+  await expect(tooltip).toContainText('Month pinned')
+  await totals.press('Escape')
+
+  await page.locator('.rank').nth(1).click()
+  await expect(page.locator('.ribbon [aria-pressed=true]')).toHaveCount(1)
+  expect(await barHeights()).toEqual(heights)
+  await page.getByRole('button', { name: 'Include Other' }).click()
+  expect(await barHeights()).toEqual(heights)
+  await expect(page.getByRole('button', { name: 'Other', exact: true })).toBeVisible()
+  await expect(share).toHaveText(featuredShare(personal, 'plays'))
+
+  await page.getByLabel('Attribution').selectOption('complete')
+  await totals.press('Home')
+  const complete = analyze(library, { ...query, view: 'complete' })
+  await expect(share).toHaveText(featuredShare(complete, 'plays'))
+  await expect(tooltip).toContainText(amount(complete.months[0].value, 'count') + ' plays')
+  expect(await barHeights()).not.toEqual(heights)
+  await page.getByRole('button', { name: 'Hours', exact: true }).click()
+  await page.getByLabel('Date range').selectOption('2023-01-01')
+  const hours = analyze(library, { ...query, view: 'complete', metric: 'duration', startDate: '2023-01-01' })
+  await expect(share).toHaveText(featuredShare(hours, 'hours'))
+  await totals.press('Home')
+  await expect(totals.locator('.listening-bar')).toHaveCount(36)
+  await expect(tooltip).toContainText('Jan 2023')
+  await expect(tooltip).toContainText(amount(hours.months[0].value, 'duration') + ' hours')
+  await expect(page.locator('.timeline-heading').first()).toContainText('Monthly hours')
+
+  const listener = library.listeners.find((person) => person.id === 'rowan-vale')!
+  await page.getByLabel('Date range').selectOption('2015-01-01')
+  await page.getByLabel('Listener').selectOption(listener.id)
+  const gaps = analyze(library, { ...initialQuery(library, listener), view: 'complete', metric: 'duration' })
+  await expect(share).toHaveText(featuredShare(gaps, 'hours'))
+  const gap = gaps.months.find((interval) => interval.value === null)!
+  await expect(totals.locator('.listening-bar')).toHaveCount(
+    gaps.months.filter((interval) => interval.value !== null).length,
+  )
+  await expect(totals.locator(`[data-month="${gap.key}"]`)).toHaveCount(0)
+  await expect(totals.locator('.time-gap').first()).toBeVisible()
+  const artistPlot = page.locator('.artist-stream')
+  expect(await artistPlot.locator('.time-gap').first().getAttribute('x')).toEqual(
+    await totals.locator('.time-gap').first().getAttribute('x'),
+  )
+  const ribbon = page.locator('.ribbon path').first()
+  await ribbon.press('Home')
+  await expect(tooltip).toContainText(month(gaps.months[0].key))
+  await expect(cursors).toHaveCount(2)
+})
+
+test('Dark mode follows the system initially and remembers an explicit choice', async ({ page }) => {
+  const toggle = page.getByRole('button', { name: 'Dark mode' })
+  const app = page.locator('.app')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(app).toHaveCSS('background-color', 'rgb(24, 24, 22)')
+  await page.getByLabel('Attribution').selectOption('complete')
+  await page.getByRole('button', { name: 'Hours', exact: true }).click()
+  const total = await page.getByTestId('total').innerText()
+  await page.locator('.rank').nth(1).click()
+  const artist = await page.locator('.rank[aria-pressed=true] strong').innerText()
+
+  await toggle.press('Space')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(app).toHaveCSS('background-color', 'rgb(250, 249, 245)')
+  await expect(page.getByTestId('total')).toHaveText(total)
+  await expect(page.getByLabel('Attribution')).toHaveValue('complete')
+  await expect(page.locator('.rank[aria-pressed=true] strong')).toHaveText(artist)
+
+  await page.reload()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await toggle.click()
+  await page.reload()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await expect(page.locator('.listening-bar').first()).toHaveCSS('fill', 'rgb(166, 161, 149)')
+  await page.screenshot({ path: 'screenshots/overview-dark-desktop.png' })
+  await page.getByRole('group', { name: 'Total listening by month' }).press('Home')
+  await expect(page.getByRole('tooltip')).toHaveCSS('color', 'rgb(242, 239, 229)')
+  await page.getByRole('button', { name: 'History', exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await expect(toggle).toBeVisible()
+  await expect(page.locator('.matrix')).toBeVisible()
+  await page.screenshot({ path: 'screenshots/history-dark-mobile.png' })
+  await page.getByLabel('Date range').selectOption('custom')
+  const dialog = page.getByRole('dialog', { name: 'Choose dates' })
+  await expect(dialog).toHaveCSS('background-color', 'rgb(24, 24, 22)')
+  await expect(dialog.getByLabel('From')).toHaveCSS('color-scheme', 'dark')
 })

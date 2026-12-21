@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 is accepted. M2 is implemented locally and ready for review. Stop here pending the owner's next assignment.
+M1 and M2 are implemented. Archive is the chosen design direction for further work.
 
 ## M1 — Foundation and design exploration
 
@@ -8,12 +8,16 @@ The accepted foundation includes the React and TypeScript shell, synthetic gener
 
 ## M2 — Unified local histories
 
-Delivered private mapping, Spotify standard and extended JSON, Last.fm pages, ZIP handling, identity resolution, one-to-one event reconciliation and explicit local file loading. Both designs use canonical events and expose uncertainty through Data details. See [reproduction](../README.md), [results and limits](imports.md) and [analytical semantics](architecture.md). Chromium and synthetic fixtures cover the primary interactions. Broader browser and assistive technology checks remain open.
+Delivered private mapping, Spotify standard and extended JSON, Last.fm pages, ZIP handling, identity resolution, one-to-one event reconciliation and explicit local file loading. Canonical events drive the interface, with uncertainty exposed through Data details. See [reproduction](../README.md), [results and limits](imports.md) and [analytical semantics](architecture.md). Chromium and synthetic fixtures cover the primary interactions. Broader browser and assistive technology checks remain open.
+
+## Archive consolidation
+
+Archive provides a shared light and dark shell. Monthly totals align with the featured-artist streamgraph, which annotates the featured set’s share in the left margin and offers Other as an option. History offers the timeline and heatmap with shared filters and artist focus. Artist profiles reuse the spotlight’s listening trend and top tracks. Local development opens the prepared private snapshot at startup. The current six local listeners use Pacific time.
 
 ## M3 — Personal history and curation
 
-- Start with a local review of candidate pairs and edition conflicts. Allow reversible accept/reject overrides with provenance, preview the impact on totals and persist decisions separately from imports. Validate timezone defaults, standard end-time convention, short plays and estimated lengths.
-- Refine chosen UI, implement real route navigation and profiles, timeline/ranks/heatmaps, time resolution, search and finer date controls.
+- Start with a local review of candidate pairs and edition conflicts. Allow reversible accept/reject overrides with provenance, preview the impact on totals and persist decisions separately from imports. Validate standard end-time convention, short plays and estimated lengths.
+- Extend the Archive shell with routable profiles, monthly ranking trajectories in History, finer time resolution and date controls.
 - Track/album/artist views, shared state, selected metric, coverage and empty states.
 - Manual reversible attribution-rule editor with preview, time/date/account conditions, priority and undo; personal/complete/family categories. Persist demo settings locally only if clearly explained and testable.
 - Gate: profile/drilldown, filters, rules and analytics reconciling all totals; exact tests and browser verification. No real uploads.
@@ -44,7 +48,6 @@ Keep changes within approved roadmap scope.
 
 | Question | Starting position | Resolve by |
 | --- | --- | --- |
-| Visual direction | Keep both through review, compare the stream and collection as starting points | M3 |
 | Account attribution | Preview local rules on linked events, keep complete history | M3 |
 | Metrics | Evaluate short-play thresholds and track equivalents only after reviewing duration confidence | M3 |
 | Identity | Assess edition ambiguity, overrides and shared entity keys before comparisons | M3/M4 |

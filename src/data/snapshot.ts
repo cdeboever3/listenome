@@ -1,3 +1,4 @@
+import { localHistoryRoute, maxCompressedSnapshotBytes } from './local-history.ts'
 import type { CanonicalEvent, Duration, History } from '../domain/model.ts'
 
 type Row = [
@@ -102,8 +103,7 @@ export function restore(value: unknown): History {
   return { ...data, events }
 }
 
-export async function openLocal(file: File): Promise<History> {
-  if (file.size > 256 * 1024 * 1024) throw Error('Oversize snapshot')
+async function readCompressedHistory(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<History> {
   let size = 0
   const limit = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
@@ -113,7 +113,28 @@ export async function openLocal(file: File): Promise<History> {
     },
   })
   const data = await new Response(
-    file.stream().pipeThrough(new DecompressionStream('gzip')).pipeThrough(limit),
+    stream.pipeThrough(new DecompressionStream('gzip')).pipeThrough(limit),
   ).json()
   return restore(data)
+}
+
+export function openLocal(file: File): Promise<History> {
+  if (file.size > maxCompressedSnapshotBytes) return Promise.reject(Error('Oversize snapshot'))
+  return readCompressedHistory(file.stream())
+}
+
+export async function readDevelopmentHistory(): Promise<History | undefined> {
+  const response = await fetch(localHistoryRoute, {
+    mode: 'same-origin',
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+  })
+  if (response.status === 204) return undefined
+  const size = Number(response.headers.get('Content-Length'))
+  if (!response.ok || !response.body || !size || size > maxCompressedSnapshotBytes) {
+    await response.body?.cancel()
+    throw Error('Local history unavailable')
+  }
+  return readCompressedHistory(response.body)
 }

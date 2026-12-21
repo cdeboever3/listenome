@@ -1,14 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
+  ArrowLeft,
   CalendarDays,
   ChevronDown,
   Clock3,
   Disc3,
-  GalleryVerticalEnd,
   FolderOpen,
   Music2,
-  PanelsTopLeft,
   UserRound,
   UsersRound,
   X,
@@ -16,8 +15,9 @@ import {
 import { analyze } from '../analytics/report.ts'
 import { Matrix, Timeline } from '../charts/Timeline.tsx'
 import { Quality } from '../components/Quality.tsx'
+import { ThemeToggle } from '../components/ThemeToggle.tsx'
 import { Dates } from '../components/Dates.tsx'
-import { Rankings, Spotlight } from '../components/Artists.tsx'
+import { ArtistFeature, Rankings, Spotlight } from '../components/Artists.tsx'
 import type { History, Query } from '../domain/model.ts'
 import { amount, count, month, palette, unit } from './format.ts'
 import { initialQuery, range, updateQuery } from './query.ts'
@@ -63,13 +63,15 @@ interface Props {
   status: string
   open?: (file?: File) => void
   reset: () => void
-  atlas: boolean
-  setAtlas: (value: boolean) => void
 }
-export function App({ data, privateData, status, open, reset, atlas, setAtlas }: Props) {
+export function App({ data, privateData, status, open, reset }: Props) {
   const [query, setQuery] = useState(() => initialQuery(data))
   const dialog = useRef<HTMLDialogElement>(null)
   const [history, setHistory] = useState(false)
+  const [historyChart, setHistoryChart] = useState<'heatmap' | 'streamgraph'>('heatmap')
+  const [profileId, setProfileId] = useState<string | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const profileButton = useRef<HTMLButtonElement>(null)
   const [expanded, setExpanded] = useState(false)
   const change = (changes: Partial<Query>) => setQuery((q) => updateQuery(data, q, changes))
   const people = data.listeners
@@ -103,19 +105,30 @@ export function App({ data, privateData, status, open, reset, atlas, setAtlas }:
     requestAnimationFrame(() => document.getElementById('rankings')?.scrollIntoView({ block: 'start' }))
   }
   const shared = { report, metric: query.metric, color, select, units, expand: showAll }
-  const matrix = atlas ? !history : history
+  const showMatrix = history && historyChart === 'heatmap'
+  const profileArtist = profileId ? report.artists.find((artist) => artist.id === profileId) : undefined
+  const profileName = profileId ? data.artists.find((artist) => artist.id === profileId)?.name : undefined
   const from = months[0]?.key
   const through = months.at(-1)?.key
-  const nav = (
-    <nav aria-label="Explore">
-      <button aria-pressed={!history} onClick={() => setHistory(false)}>
-        {atlas ? 'Collection' : 'Overview'}
-      </button>
-      <button aria-pressed={history} onClick={() => setHistory(true)}>
-        {atlas ? 'Timeline' : 'History'}
-      </button>
-    </nav>
-  )
+
+  function openProfile(id: string) {
+    setProfileId(id)
+    requestAnimationFrame(() => {
+      window.scrollTo(0, 0)
+      heading.current?.focus({ preventScroll: true })
+    })
+  }
+
+  function closeProfile() {
+    setProfileId(null)
+    requestAnimationFrame(() => profileButton.current?.focus())
+  }
+
+  function navigate(toHistory: boolean) {
+    setProfileId(null)
+    setHistory(toHistory)
+  }
+
   const preset = query.endDate === limits.endDate && periods.some(([start]) => start === query.startDate)
   const controls = (
     <div className="controls">
@@ -129,7 +142,7 @@ export function App({ data, privateData, status, open, reset, atlas, setAtlas }:
         value={preset ? query.startDate : 'active'}
         onChange={(startDate) => {
           if (startDate === 'custom' || startDate === 'active') dialog.current?.showModal()
-          else change({ startDate, endDate: limits.endDate, artistId: null })
+          else change({ startDate, endDate: limits.endDate, artistId: profileId ? artistId : null })
         }}
       >
         <CalendarDays />
@@ -178,9 +191,11 @@ export function App({ data, privateData, status, open, reset, atlas, setAtlas }:
         ))}
     </div>
   )
-  const spotlight = <Spotlight {...shared} clear={clear} />
+  const spotlight = (
+    <Spotlight {...shared} clear={clear} openProfile={openProfile} profileButton={profileButton} />
+  )
   return (
-    <div className={atlas ? 'app atlas' : history ? 'app archive history' : 'app archive'}>
+    <div className="app">
       <Dates
         key={query.startDate + query.endDate}
         dialog={dialog}
@@ -188,148 +203,182 @@ export function App({ data, privateData, status, open, reset, atlas, setAtlas }:
         max={limits.through}
         from={from}
         through={through!}
-        apply={(startDate, endDate) => change({ startDate, endDate, artistId: null })}
+        apply={(startDate, endDate) => change({ startDate, endDate, artistId: profileId ? artistId : null })}
       />
       <header>
         <div className="brand">
           <img alt="" src="./mark.svg" />
           Listenome
         </div>
-        {!atlas && nav}
-        <div className="switch concepts" role="group" aria-label="Design concept">
-          <button onClick={() => setAtlas(false)} aria-pressed={!atlas}>
-            <PanelsTopLeft />
-            Archive
+        <nav aria-label="Explore">
+          <button aria-pressed={!history && !profileId} onClick={() => navigate(false)}>
+            Overview
           </button>
-          <button onClick={() => setAtlas(true)} aria-pressed={atlas}>
-            <GalleryVerticalEnd />
-            Atlas
+          <button aria-pressed={history && !profileId} onClick={() => navigate(true)}>
+            History
           </button>
-        </div>
-        <div className="person">
-          <Choice
-            label="Listener"
-            options={people.map((p) => [p.id, p.name])}
-            value={listener.id}
-            onChange={(listenerId) => change({ listenerId })}
-          >
-            <b>
-              {listener.name
-                .split(' ')
-                .map((word) => word[0])
-                .join('')}
-            </b>
-          </Choice>
+        </nav>
+        <div className="header-actions">
+          <ThemeToggle />
+          <div className="person">
+            <Choice
+              label="Listener"
+              options={people.map((p) => [p.id, p.name])}
+              value={listener.id}
+              onChange={(listenerId) => {
+                setProfileId(null)
+                change({ listenerId })
+              }}
+            >
+              <b>
+                {listener.name
+                  .split(' ')
+                  .map((word) => word[0])
+                  .join('')}
+              </b>
+            </Choice>
+          </div>
         </div>
       </header>
-      <div className="layout">
-        {atlas && (
-          <aside>
-            {nav}
-            {controls}
-          </aside>
+      <main className="layout">
+        {profileId && (
+          <button className="plain back" onClick={closeProfile}>
+            <ArrowLeft /> Back to {history ? 'History' : 'Overview'}
+          </button>
         )}
-        <main>
-          <div className="intro">
-            <div>
-              <h1>
-                {atlas ? (
-                  history ? (
-                    'Listening timeline'
-                  ) : (
-                    'Record collection'
-                  )
-                ) : history ? (
+        <div className="intro">
+          <div>
+            <h1 ref={heading} tabIndex={-1} className={profileId ? 'profile-heading' : undefined}>
+              {profileId ? (
+                profileName
+              ) : history ? (
+                <>
+                  Artist <em>history</em>
+                </>
+              ) : (
+                <>
+                  Listening <em>history</em>
+                </>
+              )}
+            </h1>
+            <div className="summary" aria-live="polite">
+              {!profileId && (
+                <>
+                  <strong data-testid="total">
+                    {report.total === null ? 'Unavailable' : amount(report.total, query.metric) + ' ' + units}
+                  </strong>
+                  <span>{report.artists.length} artists</span>
+                </>
+              )}
+              {from && through && (
+                <span>
+                  {month(from)}
+                  {through !== from && ' – ' + month(through)}
+                </span>
+              )}
+            </div>
+          </div>
+          {controls}
+        </div>
+        {status && (
+          <p className="notice" role="status">
+            {status}
+          </p>
+        )}
+        <Quality
+          report={report}
+          query={query}
+          privateData={privateData}
+          stats={data.diagnostics?.[listenerId]}
+        />
+        {profileId ? (
+          profileArtist ? (
+            <section className="artist-profile" aria-label="Artist listening profile">
+              <ArtistFeature artist={profileArtist} metric={metric} units={units} color={color} profile />
+            </section>
+          ) : (
+            <p className="empty">No listening for this artist with the current filters.</p>
+          )
+        ) : (
+          <>
+            {history && (
+              <div className="history-views">
+                <div className="switch" role="group" aria-label="History visualization">
+                  <button
+                    aria-pressed={historyChart === 'heatmap'}
+                    onClick={() => setHistoryChart('heatmap')}
+                  >
+                    Artist heatmap
+                  </button>
+                  <button
+                    aria-pressed={historyChart === 'streamgraph'}
+                    onClick={() => setHistoryChart('streamgraph')}
+                  >
+                    Streamgraph
+                  </button>
+                </div>
+              </div>
+            )}
+            {!report.artists.length && (showMatrix || report.total === null) ? (
+              <p className="empty">
+                {report.count > 0 && metric === 'duration' && report.total === null
+                  ? 'No reliable listening time for this period. Select Plays to explore it.'
+                  : report.total === null
+                    ? 'No coverage for this period.'
+                    : 'No identified artists in this view.'}
+              </p>
+            ) : (
+              <>
+                {showMatrix ? (
                   <>
-                    Artist <em>history</em>
+                    <Matrix {...shared} key={filterKey} />
+                    <div className="history-spotlight">{spotlight}</div>
                   </>
                 ) : (
                   <>
-                    Listening <em>history</em>
+                    <Timeline {...shared} key={filterKey} />
+                    {report.selected && (
+                      <div className="selection">
+                        <button onClick={clear}>
+                          <X /> {report.selected.name}
+                        </button>
+                        <a href="#spotlight">View spotlight</a>
+                      </div>
+                    )}
+                    {!!report.artists.length && (
+                      <div className="details">
+                        <Rankings
+                          key={filterKey}
+                          {...shared}
+                          expanded={expanded}
+                          expand={() => setExpanded(!expanded)}
+                        />
+                        {spotlight}
+                      </div>
+                    )}
                   </>
                 )}
-              </h1>
-              <div className="summary" aria-live="polite">
-                <strong data-testid="total">
-                  {report.total === null ? 'Unavailable' : amount(report.total, query.metric) + ' ' + units}
-                </strong>
-                <span>{report.artists.length} artists</span>
-                {from && through && (
-                  <span>
-                    {month(from)}
-                    {through !== from && ' – ' + month(through)}
-                  </span>
-                )}
-              </div>
-            </div>
-            {!atlas && controls}
+              </>
+            )}
+          </>
+        )}
+        <footer>
+          <div>
+            <Disc3 /> {listener.timeZone} ·{' '}
+            {privateData ? 'Private, on this device' : 'Fictional listening history'}
           </div>
-          {status && (
-            <p className="notice" role="status">
-              {status}
-            </p>
-          )}
-          <Quality
-            report={report}
-            query={query}
-            privateData={privateData}
-            stats={data.diagnostics?.[listenerId]}
-          />
-          {!report.artists.length ? (
-            <p className="empty">
-              {report.count > 0 && metric === 'duration' && report.total === null
-                ? 'No reliable listening time for this period. Select Plays to explore it.'
-                : report.total === null
-                  ? 'No coverage for this period.'
-                  : 'No identified artists in this view.'}
-            </p>
-          ) : (
-            <>
-              {(atlas || matrix) && spotlight}
-              {matrix ? (
-                <Matrix {...shared} key={filterKey} />
-              ) : (
-                <>
-                  <Timeline {...shared} key={filterKey} />
-                  {report.selected && (
-                    <div className="selection">
-                      <button onClick={clear}>
-                        <X /> {report.selected.name}
-                      </button>
-                      <a href="#spotlight">View spotlight</a>
-                    </div>
-                  )}
-                  <div className="details">
-                    <Rankings
-                      key={filterKey}
-                      {...shared}
-                      expanded={expanded}
-                      expand={() => setExpanded(!expanded)}
-                    />
-                    {!atlas && spotlight}
-                  </div>
-                </>
-              )}
-            </>
-          )}
-          <footer>
-            <div>
-              <Disc3 /> {listener.timeZone} ·{' '}
-              {privateData ? 'Private, on this device' : 'Fictional listening history'}
-            </div>
-            <div>
-              {query.view === 'personal' ? 'Filtered out' : 'Included'} (events) · {count(byCategory.child)}{' '}
-              bedtime · {count(byCategory.shared)} shared · {count(byCategory.excluded)} other
-            </div>
-            <div>
-              {amount(report.unknownTrackValue, query.metric)} {units} with unknown tracks
-              {query.metric === 'duration' &&
-                report.unknownDurationCount > 0 &&
-                ` · ${count(report.unknownDurationCount)} unknown durations omitted`}
-            </div>
-          </footer>
-        </main>
-      </div>
+          <div>
+            {query.view === 'personal' ? 'Filtered out' : 'Included'} (events) · {count(byCategory.child)}{' '}
+            bedtime · {count(byCategory.shared)} shared · {count(byCategory.excluded)} other
+          </div>
+          <div>
+            {amount(report.unknownTrackValue, query.metric)} {units} with unknown tracks
+            {query.metric === 'duration' &&
+              report.unknownDurationCount > 0 &&
+              ` · ${count(report.unknownDurationCount)} unknown durations omitted`}
+          </div>
+        </footer>
+      </main>
     </div>
   )
 }

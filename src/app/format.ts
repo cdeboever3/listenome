@@ -44,3 +44,14 @@ export function palette(ids: string[]) {
   const map = new Map(ids.map((id, i) => [id, colors[i % colors.length]]))
   return (id: string) => map.get(id) ?? '#bcb7ac'
 }
+
+// Dark and light annotation ink is selected against the artist's fill, which
+// remains consistent across themes.
+export function ribbonLabelColor(fill: string) {
+  const luminance = [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+    const channel = Number.parseInt(fill.slice(1 + i * 2, 3 + i * 2), 16) / 255
+    const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+    return sum + weight * linear
+  }, 0)
+  return luminance > 0.179 ? '#000' : '#fff'
+}

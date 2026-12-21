@@ -52,7 +52,7 @@ try {
       check((await number()) === totals[0].plays)
     })
     step = 'stream composition'
-    if (await page.locator('.scope').count()) {
+    if (await page.getByRole('button', { name: 'Include Other' }).count()) {
       await page.getByRole('button', { name: 'Include Other' }).click()
       check((await page.locator('.legend button').count()) === 9)
       await page.getByRole('button', { name: 'Hide Other' }).click()
@@ -65,8 +65,8 @@ try {
       await page.getByRole('button', { name: 'Hours', exact: true }).click()
       check(Math.abs((await number()) - (totals[0].observedMs + totals[0].estimatedMs) / 3600000) < 0.051)
     })
-    await measure('atlasMs', async () => {
-      await page.getByRole('button', { name: 'Atlas', exact: true }).click()
+    await measure('heatmapMs', async () => {
+      await page.getByRole('button', { name: 'History', exact: true }).click()
       await page.locator('button.matrix-row').first().waitFor()
       check((await page.locator('button.matrix-row').count()) <= 20)
     })
@@ -104,14 +104,18 @@ try {
     })
     await page.getByLabel('Date range').selectOption({ label: 'All years' })
     await page.getByRole('button', { name: 'Plays', exact: true }).click()
-    await page.getByRole('button', { name: 'Archive', exact: true }).click()
+    await page.getByRole('button', { name: 'Overview', exact: true }).click()
     const session = await page.context().newCDPSession(page)
     const heap = await session.send('Runtime.getHeapUsage')
     for (let i = 0; i < totals.length; i++) {
       step = 'listener check ' + i
       if (i) await page.getByLabel('Listener').selectOption({ index: i })
       check((await number()) === totals[i].plays)
+      check((await page.locator('footer').innerText()).includes('America/Los_Angeles'))
     }
+    await page.getByRole('button', { name: 'View artist profile' }).click()
+    await page.getByRole('region', { name: 'Artist listening profile' }).waitFor()
+    await page.getByRole('button', { name: 'Back to Overview' }).click()
     await page.getByText('Use demo').click()
     await page.getByLabel('Open local history').waitFor({ state: 'attached' })
     step = 'privacy and console checks'

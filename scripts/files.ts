@@ -35,7 +35,7 @@ export function discover(root: string): Mapping {
     for (const name of directories(folder)) {
       const directory = provider + '/' + name
       const id = createHash('sha256').update(directory).digest('hex').slice(0, 16)
-      listeners.push({ id, name: 'Listener ' + (listeners.length + 1), timeZone: 'UTC' })
+      listeners.push({ id, name: 'Listener ' + (listeners.length + 1), timeZone: 'America/Los_Angeles' })
       accounts.push({ id: provider + '-' + id, listenerId: id, provider, directory })
     }
   }

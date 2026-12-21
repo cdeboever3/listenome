@@ -1,5 +1,6 @@
 import { useDirectory } from './Directory.tsx'
-import { ArrowDown, ArrowUp, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, X } from 'lucide-react'
+import type { Ref } from 'react'
 import type { RankedArtist } from '../domain/report.ts'
 import { amount, month, percent } from '../app/format.ts'
 import { area, type ChartProps } from '../charts/Timeline.tsx'
@@ -123,7 +124,19 @@ function Sleeve({ artist, hue }: { artist: RankedArtist; hue: string }) {
   )
 }
 
-export function Spotlight({ report, metric, units, color, clear }: ChartProps & { clear: () => void }) {
+export function Spotlight({
+  report,
+  metric,
+  units,
+  color,
+  clear,
+  openProfile,
+  profileButton,
+}: Pick<ChartProps, 'report' | 'metric' | 'units' | 'color'> & {
+  clear: () => void
+  openProfile: (id: string) => void
+  profileButton: Ref<HTMLButtonElement>
+}) {
   const artist = report.selected ?? report.artists[0]
   if (!artist) return null
   return (
@@ -136,40 +149,65 @@ export function Spotlight({ report, metric, units, color, clear }: ChartProps & 
           </button>
         )}
       </div>
-      <div className="feature">
-        <Sleeve artist={artist} hue={color(artist.id)} />
-        <div className="artist-summary">
+      <ArtistFeature artist={artist} metric={metric} units={units} color={color}>
+        <button className="plain profile-link" ref={profileButton} onClick={() => openProfile(artist.id)}>
+          View artist profile <ArrowRight />
+        </button>
+      </ArtistFeature>
+    </section>
+  )
+}
+
+export function ArtistFeature({
+  artist,
+  metric,
+  units,
+  color,
+  profile = false,
+  children,
+}: Pick<ChartProps, 'metric' | 'units' | 'color'> & {
+  artist: RankedArtist
+  profile?: boolean
+  children?: React.ReactNode
+}) {
+  const TrackHeading = profile ? 'h2' : 'h4'
+  return (
+    <div className="feature">
+      <Sleeve artist={artist} hue={color(artist.id)} />
+      <div className="artist-summary">
+        {!profile && (
           <h3 className="clamp" title={artist.name}>
             {artist.name}
           </h3>
-          <p>
-            {amount(artist.value, metric)} {units} <span>·</span> {percent(artist.share)} of total
-          </p>
-          <Sparkline row={artist} color={color(artist.id)} />
-          <div className="facts">
+        )}
+        <p>
+          {amount(artist.value, metric)} {units} <span>·</span> {percent(artist.share)} of total
+        </p>
+        <Sparkline row={artist} color={color(artist.id)} />
+        <div className="facts">
+          <span>
+            First heard in range<b>{month(artist.firstDate)}</b>
+          </span>
+          {artist.peakMonth && (
             <span>
-              First heard in range<b>{month(artist.firstDate)}</b>
+              Peak month<b>{month(artist.peakMonth.key)}</b>
             </span>
-            {artist.peakMonth && (
-              <span>
-                Peak month<b>{month(artist.peakMonth.key)}</b>
-              </span>
-            )}
-          </div>
+          )}
         </div>
-        <div className="tracks">
-          <h4>Top tracks</h4>
-          {artist.tracks.slice(0, 3).map((track) => (
-            <div className="track" key={track.id}>
-              <strong>{track.name}</strong>
-              <span>{track.album}</span>
-              <span>
-                {amount(track.value, metric)} {units}
-              </span>
-            </div>
-          ))}
-        </div>
+        {children}
       </div>
-    </section>
+      <div className="tracks">
+        <TrackHeading>Top tracks</TrackHeading>
+        {artist.tracks.slice(0, profile ? 20 : 3).map((track) => (
+          <div className="track" key={track.id}>
+            <strong>{track.name}</strong>
+            <span>{track.album}</span>
+            <span>
+              {amount(track.value, metric)} {units}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }

@@ -33,7 +33,7 @@ See the [README](../README.md) for exact commands. The CLI scans mapped director
 
 Detect formats from the dominant Spotify row shape or nested Last.fm track arrays. Count unrecognized documents, invalid JSON, row, timestamp, duration and now-playing rejections separately. Only recognized listening fields are retained. Platform is coarsened, reasons allowlisted, and IP, location, usernames from payloads, device identifiers, URLs and images are excluded. The local provenance ledger contains relative paths. Treat it as private.
 
-The mapping is authoritative. Each import ID depends on a stable account ID and SHA-256 file digest. Identical bytes under the same account add locations to one batch. The record key includes the row locator or flattened page and track indices. Different file contents produce new source IDs even when rows overlap. Rebuilds start from mapped originals. Three successive imports produced byte-identical browser files and ledgers. Timing diagnostics vary.
+The mapping is authoritative. The current six local listeners use `America/Los_Angeles` for calendar queries. New mappings default to the same timezone and remain editable. Each import ID depends on a stable account ID and SHA-256 file digest. Identical bytes under the same account add locations to one batch. The record key includes the row locator or flattened page and track indices. Different file contents produce new source IDs even when rows overlap. Rebuilds start from mapped originals. Three successive imports produced byte-identical browser files and ledgers. Timing diagnostics vary.
 
 ### Identity and event policy
 
@@ -62,7 +62,7 @@ For an independent timing check, use unambiguous same-track second-precision pai
 
 B had 10,341 artists and 96,176 tracks. Identity classifications across observations were 253,196 direct identifiers, 94,328 text, 216,924 ambiguous and 2,032 unmatched. These measure catalog evidence, independently of event confidence. 3,417 zero playbacks and 121 identified episodes overlapped on six events, excluding 3,532 in total. Among plays, duration was measured on 290,884, estimated on 12,877 and unknown on 72,649.
 
-## Performance sample
+## M2 performance sample
 
 Local Apple M1 Pro, 10 cores, 16 GiB, macOS arm64, Node 26.5.0, npm 11.17.0. One `npm run import` took 23.19 s including diagnostics and compression. Parsing took 3.64 s, resolution 2.48 s and reconciliation including artist ordering 5.76 s. Peak process RSS was 2.23 GiB. Gzip ledgers occupied about 110 MiB, and the projection was 31,603,694 bytes. Full-history Node queries for B took 344, 309 and 327 ms for plays, time and plays.
 
@@ -70,4 +70,4 @@ After `npm run build`, `npm run benchmark` in headless Chromium 161 at 1440 × 9
 
 ## Questions for review
 
-Assess album corroboration and minute-level matches against a privately reviewed sample. Should ambiguous links be shown as a sensitivity range? How should reviewed overrides survive new exports, spelling changes and catalog splits? Should short partial plays have an optional threshold? Review standard UTC assumptions and listener timezones before drawing conclusions about daily rhythms. If higher duration coverage is needed, consider separately authorized local metadata keyed by verified recording and release IDs. No external lookups were made.
+Assess album corroboration and minute-level matches against a privately reviewed sample. Should ambiguous links be shown as a sensitivity range? How should reviewed overrides survive new exports, spelling changes and catalog splits? Should short partial plays have an optional threshold? Review standard UTC assumptions before drawing conclusions about daily rhythms. If higher duration coverage is needed, consider separately authorized local metadata keyed by verified recording and release IDs. No external lookups were made.

@@ -3,16 +3,18 @@ import { createRoot } from 'react-dom/client'
 import { App } from './app/App.tsx'
 import { generateLibrary } from './data/synthetic.ts'
 import { reconcile } from './analytics/reconcile.ts'
-import { openLocal } from './data/snapshot.ts'
+import { loopbackHosts } from './data/local-history.ts'
+import { openLocal, readDevelopmentHistory } from './data/snapshot.ts'
 import type { History } from './domain/model.ts'
 import './style.css'
 
-const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
-function Root() {
-  const [privateData, setPrivate] = useState(false)
-  const [data, setData] = useState<History>(() => reconcile(generateLibrary()).history)
-  const [status, setStatus] = useState('')
-  const [atlas, setAtlas] = useState(false)
+const local = loopbackHosts.some((host) => host === location.hostname)
+const demo = () => reconcile(generateLibrary()).history
+const root = createRoot(document.getElementById('root')!)
+function Root({ initialHistory, initialStatus = '' }: { initialHistory?: History; initialStatus?: string }) {
+  const [privateData, setPrivate] = useState(Boolean(initialHistory))
+  const [data, setData] = useState(() => initialHistory ?? demo())
+  const [status, setStatus] = useState(initialStatus)
   async function load(file?: File) {
     if (!local || !file) return
     setStatus('Opening local file…')
@@ -29,16 +31,35 @@ function Root() {
     <App
       key={String(privateData)}
       data={data}
-      atlas={atlas}
-      setAtlas={setAtlas}
       privateData={privateData}
       status={status}
       open={local ? load : undefined}
       reset={() => {
-        setData(reconcile(generateLibrary()).history)
+        setData(demo())
         setPrivate(false)
       }}
     />
   )
 }
-createRoot(document.getElementById('root')!).render(<Root />)
+async function start() {
+  if (import.meta.env.DEV && local && !new URLSearchParams(location.search).has('demo')) {
+    root.render(
+      <div className="app">
+        <main className="layout">
+          <div className="intro" role="status">
+            Opening local history…
+          </div>
+        </main>
+      </div>,
+    )
+    try {
+      root.render(<Root initialHistory={await readDevelopmentHistory()} />)
+    } catch {
+      root.render(<Root initialStatus="Could not open the prepared history. Showing the demo." />)
+    }
+    return
+  }
+  root.render(<Root />)
+}
+
+void start()

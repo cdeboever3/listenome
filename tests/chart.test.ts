@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bands, matrixData, smooth, stack } from '../src/analytics/chart.ts'
+import { bands, matrixData, smooth, stack, streamComposition } from '../src/analytics/chart.ts'
 import { analyze } from '../src/analytics/report.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
 import { initialQuery, updateQuery } from '../src/app/query.ts'
@@ -34,6 +34,10 @@ test('lower-ranked artist focus preserves monthly totals including Other and mis
   assert.equal(report.total, original.total)
   assert.ok(rows.find((row) => row.id === artistId))
   assert.ok(rows.find((row) => row.id === 'other'))
+  const featured = [...original.artists.slice(0, 7), original.artists[10]]
+  const share = featured.reduce((sum, artist) => sum + artist.value, 0) / original.total!
+  assert.equal(streamComposition(report).share, share)
+  assert.notEqual(streamComposition(original).share, share)
   assert.deepEqual(
     report.months.map((_, i) => rows.reduce((sum, row) => sum + row.values[i]!, 0)),
     report.months.map((m) => m.value),

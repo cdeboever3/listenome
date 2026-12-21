@@ -4,7 +4,11 @@ Build **Listenome**, a private-by-default music-history explorer that helps peop
 
 ## Current state
 
-M2 implements unified local listening histories. The [README](README.md) covers setup, [import findings](docs/imports.md) document results and [roadmap](docs/roadmap.md) separates delivered work from future proposals. M1 remains the accepted foundation. Both Archive and Atlas use canonical events. Preserve the synthetic-only startup and explicit loopback file picker. The owner authorized local processing only. No deployment, sharing, external enrichment or further milestone is authorized.
+M2 implements unified local listening histories. The [README](README.md) covers setup, [import findings](docs/imports.md) document results and the [roadmap](docs/roadmap.md) separates delivered work from future proposals.
+
+Archive is the design system. Overview aligns unsmoothed monthly totals with the featured-artist streamgraph. The stream's left margin shows the featured set's share for the active query. History switches between the heatmap and streamgraph while preserving filters and artist focus. Artist profiles reuse the spotlight. Light and dark modes share the same layout and artist colors. Keep the theme preference separate from listening data and query state.
+
+New local mappings default to `America/Los_Angeles`. Local development loads the prepared private snapshot on a loopback-only listener. Preserve synthetic startup for builds and previews and the manual loopback file picker. The owner authorized local processing only. No deployment, sharing, external enrichment or further milestone is authorized.
 
 - [Product](docs/product.md): intended users, workflows, feature scope and non-goals.
 - [Architecture](docs/architecture.md): technical choices, proposed contracts and data semantics.

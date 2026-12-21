@@ -6,11 +6,13 @@ Listenome turns a person's listening life into an interactive record collection.
 
 ## M2 experience
 
-Start with a person. A change of service should never require a different chart or a second session. Overview and History use one listener, date range, metric, attribution view and artist focus across all mapped accounts. Service names appear in Data details for provenance, observed dates and reconciliation. The local file picker is explicit. Every fresh session opens with five fictional listeners across 2015–2025.
+Start with a person. A change of service should never require a different chart or a second session. Overview and History use one listener, date range, metric, attribution view and artist focus across all mapped accounts. Service names appear in Data details for provenance, observed dates and reconciliation. Local development opens the prepared private snapshot at startup. The demo offers five fictional listeners across 2015–2025 and is the default in the production build. A local file picker supports manual loading.
 
 A qualifying event contributes one play. Hours include observed and clearly identified estimated time. All unknown durations remain visible as a count. Gaps and partial months communicate incomplete information. Reconciled events have one effective attribution. For the all-years Mira Ellis demo, compare 53,359 personal plays with 55,728 complete plays. Nightly plays of *Paper Moons* account for 1,904 and shared seasonal music for 465. Daytime plays of the song remain personal. Imported histories have no inferred household rules.
 
-The remaining sections describe future product direction. Comparisons, recommendations, profiles and rule editing remain open.
+Archive aligns monthly totals and a featured-artist streamgraph on Overview. History switches between that timeline and the heatmap. Light and dark modes share the same layout. Artist profiles extend the spotlight with a listening trend and top tracks for the active filters.
+
+The remaining sections describe future product direction. Comparisons, recommendations, album and track profiles, and rule editing remain open.
 
 ## Information architecture
 
@@ -45,7 +47,7 @@ Playback is not a reliable indicator of personal preference. Repeated bedtime li
 ## Analytical features
 
 - Absolute time and play counts; normalized proportion for meaningful cross-person comparisons.
-- Longitudinal artist-by-time heatmaps (daily/weekly/monthly), artist rank histories with ties handled consistently, streamgraphs with a visible Other category, adjustable moving averages, calendar/activity heatmaps, hour-of-week distribution.
+- Longitudinal artist-by-time heatmaps (daily/weekly/monthly), artist rank histories with ties handled consistently, streamgraphs with an optional Other category, adjustable moving averages, calendar/activity heatmaps, hour-of-week distribution.
 - Flexible sorting and thresholds for shared favorites (not raw play-count products). Consensus could combine support across listeners and geometric mean of normalized shares with clearly documented smoothing; show zeros and low coverage. Distinctiveness/polarization use relative distributions and support filters.
 - Musical eras: change-point detection or clustering on normalized period profiles, with user annotations; distinguish real taste changes from changed listening coverage or household context.
 - Related-artist graph: stable seeds, expandable neighbors, meaningful edge weights, node size by listening intensity, optional trim leaves; listener overlays. Use licensed/authorized metadata or sufficiently supported co-listening data and state the source. Five synthetic personas are not adequate evidence for real artist similarity.

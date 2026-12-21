@@ -56,9 +56,9 @@ test('discovery proposes one listener per source directory until accounts are ex
   assert.deepEqual(
     proposal.listeners.map((listener) => [listener.name, listener.timeZone]),
     [
-      ['Listener 1', 'UTC'],
-      ['Listener 2', 'UTC'],
-      ['Listener 3', 'UTC'],
+      ['Listener 1', 'America/Los_Angeles'],
+      ['Listener 2', 'America/Los_Angeles'],
+      ['Listener 3', 'America/Los_Angeles'],
     ],
   )
   assert.deepEqual(discover(root), proposal)
