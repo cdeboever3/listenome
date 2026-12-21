@@ -58,7 +58,20 @@ test('compressed projection preserves canonical analytics, source links and cros
   const query = initialQuery(loaded)
   assert.equal(query.startDate, '2023-01-01')
   assert.equal(query.endDate, '2024-02-01')
-  assert.deepEqual(analyze(loaded, query), analyze(history, query))
+  const { getArtistProfile: loadedProfile, getAlbumProfile: loadedAlbum, getTrackProfile: loadedTrack, ...loadedReport } =
+    analyze(loaded, query)
+  const { getArtistProfile: originalProfile, getAlbumProfile: originalAlbum, getTrackProfile: originalTrack, ...originalReport } =
+    analyze(history, query)
+  assert.deepEqual(loadedReport, originalReport)
+  for (const artist of history.artists) {
+    assert.deepEqual(loadedProfile(artist.id), originalProfile(artist.id))
+  }
+  for (const album of history.albums) {
+    assert.deepEqual(loadedAlbum(album.id), originalAlbum(album.id))
+  }
+  for (const track of history.tracks) {
+    assert.deepEqual(loadedTrack(track.id), originalTrack(track.id))
+  }
   assert.equal(loaded.events.length, 2)
   assert.deepEqual(
     loaded.events.map((e) => [e.id, e.observationIds]),

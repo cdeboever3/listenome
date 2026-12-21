@@ -144,10 +144,28 @@ test('aggregates event count, separate unknown tracks, stable rankings, coverage
     share: 0.4,
     series: [3, 0, 1, null],
     firstDate: '2024-01-01',
+    lastDate: '2024-03-04',
+    count: 4,
+    observedMs: 180_000,
+    estimatedMs: 90_000,
+    unknownDurationCount: 0,
+    albums: [{
+      id: 'album-a', name: 'First Album', value: 4, artistId: 'a', artistName: 'Baker',
+      firstDate: '2024-01-01', lastDate: '2024-03-04', count: 4,
+      observedMs: 180_000, estimatedMs: 90_000, unknownDurationCount: 0,
+    }],
     peakMonth: { key: '2024-01', coverage: 'observed', value: 3 },
     tracks: [
-      { id: 'a1', name: 'Zeta', album: 'First Album', value: 2 },
-      { id: 'a2', name: 'Alpha', album: 'First Album', value: 2 },
+      {
+        id: 'a1', name: 'Zeta', albumId: 'album-a', album: 'First Album', artistId: 'a', artistName: 'Baker', value: 2,
+        firstDate: '2024-01-01', lastDate: '2024-01-05', count: 2,
+        observedMs: 120_000, estimatedMs: 90_000, unknownDurationCount: 0,
+      },
+      {
+        id: 'a2', name: 'Alpha', albumId: 'album-a', album: 'First Album', artistId: 'a', artistName: 'Baker', value: 2,
+        firstDate: '2024-01-02', lastDate: '2024-03-04', count: 2,
+        observedMs: 60_000, estimatedMs: 0, unknownDurationCount: 0,
+      },
     ],
   })
   assert.equal(analyze(fixture, query).selected, null)
@@ -166,6 +184,11 @@ test('duration sums observed and estimated milliseconds and omits unknown durati
   assert.equal(report.count, 10)
   assert.equal(report.unknownDurationCount, 2)
   assert.equal(report.unknownTrackValue, 45_000)
+  const track = report.tracks.find(({ id }) => id === 'b1')
+  assert.equal(track?.count, 4)
+  assert.equal(track?.unknownDurationCount, 2)
+  assert.equal(track?.value, 270_000)
+  assert.equal(track?.lastDate, '2024-02-06')
   assert.deepEqual(
     report.artists.map((artist) => [artist.id, artist.value]),
     [
@@ -201,6 +224,7 @@ test('artist-month duration details separate estimates, missing time and observe
       [1, { estimatedMs: 0, unknownCount: 1, recordedDuration: false }],
     ]),
   )
+  assert.equal(report.selected?.series[1], null)
   assert.equal(report.selected?.series[2], 0)
   assert.equal(report.selected?.series[3], null)
   assert.equal(report.total, 585_000)
@@ -224,6 +248,16 @@ test('unknown-only listener duration remains unavailable within confirmed covera
   assert.equal(duration.count, 2)
   assert.equal(duration.unknownDurationCount, 2)
   assert.equal(duration.selected, null)
+  const profile = duration.getArtistProfile('b')
+  assert.equal(profile?.count, 2)
+  assert.equal(profile?.unknownDurationCount, 2)
+  assert.equal(profile?.lastDate, '2024-02-06')
+  assert.equal(profile?.peakMonth, null)
+  assert.equal(duration.getAlbumProfile('album-b')?.unknownDurationCount, 2)
+  assert.equal(duration.getTrackProfile('b1')?.count, 2)
+  assert.equal(duration.albums.length, 0)
+  assert.equal(duration.tracks.length, 0)
+  assert.ok(!duration.ranks.some((ranks) => ranks.has('b')))
   assert.deepEqual(
     duration.months.map((month) => [month.coverage, month.value]),
     Array.from({ length: 4 }, () => ['observed', null]),
@@ -475,4 +509,60 @@ test('fall DST repeats the same local rule window across 25 hours of coverage', 
   })
   assert.deepEqual(report.months, [{ key: '2024-11', coverage: 'observed', value: 3 }])
   assert.deepEqual(report.byCategory, { personal: 1, child: 2, shared: 0, excluded: 0 })
+})
+
+test('period ranks include the full eligible artist population and use stable ties', () => {
+  const report = analyze(fixture, { ...query, artistId: 'b' })
+  assert.deepEqual([...report.ranks[0]], [['a', 1], ['b', 2]])
+  assert.deepEqual([...report.ranks[1]], [['b', 1]])
+  assert.deepEqual([...report.ranks[3]], [])
+  assert.deepEqual(report.albums.map(({ id, value }) => [id, value]), [['album-a', 4], ['album-b', 4]])
+  assert.deepEqual(report.tracks.map(({ id, value }) => [id, value]), [['b1', 4], ['a1', 2], ['a2', 2]])
+  assert.equal(report.getArtistProfile('b'), report.selected)
+})
+
+test('weekly and yearly bins align to local calendar boundaries and honor clipped dates', () => {
+  const report = analyze({
+    ...fixture,
+    coverage: [coverage('2023-12-31T08:00:00Z', '2024-01-03T08:00:00Z')],
+    events: [
+      event('2024-01-01T07:59:00Z', 'a1'),
+      event('2024-01-01T08:00:00Z', 'b1'),
+      event('2024-01-03T08:00:00Z', 'a2'),
+    ],
+  }, {
+    ...query, startDate: '2023-12-31', endDate: '2024-01-03', timeZone: 'America/Los_Angeles',
+  }, 'week')
+  assert.deepEqual(report.months, [
+    { key: '2023-12-25', coverage: 'observed', value: 1 },
+    { key: '2024-01-01', coverage: 'observed', value: 1 },
+  ])
+  assert.deepEqual(report.yearly.map(({ key, value }) => [key, value]), [['2023', 1], ['2024', 1]])
+  assert.deepEqual(report.monthly.map(({ key, value }) => [key, value]), [['2023-12', 1], ['2024-01', 1]])
+  assert.equal(report.days[2].value, 0)
+  assert.equal(report.rhythm[6][23], 1)
+  assert.equal(report.rhythm[0][0], 1)
+})
+
+test('listening rhythm folds repeated fall local hours and does not invent a spring hour', () => {
+  const localQuery = { ...query, timeZone: 'America/Los_Angeles' }
+  const fall = analyze({
+    ...fixture,
+    coverage: [coverage('2024-11-03T07:00:00Z', '2024-11-04T08:00:00Z')],
+    events: [event('2024-11-03T08:10:00Z', 'a1'), event('2024-11-03T09:10:00Z', 'a1')],
+  }, { ...localQuery, startDate: '2024-11-03', endDate: '2024-11-04' }, 'year')
+  assert.deepEqual(fall.days, [{ key: '2024-11-03', coverage: 'observed', value: 2 }])
+  assert.deepEqual(fall.months, [{ key: '2024', coverage: 'observed', value: 2 }])
+  assert.equal(fall.rhythm[6][1], 2)
+  const spring = analyze({
+    ...fixture,
+    coverage: [coverage('2024-03-10T08:00:00Z', '2024-03-11T07:00:00Z')],
+    events: [],
+  }, { ...localQuery, startDate: '2024-03-10', endDate: '2024-03-12' })
+  assert.deepEqual(spring.days, [
+    { key: '2024-03-10', coverage: 'observed', value: 0 },
+    { key: '2024-03-11', coverage: 'unknown', value: null },
+  ])
+  assert.equal(spring.rhythm[6][2], null)
+  assert.equal(spring.rhythm[6][3], 0)
 })

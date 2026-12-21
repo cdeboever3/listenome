@@ -1,20 +1,21 @@
 import { useId, useMemo, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { profileTimeTicks } from '../analytics/chart.ts'
-import { amount, count, month, unit } from '../app/format.ts'
+import { amount, count, periodName, unit } from '../app/format.ts'
 import type { Query } from '../domain/model.ts'
-import type { Month, RankedArtist } from '../domain/report.ts'
+import type { Aggregation, Month, RankedArtist } from '../domain/report.ts'
 import { area, quantityAxis, TimeGrid, useWidth } from './plot.tsx'
 import type { Bounds } from './plot.tsx'
 
 interface Props {
   artist: RankedArtist
   months: Month[]
+  aggregation: Aggregation
   metric: Query['metric']
   color: string
 }
 
-export function ArtistHistory({ artist, months, metric, color }: Props) {
+export function ArtistHistory({ artist, months, aggregation, metric, color }: Props) {
   const { ref, width } = useWidth()
   const [inspected, setInspected] = useState<number | null>(null)
   const headingId = useId()
@@ -26,7 +27,12 @@ export function ArtistHistory({ artist, months, metric, color }: Props) {
   const gutter = width < 520 ? 39 : 53
   const chartWidth = Math.max(1, width - gutter - 4)
   const dx = chartWidth / months.length
-  const ticks = profileTimeTicks(months, chartWidth)
+  const ticks = aggregation === 'month'
+    ? profileTimeTicks(months, chartWidth)
+    : months.flatMap(({ key }, i) => {
+        const step = Math.max(1, Math.ceil(months.length * 98 / chartWidth))
+        return i % step === 0 ? [{ key, i, format: 'month' as const }] : []
+      })
 
   const intervals = useMemo(
     () =>
@@ -52,7 +58,7 @@ export function ArtistHistory({ artist, months, metric, color }: Props) {
   const hasPartial = intervals.some(({ coverage }) => coverage === 'partial')
   const hasEstimates =
     !!artist.durationDetails && [...artist.durationDetails.values()].some((detail) => detail.estimatedMs > 0)
-  const dateRange = month(months[0].key) + (months.length === 1 ? '' : ' – ' + month(months.at(-1)!.key))
+  const dateRange = periodName(months[0].key) + (months.length === 1 ? '' : ' – ' + periodName(months.at(-1)!.key))
 
   function inspect(event: PointerEvent<SVGSVGElement>) {
     const x = event.clientX - event.currentTarget.getBoundingClientRect().left - gutter
@@ -87,7 +93,7 @@ export function ArtistHistory({ artist, months, metric, color }: Props) {
       <figcaption className="artist-history-heading">
         <h2 id={headingId}>Listening history</h2>
         <span id={contextId}>
-          Monthly {units} · {dateRange}
+          {{ week: 'Weekly', month: 'Monthly', year: 'Yearly' }[aggregation]} {units} · {dateRange}
         </span>
       </figcaption>
       <div className="plot" ref={ref}>
@@ -145,7 +151,7 @@ export function ArtistHistory({ artist, months, metric, color }: Props) {
                   className="axis artist-history-tick"
                   textAnchor={x < 32 ? 'start' : x > chartWidth - 32 ? 'end' : 'middle'}
                 >
-                  {format === 'year' ? key.slice(0, 4) : month(key)}
+                  {format === 'year' ? key.slice(0, 4) : periodName(key)}
                 </text>
               )
             })}
@@ -172,7 +178,7 @@ export function ArtistHistory({ artist, months, metric, color }: Props) {
             aria-live="polite"
             style={{ left: Math.max(0, Math.min(width - 196, gutter + cursor + 12)), top: 3 }}
           >
-            <strong>{month(interval.key)}</strong>
+            <strong>{periodName(interval.key)}</strong>
             <span>
               {interval.value === null ? 'Unavailable' : amount(interval.value, metric) + ' ' + units}
             </span>
@@ -197,10 +203,10 @@ export function ArtistHistory({ artist, months, metric, color }: Props) {
         )}
       </div>
       <div className="artist-history-notes">
-        {hasGaps && <span>Shading marks unavailable months</span>}
+        {hasGaps && <span>Shading marks unavailable periods</span>}
         {hasPartial && <span>Underlines mark partial coverage</span>}
         {hasEstimates && <span>Includes estimated listening time</span>}
-        <span id={instructionsId}>Tap, hover or use arrow keys to inspect a month</span>
+        <span id={instructionsId}>Tap, hover or use arrow keys to inspect a period</span>
       </div>
     </figure>
   )

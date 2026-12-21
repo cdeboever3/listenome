@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   bands,
-  matrixData,
+  matrixScales,
   profileTimeTicks,
+  rankSeries,
   smooth,
   stack,
   streamComposition,
@@ -55,20 +56,17 @@ test('lower-ranked artist focus preserves monthly totals including Other and mis
   )
 })
 
-test('smoothing, stream gaps and narrow matrix bins respect unknown months', () => {
+test('smoothing, stream gaps and matrix scales respect unknown months', () => {
   const values = [0, 3, null, 10]
   assert.deepEqual(smooth(values, 1), [1, 2, null, 10])
   assert.equal(stack([{ id: 'id', name: 'test', values }], 1)[0].bounds[2], null)
   const report = analyze(library, { ...initial, listenerId: 'noa-bennett', timeZone: 'Asia/Tokyo' })
-  const { bins, rows } = matrixData(report, true)
-  assert.equal(bins.length, 44)
-  assert.equal(bins[0].coverage, 'unknown')
+  const rows = report.artists.slice(0, 3)
+  const maxima = rows.map((row) => Math.max(...row.series.map((v) => v ?? 0)))
+  assert.equal(report.months[0].coverage, 'unknown')
   assert.equal(rows[0].series[0], null)
-  for (const row of rows)
-    assert.equal(
-      row.series.reduce<number>((sum, n) => sum + (n ?? 0), 0),
-      row.value,
-    )
+  assert.deepEqual(matrixScales(rows, true), maxima)
+  assert.deepEqual(matrixScales(rows, false), rows.map(() => Math.max(...maxima)))
 })
 
 test('Paper Moons remains in personal history after removing precisely the child-attributed plays', () => {
@@ -95,4 +93,19 @@ test('profile calendar ticks adapt to the date range and width', () => {
     ['2015-09', '2015-11', '2016-01', '2016-03', '2016-05'],
   )
   assert.ok(short.every(({ format }) => format === 'month'))
+})
+
+test('curated artists keep full-population ranks and unavailable periods', () => {
+  const report = analyze(library, initial)
+  const artist = report.artists[8]
+  const months = [
+    { key: '2025-01', coverage: 'observed', value: 20 },
+    { key: '2025-02', coverage: 'observed', value: 10 },
+    { key: '2025-03', coverage: 'unknown', value: null },
+    { key: '2025-04', coverage: 'partial', value: 25 },
+  ] as const
+  const ranks = [new Map([[artist.id, 9]]), new Map<string, number>(), new Map(), new Map([[artist.id, 15]])]
+  const curated = { ...artist, series: [4, 0, null, 2] }
+  assert.deepEqual(rankSeries({ ...report, months: [...months], ranks }, [curated])[0].ranks, [9, null, null, 15])
+  assert.equal(streamComposition({ ...report, months: [...months], total: 55 }, [curated]).share, 6 / 55)
 })

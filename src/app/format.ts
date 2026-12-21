@@ -55,3 +55,9 @@ export function ribbonLabelColor(fill: string) {
   }, 0)
   return luminance > 0.179 ? '#000' : '#fff'
 }
+
+const civilDate = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+})
+export const day = (key: string) => civilDate.format(new Date(key + 'T00:00:00Z'))
+export const periodName = (key: string) => key.length === 4 ? key : key.length === 7 ? month(key) : day(key)

@@ -1,0 +1,300 @@
+.history-views,
+.history-fields,
+.feature-picker-tools,
+.entity-profile-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.history-views {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.history-views .switch {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.field select,
+dialog select {
+  min-height: 31px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 5px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.field select:focus-visible,
+.feature-picker summary:focus-visible,
+.activity :is(svg, .rhythm-grid):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.feature-picker {
+  margin: 0 0 16px;
+  border-bottom: 1px solid var(--faint);
+}
+.feature-picker summary {
+  display: flex;
+  width: fit-content;
+  gap: 7px;
+  align-items: center;
+  padding: 5px 0 9px;
+  cursor: pointer;
+  font-weight: 550;
+}
+.feature-picker summary strong {
+  font-weight: inherit;
+}
+.feature-picker summary span {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.feature-picker .directory {
+  margin: 0;
+  flex: 1 1 260px;
+}
+.feature-picker-tools {
+  margin-top: 4px;
+}
+.feature-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 0 20px;
+  padding: 0;
+  list-style: none;
+}
+.feature-results li,
+.rank-entry {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border-top: 1px solid var(--faint);
+}
+.feature-results label {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  min-height: 38px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.feature-results i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.feature-results input {
+  margin: 0;
+  accent-color: var(--ink);
+}
+.rank-entry .rank {
+  border: 0;
+  min-width: 0;
+}
+.rank-entry .rank-name {
+  min-width: 0;
+  text-align: left;
+}
+.rank-name > span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.rank-entry .rank-entity {
+  grid-template-columns: 36px 12px minmax(0, 1fr) max-content 58px;
+}
+.profile-action {
+  flex: 0 0 34px;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  color: var(--muted);
+  border-radius: 4px;
+}
+.profile-action:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.history-rankings {
+  border-top: 1px solid var(--line);
+  margin-top: 28px;
+  padding-top: 16px;
+}
+.history-rankings .history-fields {
+  margin-bottom: 18px;
+}
+.history-rankings .rankings {
+  max-width: 880px;
+}
+.profile-coverage {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 12px;
+}
+.profile-coverage p {
+  margin: 3px 0;
+}
+.artist-profile .facts {
+  flex-wrap: wrap;
+  gap: 8px 22px;
+}
+button.track {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button.track:hover {
+  background: var(--soft);
+}
+.tracks .track-album {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.entity-profile,
+.activity-detail {
+  border-top: 1px solid var(--line);
+  margin-top: 26px;
+  padding-top: 20px;
+}
+.entity-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 15px 30px;
+}
+.entity-facts dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.entity-facts dd {
+  margin: 2px 0 0;
+  font: 26px/1.1 var(--heading);
+}
+.entity-tracks {
+  max-width: 880px;
+  margin-top: 24px;
+}
+.activity .section-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0 0 10px;
+}
+.activity-detail {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.5fr);
+  gap: 30px clamp(22px, 4vw, 64px);
+}
+.activity-plot {
+  cursor: crosshair;
+}
+.local-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  text-align: center;
+}
+.calendar-weekday {
+  font-size: 11px;
+  color: var(--muted);
+}
+.local-calendar button,
+.calendar-outside {
+  min-height: 34px;
+  padding: 3px;
+  border-radius: 2px;
+  font-size: 12px;
+}
+.local-calendar button,
+.rhythm-cell {
+  background: color-mix(in srgb, light-dark(#29776e, #6db4a6) var(--intensity), var(--soft));
+}
+.local-calendar button {
+  color: light-dark(#131b19, #f9fbf7);
+  background: color-mix(in srgb, light-dark(#78aaa2, #385d55) var(--intensity), var(--soft));
+}
+.local-calendar button:hover,
+.local-calendar button:focus-visible,
+.rhythm-cell[data-active] {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+.local-calendar button[data-gap],
+.rhythm-cell[data-gap] {
+  background: repeating-linear-gradient(135deg, var(--paper) 0 3px, var(--faint) 3px 4px);
+}
+.local-calendar button[data-partial] {
+  border-bottom: 2px solid var(--bar);
+}
+.calendar-outside {
+  opacity: 0.46;
+}
+.rhythm-axis,
+.rhythm-row {
+  display: grid;
+  align-items: center;
+  gap: 2px;
+}
+.rhythm-axis {
+  margin: 6px 0 4px 30px;
+  grid-template-columns: repeat(4, 1fr);
+  font-size: 11px;
+  color: var(--muted);
+}
+.rhythm-row {
+  grid-template-columns: 28px repeat(24, minmax(0, 1fr));
+  min-height: 24px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.rhythm-cell {
+  height: 20px;
+  border-radius: 2px;
+  cursor: crosshair;
+}
+.activity-detail .caption {
+  min-height: 34px;
+}
+@media (max-width: 800px) {
+  .activity-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .daily-listening {
+    max-width: 440px;
+  }
+}
+@media (max-width: 675px) {
+  .history-views .switch button {
+    font-size: 12px;
+    padding-inline: 8px;
+  }
+  .rank-entry .rank-entity {
+    grid-template-columns: 25px 7px minmax(0, 1fr) max-content 46px;
+  }
+  .rank-entry .profile-action {
+    flex-basis: 28px;
+  }
+  .artist-profile .track-album {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .artist-profile .track-album span:last-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}

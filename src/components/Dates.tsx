@@ -1,21 +1,30 @@
 import { useState } from 'react'
 import type { RefObject } from 'react'
+import { DAY_MS, parseCivilDate } from '../analytics/calendar.ts'
 
 interface Props {
   dialog: RefObject<HTMLDialogElement | null>
   min: string
   max: string
   from: string
-  through: string
+  until: string
   apply: (startDate: string, endDate: string) => void
 }
 
-const validMonth = (month: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month)
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
-export function Dates({ dialog, min, max, from, through, apply }: Props) {
+export function Dates({ dialog, min, max, from, until, apply }: Props) {
+  const through = iso(parseCivilDate(until) - DAY_MS)
+  const fullMonths = from.endsWith('-01') && until.endsWith('-01')
+  const [precision, setPrecision] = useState(fullMonths ? 'month' : 'day')
   const [start, setStart] = useState(from)
   const [end, setEnd] = useState(through)
-  const valid = validMonth(start) && validMonth(end) && start <= end && start >= min && end <= max
+  const startValue = precision === 'month' ? start.slice(0, 7) : start
+  const endValue = precision === 'month' ? end.slice(0, 7) : end
+  const first = precision === 'month' ? startValue + '-01' : startValue
+  const last = precision === 'month' ? endValue + '-01' : endValue
+  const valid = parseCivilDate(first) <= parseCivilDate(last) && first >= min && last < max
+
   return (
     <dialog
       ref={dialog}
@@ -23,48 +32,61 @@ export function Dates({ dialog, min, max, from, through, apply }: Props) {
       onClose={() => {
         setStart(from)
         setEnd(through)
+        setPrecision(fullMonths ? 'month' : 'day')
       }}
     >
       <form
         onSubmit={(event) => {
           event.preventDefault()
           if (!valid) return
-          const exclusive = new Date(end + '-01T00:00:00Z')
-          exclusive.setUTCMonth(exclusive.getUTCMonth() + 1)
+          const exclusive = new Date(parseCivilDate(last))
+          if (precision === 'month') exclusive.setUTCMonth(exclusive.getUTCMonth() + 1)
+          else exclusive.setUTCDate(exclusive.getUTCDate() + 1)
           dialog.current?.close()
-          apply(start + '-01', exclusive.toISOString().slice(0, 10))
+          apply(first, iso(exclusive.getTime()))
         }}
       >
         <h2>Choose dates</h2>
         <label>
+          Date precision
+          <select
+            value={precision}
+            onChange={(event) => setPrecision(event.target.value)}
+          >
+            <option value="month">Months</option>
+            <option value="day">Days</option>
+          </select>
+        </label>
+        <label>
           From
           <input
-            type="month"
-            value={start}
-            min={min}
-            max={max}
+            type={precision === 'month' ? 'month' : 'date'}
+            value={startValue}
+            min={precision === 'month' ? min.slice(0, 7) : min}
             required
-            placeholder="YYYY-MM"
-            onChange={(event) => setStart(event.target.value)}
+            onChange={(event) => setStart(precision === 'month' ? event.target.value + '-01' : event.target.value)}
           />
         </label>
         <label>
           Through
           <input
-            type="month"
-            value={end}
-            min={start}
-            max={max}
+            type={precision === 'month' ? 'month' : 'date'}
+            value={endValue}
+            min={startValue}
+            max={precision === 'month' ? throughLimit(max).slice(0, 7) : throughLimit(max)}
             required
-            placeholder="YYYY-MM"
-            onChange={(event) => setEnd(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value
+              if (precision === 'day' || !value) setEnd(value)
+              else {
+                const monthEnd = new Date(parseCivilDate(value + '-01'))
+                monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0)
+                setEnd(iso(monthEnd.getTime()))
+              }
+            }}
           />
         </label>
-        {!valid && (
-          <p role="alert">
-            Choose months in order between {min} and {max}.
-          </p>
-        )}
+        {!valid && <p role="alert">Choose an ordered range within the listener’s history.</p>}
         <div>
           <button type="button" onClick={() => dialog.current?.close()}>
             Cancel
@@ -77,3 +99,4 @@ export function Dates({ dialog, min, max, from, through, apply }: Props) {
     </dialog>
   )
 }
+const throughLimit = (exclusive: string) => iso(parseCivilDate(exclusive) - DAY_MS)

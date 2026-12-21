@@ -12,19 +12,23 @@ A qualifying event contributes one play. Hours include observed and clearly iden
 
 Archive aligns monthly totals and a featured-artist streamgraph on Overview. History switches between that timeline and the heatmap. Light and dark modes share the same layout. Artist profiles extend the spotlight with a listening trend and top tracks for the active filters.
 
-The remaining sections describe future product direction. Comparisons, recommendations, album and track profiles, and rule editing remain open.
+## M3 experience
+
+Overview keeps the paired timeline and spotlight. History adds full-population artist ranks, flexible period and artist controls, and local calendar and listening rhythm views. Artist, album and track rankings link to profiles. The shared context travels between views and returns with Back. See [Explore](../README.md#explore).
+
+The remaining sections describe future product direction. Addressable period summaries, diaries, comparisons, recommendations and rule editing remain open.
 
 ## Information architecture
 
 | Area | Primary task | Main content |
 | --- | --- | --- |
 | Overview | Understand a listening life at a glance | Summary, recent discoveries, top artists, memorable periods, featured comparison |
-| History | Explore evolution over time | Artist/album/track rankings, streamgraph, artist-by-time heatmap, rank trajectories, listening rhythm, musical eras |
+| History | Explore evolution over time | Artist/album/track rankings, streamgraph, artist-by-time heatmap, rank trajectories, calendar summaries, daily listening diaries, On This Day, listening rhythm, musical eras |
 | People | Explore musical relationships | Listener profiles, pairwise and group comparisons, listener-by-artist heatmap, shared favorites, taste similarity over time |
 | Discover | Find music worth exploring | Explainable friend-based recommendations, rediscoveries, related-artist exploration |
 | Library | Search and manage the underlying collection | Artists/albums/tracks, imports and data coverage, attribution rules, profile settings |
 
-Every entity (artist, album, track, listener) should eventually have a profile/deep link. Clicking an artist in a streamgraph should lead to the same entity and selection state as clicking it in a ranking or recommendation. Navigation, selected listeners, date range, attribution view, entity granularity and metric remain consistent wherever applicable. Views must say when a global filter is not applicable.
+Every entity (artist, album, track, listener) should eventually have a profile/deep link. Chart focus and profile navigation should be consistent in rankings, charts and recommendations. Navigation, selected listeners, date range, attribution view, entity granularity and metric remain consistent wherever applicable. Views must say when a global filter is not applicable.
 
 ## Core workflows
 
@@ -33,6 +37,14 @@ Every entity (artist, album, track, listener) should eventually have a profile/d
 3. Compare arbitrary subsets of listeners. See simple shared-favorite lists and normalized shares, comparison matrix sortable by consensus, distinctiveness, polarization, friend opportunity; explore a taste map with transparent similarity metrics and temporal changes.
 4. Choose a friend; find artists/albums/tracks they love that you rarely/never listen to, with evidence for why each recommendation appears, and links to artist detail. Avoid fabricated match probabilities. Later introduce collaborative filtering, novelty and retrospective temporal holdout tests.
 5. Search the library. Identify misattributed listening (children's sleep music, party playlists, shared speakers, etc.). Preview a reversible rule, see affected events, apply and toggle between personal and complete history. Eventually attribute to a private virtual family/kids profile rather than merely exclude.
+
+## M4 — Temporal exploration and listening diaries
+
+- Open a period from a timeline chart or a direct link. Navigate between year, month and day summaries and move to adjacent periods. Each summary shows listening totals and highlights for the selected listener, metric and attribution view.
+- Explore a month in a clickable calendar heatmap. Select a day to open its summary and diary, with plays in chronological order and timestamps shown in the selected local timezone.
+- Open On This Day to compare listening on the same local calendar month and day across historical years. See each year's summary and coverage, and open its diary. February 29 comparisons use leap years.
+
+These views use the same canonical listening history and attribution filters as Overview and History across all mapped providers. Play counts and time estimates follow the existing metric definitions. Show partial and unknown coverage alongside observed values, distinguish confirmed zero listening from missing coverage, and identify estimated time and plays with unknown duration.
 
 ## Listening attribution (de-kidding)
 

@@ -68,6 +68,23 @@ Local Apple M1 Pro, 10 cores, 16 GiB, macOS arm64, Node 26.5.0, npm 11.17.0. One
 
 After `npm run build`, `npm run benchmark` in headless Chromium 161 at 1440 × 960 measured synthetic startup 498 ms, file selection through first private chart 1,300 ms, artist focus 53 ms, Hours 317 ms, Atlas 116 ms, paging plus selection 134 ms, search 33 ms and range change 99 ms. Timings include browser automation and two animation frames. Sampled JS heap was 444 MiB. All six listener totals agreed, with zero browser errors or external requests. These are single-run measurements, not latency guarantees. No private images or traces were captured.
 
+## M3 performance sample
+
+The local benchmark reused the 31.6 MB private projection for six listeners and 500,490 canonical events. The largest history spans 176 local months with 10,319 artists and 89,853 ranked tracks in plays. Chromium 161 at 1440 × 960 measured the following with the production build. Timing includes automation and two animation frames.
+
+| Interaction | Milliseconds |
+| --- | ---: |
+| Synthetic startup / local file through first chart | 476 / 1,233 |
+| Artist focus / feature toggle / profile | 59 / 67 / 70 |
+| Artist search / track search | 49 / 43 |
+| Heatmap / rank trajectory / listening activity | 100 / 67 / 62 |
+| Last three years / weekly aggregation / yearly aggregation | 133 / 516 / 383 |
+| Switch from plays to hours across the full history | 717 |
+
+Sampled browser JS heap was 640 MiB after exercising the new views. The sample includes allocations awaiting garbage collection. All six listeners matched their import play totals and used America/Los_Angeles. The benchmark recorded zero browser errors and zero external requests. Private verification emits aggregate output. The screenshots use the fictional library.
+
+Metric changes and full-history aggregation remain the most expensive interactive queries. Use M4 diary and longest-history workloads to decide whether a disposable query cache or worker is warranted.
+
 ## Questions for review
 
 Assess album corroboration and minute-level matches against a privately reviewed sample. Should ambiguous links be shown as a sensitivity range? How should reviewed overrides survive new exports, spelling changes and catalog splits? Should short partial plays have an optional threshold? Review standard UTC assumptions before drawing conclusions about daily rhythms. If higher duration coverage is needed, consider separately authorized local metadata keyed by verified recording and release IDs. No external lookups were made.

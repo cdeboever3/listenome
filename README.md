@@ -1,6 +1,6 @@
 # Listenome
 
-Explore one person's music history across services. Archive combines a listening streamgraph, artist heatmap and profiles. Five fictional listeners across 2015–2025 are included, with an optional local importer for Spotify and Last.fm. The demo runs independently of every private file.
+Explore one person's music history across services. Archive pairs a listening overview with shared timeline views, listening activity, and artist, album and track profiles. Five fictional listeners across 2015–2025 are included, with an optional local importer for Spotify and Last.fm. The demo runs independently of every private file.
 
 ## Run locally
 
@@ -28,9 +28,11 @@ The dev server streams the prepared snapshot to same-origin requests on a loopba
 ## Explore
 
 - Use the moon or sun button beside the listener selector to change the theme. Listenome follows the system appearance until you choose a theme, then remembers your choice in that browser.
-- **Overview** aligns unsmoothed monthly totals with the featured-artist streamgraph. The left margin shows the featured set’s share of the selected period. **History** offers an artist-by-time heatmap and a streamgraph with shared filters and artist focus. Open the spotlight’s **View artist profile** for an axis-labeled monthly listening chart and top tracks.
-- Change listener, months, **Plays / Hours** or **Personal / Complete**. Open **Data details** for gaps, source spans, reconciliation and estimated time. A scrobble counts once even if its duration is unknown. Hours include estimates and omit unknown time.
-- Focus an artist in the stream, legend, rankings or matrix. Use Tab, arrow keys, Enter or Space and **Clear selection**. **Browse** opens searchable rankings. Try Mira Ellis with all years and switch to Complete to see bedtime and shared music. Imported histories start without attribution rules.
+- **Overview** aligns total-listening bars and a featured-artist streamgraph. The vertical annotation gives the featured set’s share across the selected range. **Include Other** adds the remaining listening to the ribbons.
+- **History** offers the artist heatmap, streamgraph and full-population artist ranks in weekly, monthly or yearly periods. Pin a period to carry it between charts. Set the automatic featured count, search for any artist and check or uncheck individual artists in **Choose featured artists**. Switch the heatmap between absolute intensity and each artist’s peak, or adjust stream smoothing.
+- Choose a listener, a date preset or exact local dates, **Plays / Hours**, and **Personal / Complete**. **Listening activity** shows monthly and yearly totals, daily listening in a month and listening by local weekday and hour. **Data details** explains gaps and how time is measured or estimated.
+- Focus a chart artist for a spotlight. Use the profile arrow beside an artist or **View artist profile** for a dedicated history, peak periods, albums and tracks. History rankings also link to album and track profiles. Browser Back restores the prior view and filters. Synthetic links restore filters on reload. Private profiles and filters stay in the current browser session’s memory.
+- Try Mira Ellis with all years and switch to Complete to see bedtime and shared music. Imported histories start without attribution rules.
 
 ## Verify
 
@@ -46,4 +48,4 @@ npm run benchmark
 
 Stop a manual preview before the synthetic Chromium suite on port 4173. It writes ignored synthetic captures to `screenshots/`, including desktop, tablet, and phone views and dark-mode previews. The optional final command needs the private import and runs a separate Chromium check on port 4193 without screenshots or traces. It reports timings, heap, errors and blocked requests.
 
-See [analysis and storage](docs/architecture.md), [import results](docs/imports.md), [design questions](docs/design.md) and the [roadmap](docs/roadmap.md). Local review and reversible curation are proposed next. Sharing and deployment require separate approval.
+See [analysis and storage](docs/architecture.md), [import results](docs/imports.md), [design questions](docs/design.md) and the [roadmap](docs/roadmap.md). The next milestone is temporal summaries and listening diaries. Sharing and deployment require separate approval.

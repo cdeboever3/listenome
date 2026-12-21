@@ -68,29 +68,72 @@ try {
     await measure('heatmapMs', async () => {
       await page.getByRole('button', { name: 'History', exact: true }).click()
       await page.locator('button.matrix-row').first().waitFor()
-      check((await page.locator('button.matrix-row').count()) <= 20)
+      check((await page.locator('button.matrix-row').count()) === 8)
     })
+    await page.getByText('Choose featured artists', { exact: true }).click()
+    const picker = page.getByLabel('Find artist').locator('xpath=ancestor::details')
     await measure('pageMs', async () => {
       await page.getByLabel('Next artists').click()
-      await page.locator('button.matrix-row').first().click()
+      await picker.getByRole('checkbox').first().waitFor()
     })
     await measure('searchMs', async () => {
       // The longest visible name is used only inside the page.
       check(
-        await page.evaluate(() => {
-          const names = Array.from(document.querySelectorAll('.matrix-name')).map(
-            (node) => node.lastChild?.textContent ?? '',
+        await picker.evaluate((directory) => {
+          const names = Array.from(directory.querySelectorAll('input[type=checkbox]')).map(
+            (node) => node.getAttribute('aria-label')?.replace(/^Feature /, '') ?? '',
           )
-          const input = document.querySelector<HTMLInputElement>('.directory input')!
+          const input = directory.querySelector<HTMLInputElement>('input[type=search]')!
           const name = names.sort((a, b) => b.length - a.length)[0]
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, name)
           input.dispatchEvent(new Event('input', { bubbles: true }))
           return !!name
         }),
       )
+      check((await page.locator('button.matrix-row').count()) === 8)
     })
-    check((await page.locator('button.matrix-row').count()) > 0)
-    await page.locator('button.matrix-row').first().click()
+    await measure('featuredMs', async () => {
+      const choice = picker.getByRole('checkbox').first()
+      await choice.check()
+      check(await choice.isChecked())
+    })
+    await measure('weeklyMs', async () => {
+      await page.getByLabel('Aggregation').selectOption('week')
+      await page.locator('button.matrix-row').first().waitFor()
+    })
+    await measure('yearlyMs', async () => {
+      await page.getByLabel('Aggregation').selectOption('year')
+      await page.locator('button.matrix-row').first().waitFor()
+    })
+    await measure('ranksMs', async () => {
+      await page.getByRole('button', { name: 'Artist ranks', exact: true }).click()
+      await page.getByLabel('Ranking category').waitFor()
+      await page.getByLabel('Ranking values').selectOption('share')
+    })
+    await measure('trackRankMs', async () => {
+      await page.getByLabel('Ranking category').selectOption('track')
+      await page.locator('#rankings').getByRole('heading', { name: 'Top tracks', exact: true }).waitFor()
+    })
+    await page.locator('#rankings button[aria-expanded=false]').click()
+    await measure('trackSearchMs', async () => {
+      check(await page.locator('#rankings').evaluate((section) => {
+        const titles = [...section.querySelectorAll('.rank strong')].map((node) => node.textContent ?? '')
+        const title = titles.sort((a, b) => b.length - a.length)[0]
+        const search = section.querySelector('input[type=search]')
+        if (!title || !search) return false
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, title)
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+        return true
+      }))
+      check((await page.locator('#rankings .rank').count()) > 0)
+    })
+    await page.getByLabel('Ranking category').selectOption('artist')
+    await measure('rhythmMs', async () => {
+      await page.getByRole('button', { name: 'Listening activity', exact: true }).click()
+      await page.getByRole('heading', { name: 'Listening by hour and weekday', exact: true }).waitFor()
+    })
+    await page.getByRole('button', { name: 'Artist heatmap', exact: true }).click()
+    await page.getByLabel('Aggregation').selectOption('month')
     for (const width of [768, 390, 320, 1440]) {
       step = 'responsive ' + width
       await page.setViewportSize({ width, height: 900 })
@@ -107,15 +150,18 @@ try {
     await page.getByRole('button', { name: 'Overview', exact: true }).click()
     const session = await page.context().newCDPSession(page)
     const heap = await session.send('Runtime.getHeapUsage')
+    await measure('profileMs', async () => {
+      await page.getByRole('button', { name: 'View artist profile' }).click()
+      await page.getByRole('region', { name: 'Artist listening profile' }).waitFor()
+    })
+    check(new URL(page.url()).hash === '#/overview')
+    await page.getByRole('button', { name: 'Back to Overview' }).click()
     for (let i = 0; i < totals.length; i++) {
       step = 'listener check ' + i
       if (i) await page.getByLabel('Listener').selectOption({ index: i })
       check((await number()) === totals[i].plays)
       check((await page.locator('footer').innerText()).includes('America/Los_Angeles'))
     }
-    await page.getByRole('button', { name: 'View artist profile' }).click()
-    await page.getByRole('region', { name: 'Artist listening profile' }).waitFor()
-    await page.getByRole('button', { name: 'Back to Overview' }).click()
     await page.getByText('Use demo').click()
     await page.getByLabel('Open local history').waitFor({ state: 'attached' })
     step = 'privacy and console checks'

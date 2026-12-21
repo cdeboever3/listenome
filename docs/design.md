@@ -6,27 +6,27 @@ Archive is Listenome's design system. Warm paper, Newsreader headings, DM Sans c
 
 ## Overview, History and artist profiles
 
-**Overview** leads with a labeled streamgraph, ranked small multiples and an artist spotlight. The streamgraph shares its time axis and inspection cursor with a compact bar panel. Bars show unsmoothed totals for the active filters, including listening outside the featured artists. The ribbons preserve their range-based smoothing. Tooltips report unsmoothed values. Use the pointer or arrow keys to inspect both panels and click the bars or press Enter on the totals panel to pin a month. **History** defaults to the artist-by-time heatmap and also offers the streamgraph. Add monthly ranking trajectories to the same visualization control when rank data and interactions are ready.
+**Overview** leads with neutral total-listening bars above a featured-artist streamgraph, followed by ranked sparklines and an artist spotlight. Total bars show absolute plays or hours for all listening. The vertical annotation gives the featured set’s share across the active range. Optional Other includes remaining artists and unidentified listening.
 
-Overview, History and profiles share the listener, date range, metric and attribution filters. The two History visualizations also share artist focus. Changing charts preserves those values and keeps the same denominator. Artist colors follow catalog order for demo listeners and lifetime play rank for each imported listener.
+**History** defaults to the artist heatmap, with streamgraph, rank trajectory and listening activity available from the same view control. The three artist charts share calendar resolution, featured artists, artist focus and pinned periods. The featured-artist picker combines automatic top artists with manual inclusions and exclusions. Inspection uses pointer, touch or keyboard. The heatmap offers a shared absolute scale and per-artist peak intensity, with partial coverage marks and visible gaps. Artist rank lines use the full eligible population in each period and break where a rank is unavailable.
 
-The heatmap uses thin rules, aligned periods and per-page square-root intensity scaling. Zero values are faint, unavailable values are transparent and partial periods are underlined. Narrow layouts aggregate long histories into quarters. Pointer, touch and arrow keys reveal exact cell values. Search and paging retain the rank from the full query.
+An artist’s peak is visible through the peak-normalized heatmap and profile. A future first-observed selection can support temporal exploration once coverage is visible alongside the date.
 
-The spotlight opens a dedicated in-app artist profile. It pairs the illustrated sleeve, share, first and peak months and track ranking with a monthly listening chart. Profiles show up to 20 tracks and keep the active filters. Returning to Overview or History restores the prior chart and selection.
+The activity view combines monthly and yearly total bars, a daily calendar for one month and a weekday-by-hour heatmap. Daily hatching distinguishes unavailable observations from covered zeros. A time pin coordinates the charts without changing the analytical range.
 
-Data details discloses coverage, provenance and measured and estimated time. The stream starts with featured artists. Its left margin shows their combined share of total listening for the current filters and featured set. Use **Include Other** to add a ribbon for the remaining listening. Other includes the long tail and unidentified plays. Search from the heatmap or **Browse** in the rankings, with up to 20 artists per page. Selecting a lower-ranked artist promotes it into the stream.
+**Entity profiles** use the same controls and visual language as History. Artist profiles pair the existing sleeve with plays, listening time, share, observed dates, peak periods and a zero-based listening chart. Album and track rankings use the same typographic hierarchy and link to profiles with listening totals and related entities. An artist focus action updates the spotlight. The profile arrow opens the dedicated page and preserves the originating context.
 
 ## Visualization principles
 
 - Favor Tufte-inspired information density. Use restrained rules and ticks, direct labels where space allows, and color that carries meaning. Let the editorial layout give the chart its context.
 - Give standalone analytical charts a visible title, time range, units and readable scale. Hover, touch and keyboard inspection add exact values and context. Compact ranking sparklines can omit axes when their table provides the context. Rank trends scale to each artist's own peak.
-- Adapt tick density and temporal resolution to the selected range and available width. Preserve monthly detail in the profile, with sparse calendar-year labels on long ranges. The heatmap can group months into quarters on narrow screens.
-- Identify absolute quantities, proportions and normalized values explicitly. Total bars and profile charts use absolute values. The stream's featured share describes the whole selected period, and the heatmap's intensity scale is relative to the artists on the current page.
-- Align time scales across related panels so the same date occupies the same horizontal position. The Overview bars and ribbons share monthly boundaries and an inspection cursor.
+- Adapt tick density and temporal resolution to the selected range and available width. Preserve the selected chart resolution across widths and adjust label density to retain readability.
+- Identify absolute quantities, proportions and normalized values explicitly. Total bars and profile charts use absolute values. The stream's featured share describes the whole selected period, and the heatmap uses a shared absolute scale or normalizes each row to its own peak.
+- Align time scales across related panels so the same date occupies the same horizontal position. The Overview bars and ribbons share period boundaries and an inspection cursor.
 - Show observed zeros at the baseline and keep unavailable periods as gaps. Mark partial coverage where it affects interpretation. Hours can include estimated listening time. Disclose estimates and unknown durations near the chart and separate measured from estimated time in detail views.
 - Use the same typography, muted labels and coverage cues in both themes. Integrate charts into the page flow with editorial spacing and light rules.
 
-The artist profile uses a zero-based area chart with unsmoothed monthly values. It shows the selected date range and the metric above the plot. Inspect a month to see its value and coverage. In Hours, the tooltip shows the measured and estimated portions when estimates contribute and identifies plays with unknown duration. An artist-month with only unknown durations stays unavailable even if other artists have recorded durations in that month.
+The artist profile uses a zero-based area chart with unsmoothed period values. It shows the selected date range and the metric above the plot. Inspect a period to see its value and coverage. In Hours, the tooltip shows the measured and estimated portions when estimates contribute and identifies plays with unknown duration. A period with only unknown durations for an artist stays unavailable even if other artists have recorded durations in that month.
 
 ## Global interface
 
@@ -45,12 +45,10 @@ The artist profile uses a zero-based area chart with unsmoothed monthly values. 
 | View | Signature visual | Linked details |
 | --- | --- | --- |
 | Overview | Wide personal timeline / streamgraph | Listening totals, spotlight artist, period and discoveries |
-| History | Artist-by-time heatmap and streamgraph, with monthly ranking trajectories planned | Selected artist history and period values |
+| History | Artist heatmap, streamgraph, rank trajectories and activity | Selected artist history, entity rankings and period values |
 | People | Taste map + listener-by-artist matrix | Selected pair, shared/unique favorites, normalized comparisons |
 | Discover | Curated recommendation sequence + related-artist graph later | Evidence, friend source, familiarity and artist profile |
 | Library | Searchable accessible entity/event tables | Drill-down, coverage, attribution rules and preview |
-
-When adding profile routes, reuse the profile content and preserve the originating chart context.
 
 ## Acceptance criteria for visual work
 

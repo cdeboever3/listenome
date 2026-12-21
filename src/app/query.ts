@@ -1,4 +1,5 @@
 import type { History, Query } from '../domain/model.ts'
+import type { Aggregation } from '../domain/report.ts'
 
 export function range(data: History, listenerId: string) {
   const person = data.listeners.find((l) => l.id === listenerId)!
@@ -62,4 +63,16 @@ export function updateQuery(data: History, query: Query, changes: Partial<Query>
     next.artistId = null
   }
   return next
+}
+
+export function periodKey(date: string, aggregation: Aggregation) {
+  if (aggregation === 'year') return date.slice(0, 4)
+  if (aggregation === 'month') return date.slice(0, 7)
+  const week = new Date(date + 'T00:00:00Z')
+  week.setUTCDate(week.getUTCDate() - ((week.getUTCDay() + 6) % 7))
+  return week.toISOString().slice(0, 10)
+}
+
+export function periodStart(key: string) {
+  return key.length === 4 ? key + '-01-01' : key.length === 7 ? key + '-01' : key
 }

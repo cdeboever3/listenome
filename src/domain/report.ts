@@ -1,15 +1,34 @@
 import type { Category } from './model.ts'
 
+export type Aggregation = 'week' | 'month' | 'year'
 export type CoverageStatus = 'observed' | 'partial' | 'unknown'
 export interface Month {
-  key: string // YYYY-MM
+  key: string // Local calendar key at the requested resolution
   coverage: CoverageStatus
   value: number | null
 }
-export interface RankedTrack {
+export interface ListeningProfile {
+  count: number
+  observedMs: number
+  estimatedMs: number
+  unknownDurationCount: number
+  firstDate: string
+  lastDate: string
+}
+export interface RankedTrack extends ListeningProfile {
   id: string
   name: string
+  albumId: string
   album: string
+  artistId: string
+  artistName: string
+  value: number
+}
+export interface RankedAlbum extends ListeningProfile {
+  id: string
+  name: string
+  artistId: string
+  artistName: string
   value: number
 }
 export type MonthDurationDetail = {
@@ -18,7 +37,7 @@ export type MonthDurationDetail = {
   recordedDuration: boolean
 }
 
-export interface RankedArtist {
+export interface RankedArtist extends ListeningProfile {
   id: string
   name: string
   value: number
@@ -26,13 +45,24 @@ export interface RankedArtist {
   series: (number | null)[] // aligned to months
   durationDetails?: ReadonlyMap<number, MonthDurationDetail> // months with estimates or unknown durations
   tracks: RankedTrack[]
-  firstDate: string
+  albums: RankedAlbum[]
   peakMonth: Month | null
 }
 export interface Report {
+  aggregation: Aggregation
+  ranks: ReadonlyMap<string, number>[]
+  albums: RankedAlbum[]
+  tracks: RankedTrack[]
+  days: Month[]
+  monthly: Month[]
+  yearly: Month[]
+  rhythm: (number | null)[][] // Monday-first local weekdays by hour
   months: Month[]
   artists: RankedArtist[]
   selected: RankedArtist | null
+  getArtistProfile: (artistId: string) => RankedArtist | null
+  getAlbumProfile: (albumId: string) => RankedAlbum | null
+  getTrackProfile: (trackId: string) => RankedTrack | null
   total: number | null
   count: number
   observedMs: number

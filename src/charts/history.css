@@ -1,0 +1,34 @@
+.matrix .matrix-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  border-bottom: 1px solid var(--faint);
+}
+.matrix .matrix-entry .matrix-row {
+  border-bottom: 0;
+}
+.matrix .matrix-header {
+  background: var(--soft);
+}
+.matrix .matrix-header .matrix-heading {
+  border-top: 0;
+}
+.matrix .matrix-profile {
+  color: var(--muted);
+  min-height: 38px;
+  font-size: 18px;
+}
+.matrix .cells {
+  display: block;
+  cursor: crosshair;
+}
+.matrix .cells svg,
+.rank-plot {
+  display: block;
+}
+.rank-plot [data-artist] {
+  cursor: pointer;
+}
+.rank-plot:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

@@ -16,6 +16,7 @@ export function Quality({
   const gaps = report.months.filter((m) => m.coverage === 'unknown').length
   const partial = report.months.filter((m) => m.coverage === 'partial').length
   const estimated = report.estimatedCount
+  const periods = report.aggregation === 'week' ? 'weeks' : report.aggregation === 'year' ? 'years' : 'months'
   return (
     <details className="quality">
       <summary>
@@ -50,9 +51,8 @@ export function Quality({
         <section>
           <h4>History &amp; coverage</h4>
           <p>
-            {query.timeZone} · {gaps} missing months · {partial} partial months. Gaps can indicate missing
-            coverage or unavailable durations. Underlines mark partial periods. Exports alone cannot confirm
-            silent days.
+            {query.timeZone} · {gaps} missing {periods} · {partial} partial {periods}. Gaps can indicate missing
+            coverage or unavailable durations. Underlines mark partial periods. A zero in the daily calendar requires confirmed coverage.
           </p>
           {stats?.sources.map((s, i) => (
             <p key={i}>

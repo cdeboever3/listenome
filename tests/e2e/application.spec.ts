@@ -54,6 +54,15 @@ for (const [device, width, height] of [
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
       await page.screenshot({ path: 'screenshots/' + view.toLowerCase() + '-' + device + '.png' })
     }
+    if (device !== 'mobile') {
+      for (const [name, filename] of [['Artist ranks', 'ranks'], ['Listening activity', 'activity']]) {
+        await page.getByRole('button', { name, exact: true }).click()
+        await expect(page.getByRole('heading', { name: filename === 'activity' ? 'Daily listening' : name })).toBeVisible()
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+        await page.screenshot({ path: 'screenshots/' + filename + '-' + device + '.png', fullPage: filename === 'activity' })
+      }
+      await page.getByRole('button', { name: 'Artist heatmap', exact: true }).click()
+    }
     await page.getByRole('button', { name: 'View artist profile' }).click()
     await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
     await expect(page.getByRole('region', { name: 'Artist listening profile' })).toBeVisible()
@@ -89,10 +98,13 @@ test('Filters, unified listeners, attribution and measured time', async ({ page 
   await page.getByRole('button', { name: 'Plays', exact: true }).click()
   await expect(total).toContainText('plays')
   await page.getByRole('button', { name: 'History', exact: true }).click()
+  const rows = page.locator('button.matrix-row .matrix-name .clamp')
+  const featured = await rows.allTextContents()
+  await page.getByText('Choose featured artists', { exact: true }).click()
   await page.getByLabel('Find artist').fill('Glass Orchard')
-  await expect(page.locator('button.matrix-row')).toHaveCount(1)
-  await page.locator('button.matrix-row').first().click()
-  await expect(page.locator('#spotlight h3')).toHaveText('Glass Orchard')
+  await expect(rows).toHaveText(featured)
+  await page.getByRole('button', { name: 'Open Glass Orchard profile', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Glass Orchard' })).toBeFocused()
 })
 
 test('Overview, History visualizations and artist profile share focus', async ({ page }) => {
@@ -113,7 +125,7 @@ test('Overview, History visualizations and artist profile share focus', async ({
   const selected = page.locator('button.matrix-row').nth(1)
   await expect(selected).toHaveAttribute('aria-pressed', 'true')
   await selected.focus()
-  await selected.press('ArrowRight')
+  await selected.press('Home')
   await expect(page.getByRole('tooltip')).toContainText('Jan 2023')
   await page.getByRole('button', { name: 'Streamgraph', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Select ' + name, exact: true })).toHaveAttribute(
@@ -178,7 +190,7 @@ test('Compact tablet and phone layouts support interaction with a partial source
       .poll(() => page.locator('.matrix').evaluate((e) => e.scrollWidth - e.clientWidth))
       .toBeLessThanOrEqual(1)
   }
-  await expect(page.locator('.matrix .caption')).toContainText('Quarterly')
+  await expect(page.locator('.matrix .caption')).toContainText('Monthly')
   await page.locator('button.matrix-row').nth(3).click()
   await expect(page.locator('button.matrix-row').nth(3)).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Streamgraph', exact: true }).click()
@@ -199,7 +211,7 @@ test('Resizing with a late monthly tooltip and cancelling custom dates are safe'
   await cells.hover({ position: { x: box!.width - 2, y: 10 } })
   await expect(page.getByRole('tooltip')).toContainText('Dec 2025')
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(page.locator('.matrix .caption')).toContainText('Quarterly')
+  await expect(page.locator('.matrix .caption')).toContainText('Monthly')
   await expect(page.locator('#spotlight h3')).toHaveText(
     analyze(library, initialQuery(library)).artists[0].name,
   )
@@ -396,4 +408,134 @@ test('Artist profile chart has readable scales, accurate inspection and coverage
   await expect(figure.locator('figcaption')).toContainText('Oct 2024 – Sep 2025')
   await expect(ticks.first()).toHaveText('Oct 2024')
   await expect(tip).toHaveCount(0)
+})
+
+test('Featured artists and pinned time persist across history charts and profile navigation', async ({ page }) => {
+  await page.getByLabel('Date range').selectOption('2023-01-01')
+  await page.getByRole('button', { name: 'History', exact: true }).click()
+  const report = analyze(library, { ...initialQuery(library), startDate: '2023-01-01' })
+  const [first, second] = report.artists.slice(8, 10)
+  const rows = page.locator('button.matrix-row .matrix-name .clamp')
+  const original = await rows.allTextContents()
+  await expect(rows).toHaveCount(8)
+  await page.getByText('Choose featured artists', { exact: true }).click()
+  const search = page.getByLabel('Find artist')
+  await page.getByLabel('Featured count').selectOption('4')
+  await expect(rows).toHaveCount(4)
+  await page.getByLabel('Featured count').selectOption('8')
+  await page.getByLabel('Heatmap intensity').selectOption('peak')
+  await expect(page.locator('.matrix .caption').last()).toContainText('each artist’s peak')
+  for (const artist of [first, second]) {
+    await search.fill(artist.name)
+    const choice = page.getByRole('checkbox', { name: 'Feature ' + artist.name, exact: true })
+    await expect(choice).not.toBeChecked()
+    await choice.check()
+    await expect(rows.getByText(artist.name, { exact: true })).toBeVisible()
+  }
+  await search.fill(first.name)
+  await expect(rows.getByText(second.name, { exact: true })).toBeVisible()
+  expect(await rows.allTextContents()).not.toEqual(original)
+
+  await page.getByRole('button', { name: 'Streamgraph', exact: true }).click()
+  const totals = page.getByRole('group', { name: 'Total listening by month' })
+  const ribbon = page.locator('.ribbon path').first()
+  const smoothed = await ribbon.getAttribute('d')
+  const bars = await totals.locator('.listening-bar').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('height')))
+  await page.getByLabel('Smoothing').selectOption('0')
+  await expect(ribbon).not.toHaveAttribute('d', smoothed!)
+  expect(await totals.locator('.listening-bar').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('height')))).toEqual(bars)
+  await totals.press('Home')
+  await totals.press('Enter')
+  await expect(page.getByRole('tooltip')).toContainText('Jan 2023')
+  await expect(page.getByRole('tooltip')).toContainText('Month pinned')
+  for (const view of ['Artist heatmap', 'Artist ranks', 'Streamgraph']) {
+    await page.getByRole('button', { name: view, exact: true }).click()
+    if (view === 'Artist heatmap') await expect(page.getByText('Pinned Jan 2023', { exact: true })).toBeVisible()
+    else await expect(page.getByRole('tooltip')).toContainText('Jan 2023')
+  }
+  await page.getByRole('button', { name: 'Hours', exact: true }).click()
+  await expect(page.getByTestId('total')).toContainText('hours')
+  const aggregation = page.getByLabel('Aggregation')
+  await aggregation.selectOption('week')
+  const weekly = page.getByRole('group', { name: 'Total listening by week' })
+  await expect(weekly.locator('.listening-bar')).toHaveCount(
+    analyze(library, { ...initialQuery(library), startDate: '2023-01-01', metric: 'duration' }, 'week')
+      .months.filter((interval) => interval.value !== null).length,
+  )
+  await aggregation.selectOption('year')
+  await page.getByRole('button', { name: 'Artist ranks', exact: true }).click()
+  await page.getByLabel('Ranking values').selectOption('share')
+  const category = page.getByLabel('Ranking category')
+  for (const type of ['album', 'track', 'artist']) {
+    await category.selectOption(type)
+    await expect(category).toHaveValue(type)
+    await expect(page.locator('.bump')).toBeVisible()
+  }
+  await page.getByRole('button', { name: 'Artist heatmap', exact: true }).click()
+  const chooser = page.getByText('Choose featured artists', { exact: true })
+  if (!(await search.isVisible())) await chooser.click()
+  await search.fill(first.name)
+  await page.getByRole('button', { name: 'Open ' + first.name + ' profile', exact: true }).click()
+  const heading = page.getByRole('heading', { level: 1, name: first.name, exact: true })
+  await expect(heading).toBeFocused()
+  const link = page.url()
+  const deepLink = await page.context().newPage()
+  try {
+    await deepLink.goto(link)
+    await expect(deepLink.getByRole('heading', { level: 1, name: first.name, exact: true })).toBeVisible()
+  } finally {
+    await deepLink.close()
+  }
+  await page.goBack()
+  await expect(page.getByLabel('Aggregation')).toHaveValue('year')
+  await expect(page.getByLabel('Date range')).toHaveValue('2023-01-01')
+  await expect(page.getByRole('button', { name: 'Hours', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  for (const artist of [first, second]) {
+    await expect(rows.getByText(artist.name, { exact: true })).toBeVisible()
+  }
+})
+
+test('A single local date filters listening activity', async ({ page }) => {
+  await page.getByLabel('Date range').selectOption('custom')
+  await page.getByLabel('Date precision').selectOption('day')
+  await page.getByLabel('From').fill('2023-02-14')
+  await page.getByLabel('Through').fill('2023-02-14')
+  await page.getByRole('button', { name: 'Apply range' }).click()
+  const expected = analyze(library, {
+    ...initialQuery(library),
+    startDate: '2023-02-14',
+    endDate: '2023-02-15',
+  })
+  await expect(page.getByTestId('total')).toHaveText(amount(expected.total, 'count') + ' plays')
+  await page.getByRole('button', { name: 'History', exact: true }).click()
+  await page.getByRole('button', { name: 'Listening activity', exact: true }).click()
+  for (const name of ['Listening by hour and weekday', 'Daily listening', 'Listening totals']) {
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  }
+  await expect(page.getByLabel('Calendar month')).toHaveValue('2023-02')
+})
+
+test('Album and track rankings open related profiles and preserve browser history', async ({ page }) => {
+  await page.getByRole('button', { name: 'History', exact: true }).click()
+  await page.getByLabel('Ranking category').selectOption('album')
+  await page.getByLabel('Ranking values').selectOption('share')
+  const ranked = page.locator('#rankings .rank').first()
+  const report = analyze(library, initialQuery(library))
+  const album = report.albums[0]
+  await expect(ranked).toContainText(album.name)
+  await expect(ranked.locator('.rank-quantity')).toHaveText(percent(album.value / report.total!))
+  await ranked.click()
+  const albumHeading = page.getByRole('heading', { level: 1, name: album.name, exact: true })
+  await expect(albumHeading).toBeFocused()
+  const tracks = page.getByRole('region', { name: 'Album listening profile' }).locator('.track')
+  const firstTrack = report.tracks.find((track) => track.albumId === album.id)!
+  await expect(tracks.first()).toContainText(firstTrack.name)
+  await tracks.first().click()
+  await expect(page.getByRole('heading', { level: 1, name: firstTrack.name, exact: true })).toBeFocused()
+  await expect(page.getByRole('region', { name: 'Track listening profile' })).toBeVisible()
+  await page.getByRole('button', { name: 'Back to previous profile' }).click()
+  await expect(albumHeading).toBeFocused()
+  await page.goBack()
+  await expect(page.getByLabel('Ranking category')).toHaveValue('album')
+  await expect(page.getByLabel('Ranking values')).toHaveValue('share')
 })

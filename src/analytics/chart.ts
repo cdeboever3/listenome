@@ -1,4 +1,4 @@
-import type { Month, Report } from '../domain/report.ts'
+import type { Month, RankedArtist, Report } from '../domain/report.ts'
 
 export interface Band {
   id: string
@@ -6,10 +6,14 @@ export interface Band {
   values: (number | null)[]
 }
 
-export function bands(report: Report): Band[] {
+function defaultFeatured(report: Report) {
   const visible = report.artists.slice(0, 8)
   // A selected lower-ranked artist gets its own ribbon instead of being lost in Other.
   if (report.selected && !visible.includes(report.selected)) visible[7] = report.selected
+  return visible
+}
+
+export function bands(report: Report, visible = defaultFeatured(report)): Band[] {
   const rows = visible.map(({ id, name, series }) => ({ id, name, values: series }))
   const remainder = report.months.map(({ value }, i) =>
     value === null ? null : value - visible.reduce((sum, row) => sum + (row.series[i] ?? 0), 0),
@@ -53,39 +57,28 @@ export function stack(rows: Band[], radius: number) {
   }))
 }
 
-// Narrow layouts roll up the same monthly observations, preserving unknown periods.
-export function matrixData(report: Report, compact: boolean) {
-  const { months, artists } = report
-  const quarterly = compact && months.length > 12
-  const groups: number[][] = []
-  months.forEach(({ key }, i) => {
-    if (!quarterly || !i || Number(key.slice(5)) % 3 === 1) groups.push([])
-    groups.at(-1)!.push(i)
-  })
-  const bins = groups.map((indices) => {
-    const key = months[indices[0]].key
-    const coverage = indices.every((i) => months[i].coverage === 'observed')
-      ? 'observed'
-      : indices.every((i) => months[i].coverage === 'unknown')
-        ? 'unknown'
-        : 'partial'
-    return { key, coverage, last: months[indices.at(-1)!].key }
-  })
-  const rows = artists.map((row) => ({
-    ...row,
-    series: groups.map((indices) => {
-      const values = indices.map((i) => row.series[i]).filter((v) => v !== null)
-      return values.length ? values.reduce((a, b) => a + b, 0) : null
-    }),
-  }))
-  return { bins, rows, quarterly, maximum: Math.max(...rows.flatMap((a) => a.series.map((n) => n ?? 0)), 1) }
+export function matrixScales(artists: readonly RankedArtist[], normalize: boolean) {
+  const maxima = artists.map((row) => row.series.reduce<number>((max, value) => Math.max(max, value ?? 0), 0))
+  const shared = Math.max(0, ...maxima)
+  return maxima.map((max) => (normalize ? max : shared) || 1)
 }
 
-export function streamComposition(report: Report) {
-  const all = bands(report)
+export function streamComposition(report: Report, featured?: RankedArtist[]) {
+  const all = bands(report, featured)
   const named = all.filter((row) => row.id !== 'other')
   const value = named.reduce((sum, row) => sum + row.values.reduce<number>((s, n) => s + (n ?? 0), 0), 0)
   return { all, named, share: report.total ? value / report.total : null }
+}
+
+export function rankSeries(report: Report, featured: readonly RankedArtist[]) {
+  return featured.map(({ id, name, series }) => ({
+    id,
+    name,
+    series,
+    ranks: report.ranks.map((ranks, index) =>
+      report.months[index]?.coverage === 'unknown' ? null : (ranks.get(id) ?? null),
+    ),
+  }))
 }
 
 // Keep labels on month boundaries in short ranges and January in long ones.
