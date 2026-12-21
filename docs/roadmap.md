@@ -24,10 +24,19 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 
 ## M4 — Temporal exploration and listening diaries
 
-- Deliver linked year, month and day summaries with direct URLs, navigation between levels and adjacent periods, and drill-down from timeline charts. Preserve the listener, metric and attribution view and restore the originating chart context on return.
-- Add clickable monthly calendar heatmaps that open daily summaries and chronological listening diaries. Show diary times in the selected local timezone. On This Day compares the same local month and day across historical years and links to each day's diary. Compare February 29 across leap years.
-- Use the same [listening semantics](architecture.md#time-plays-and-attribution) across all providers and temporal views. Surface partial and unknown coverage, distinguish confirmed zeros from gaps, and preserve measured, estimated and unknown duration information.
-- Gate: reconcile summaries and diary entries with shared analytics for the same range and filters. Test local midnight, daylight-saving transitions, leap day, coverage gaps and attribution changes with exact fixtures. Verify chart and calendar drill-down, direct links and Back navigation in the browser.
+- **Foundation.** Address the M3 gaps below first. Reuse the canonical query and Archive shell for periods and diaries. Define navigation, calendar and coverage contracts before adding views.
+- **Period navigation.** Deliver year, month and day summaries, with parent and previous/next navigation. Connect timeline charts to their corresponding periods. Link calendar heatmap days to daily summaries and chronological diaries. Preserve listener, metric and attribution view. Restore the origin's chart, date range, pin and selected calendar month on return. Support synthetic deep links and in-session private navigation.
+- **On This Day.** Default to today's date in the listener's local timezone and allow any month and day. Compare that calendar date across the historical years in scope and link each year's result to its diary. Include coverage gaps and restrict February 29 comparisons to leap years.
+- **Contextual help.** Establish the shared Chart help control, content pattern and accessibility behavior. Apply it to the new temporal views and major charts used for drill-down. Offer a walkthrough where it makes a complex interaction easier to understand. Schedule the app-wide tour after the core exploration and People and Discover workflows are established. See [design conventions](design.md#onboarding-and-contextual-visualization-guidance).
+- **Gate.** Reconcile diary entries and summaries with canonical analytics under the same filters. Test local midnight, daylight-saving transitions, leap day, partial and missing coverage, duration confidence and attribution. Verify chart and calendar drill-down, adjacent periods, synthetic deep links, Back/Forward, private URL handling and Chart help on keyboard, touch, narrow layouts and both themes. Benchmark diary navigation and historical comparison on the existing private volume locally.
+
+### M3 gaps to address before building M4 views
+
+- Replace ambiguous chart period keys with typed calendar destinations and share civil boundary helpers. Retain the chart range and calendar month on return. Define weekly-bin and clipped-range behavior before wiring drill-down.
+- Share canonical event selection and coverage logic between aggregate charts and diary results. Add a bounded chronological event query, per-period duration confidence and explicit empty states. Verify that partial empty periods cannot be mistaken for confirmed inactivity.
+- Establish a local performance baseline for the new query paths. Repeated full-history scans for day cells, adjacent days or year comparisons would compound the M3 query cost. Profile the scoped queries before selecting additional storage or execution infrastructure.
+
+See the [M3 compatibility review and proposed contracts](architecture.md#m4-temporal-drill-down).
 
 ## M5 — People and discovery
 
@@ -48,6 +57,12 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Optional virtual child/family profile refinements and reviewable rule suggestions.
 - Consider provider-agnostic ongoing scrobble import, authorized metadata, and LLM query interface over a deliberately limited, permission-aware analytics layer. No unrestricted SQL or third-party transmission of raw histories; verify provider and AI terms.
 - Gate: document methodology, benchmark with temporal leakage prevention, qualify unsupported claims and validate privacy.
+
+## Later onboarding and deferred curation
+
+- Deliver the polished, optional first-time application tour after the main workflows stabilize. Keep completion or dismissal local and provide a restart action. Reuse the M4 contextual help conventions.
+- Review candidate pairs and edition conflicts locally. Preserve reversible accept/reject overrides with provenance, preview their impact on totals, and keep decisions separate from imports. Review the standard playback end-time convention, short plays and estimated durations.
+- Add a reversible attribution-rule editor with preview, date/time/account conditions, priority and undo. Preserve personal, complete and family curation requirements. Any local demo persistence should be explained and testable.
 
 Keep changes within approved roadmap scope.
 

@@ -40,11 +40,20 @@ Every entity (artist, album, track, listener) should eventually have a profile/d
 
 ## M4 — Temporal exploration and listening diaries
 
-- Open a period from a timeline chart or a direct link. Navigate between year, month and day summaries and move to adjacent periods. Each summary shows listening totals and highlights for the selected listener, metric and attribution view.
-- Explore a month in a clickable calendar heatmap. Select a day to open its summary and diary, with plays in chronological order and timestamps shown in the selected local timezone.
-- Open On This Day to compare listening on the same local calendar month and day across historical years. See each year's summary and coverage, and open its diary. February 29 comparisons use leap years.
+- Open a year, month or day summary from an available timeline period, a calendar day or a synthetic deep link. Move between levels and use Previous or Next to visit the adjacent period. A weekly chart bin offers links to the days it represents.
+- A summary covers the complete local calendar period and shows totals, highlights and coverage. If the chart date range clipped the source bin, make the wider scope clear on the destination. Carry the selected listener, metric and attribution view into each period. Back restores the original range, chart, featured artists and pinned period.
+- Open a month’s calendar heatmap and select a day to view its summary and chronological diary. Show qualifying plays in the listener’s local time, including unidentified tracks and plays whose duration is unknown. Label unavailable or partial days and distinguish them from confirmed inactivity.
+- Open **On This Day** from History. Start on today's month and day in the selected listener’s timezone and let the user pick any valid month and day. Compare that date across historical years within the listener’s history, including years with missing coverage. Show each year’s totals and coverage, and link to its daily diary. February 29 compares leap years.
 
-These views use the same canonical listening history and attribution filters as Overview and History across all mapped providers. Play counts and time estimates follow the existing metric definitions. Show partial and unknown coverage alongside observed values, distinguish confirmed zero listening from missing coverage, and identify estimated time and plays with unknown duration.
+Every temporal view uses the same canonical listening history, qualification rules and attribution filters as Overview and History across providers. Keep measured and estimated listening time visible and count plays with unknown duration. See [temporal architecture](architecture.md#m4-temporal-drill-down).
+
+## Onboarding and contextual guidance
+
+- Offer a brief, optional first-time tour that introduces the application's main capabilities. Let people skip or leave it at any step. Remember completion or dismissal locally in the browser, and offer a clear **Restart tour** action in Help or settings.
+- Give each major visualization a consistent, unobtrusive **Chart help** control. Explain how to read the chart, the active metrics and normalization, how to interact with it, and any data limitations that could change interpretation. Complex charts may offer a separate optional interactive walkthrough.
+- Make the tour, help and walkthroughs usable with keyboard, touch and assistive technology on desktop, tablet and phone, in both light and dark modes. Keep essential units and coverage cues on the charts themselves.
+
+M4 establishes the reusable contextual help framework and uses it on the temporal views and the existing major charts they build on. Deliver the polished application-wide tour once the core exploration and People and Discover workflows are established. See [design conventions](design.md#onboarding-and-contextual-visualization-guidance).
 
 ## Listening attribution (de-kidding)
 

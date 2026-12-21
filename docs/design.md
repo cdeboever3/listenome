@@ -26,7 +26,21 @@ The activity view combines monthly and yearly total bars, a daily calendar for o
 - Show observed zeros at the baseline and keep unavailable periods as gaps. Mark partial coverage where it affects interpretation. Hours can include estimated listening time. Disclose estimates and unknown durations near the chart and separate measured from estimated time in detail views.
 - Use the same typography, muted labels and coverage cues in both themes. Integrate charts into the page flow with editorial spacing and light rules.
 
-The artist profile uses a zero-based area chart with unsmoothed period values. It shows the selected date range and the metric above the plot. Inspect a period to see its value and coverage. In Hours, the tooltip shows the measured and estimated portions when estimates contribute and identifies plays with unknown duration. A period with only unknown durations for an artist stays unavailable even if other artists have recorded durations in that month.
+The artist profile uses a zero-based area chart with unsmoothed period values. It shows the selected date range and the metric above the plot. Inspect a period to see its value and coverage. In Hours, the tooltip shows the measured and estimated portions when estimates contribute and identifies plays with unknown duration. A period with only unknown durations for an artist stays unavailable even if other artists have recorded durations in the same period.
+
+## Temporal drill-down
+
+Keep inspection, pinning and navigation distinct. Hover, focus and arrow keys inspect a bin. Provide a separate **Open period** action for the inspected or pinned bin, reachable with keyboard, touch and pointer. Monthly calendar days link directly to their summaries, including covered zeros and missing days within the navigable span. Give links accessible names that include the date, value or availability, and coverage. Reserve a distinct treatment for days outside the active range in an overview calendar. Show the destination's full local date span and use date-specific labels for previous, next and parent links.
+
+## Onboarding and contextual visualization guidance
+
+- Place one consistent **Chart help** control near each major visualization’s heading. Give it an accessible name that identifies the chart and use the same placement and treatment across views. Keep axes, units, legends and essential coverage cues visible alongside the data.
+- Use a short disclosure or panel for the default help. Start with what the chart shows and how to read it. Explain the active metric, units and denominator, any smoothing or normalization, the pointer, touch and keyboard interactions, and relevant coverage or duration limits. Update mode-specific explanations when controls change. For example, explain how the heatmap’s shared intensity scale differs from the artist-peak scale and how the streamgraph's range-wide share relates to the total-listening bars.
+- Offer an optional, step-by-step walkthrough where explanation alone is insufficient. Use the existing chart controls or a labeled synthetic example. Let people exit at any step and restore their listening context after the walkthrough.
+- Use a visible focus state, logical tab order and screen-reader-readable content. Inline help should leave focus on its trigger when opened. For a dialog, support Escape, keep focus in the dialog while open and return focus to the trigger on close. Help and walkthroughs must fit narrow screens, work without hover, respect reduced motion and use legible Archive tokens in both themes.
+- Keep the first-time tour short and optional. Introduce the active product capabilities, make skip and finish actions clear, and offer a discoverable **Restart tour** action. Persist only the tour preference locally, separate from the theme and listening state.
+
+Establish the reusable help control, content pattern and accessibility behavior in M4. Apply it to the temporal visualizations and the major charts that lead into them. The polished app-wide tour follows the core product workflows.
 
 ## Global interface
 
@@ -57,3 +71,4 @@ The artist profile uses a zero-based area chart with unsmoothed period values. I
 - Changing people, date range, attribution or metric visibly updates compatible linked views and totals. No decorative nonfunctional selectors.
 - Empty/gap data and long artist titles are handled gracefully. Selected artist color persists across timeline and detail. No generic dashboard-card dependency or unnecessary visual ornaments.
 - Capture Overview and History with the same synthetic data at desktop, tablet and phone widths. Check that profiles preserve the originating view and shared filters.
+- Verify chart help with keyboard, touch and screen-reader output. Check mode-specific explanations, focus on dismiss, and legibility in both themes at desktop and narrow widths. Walkthroughs must be skippable and restore their origin. Once the tour ships, verify persistence and restart across reloads.
