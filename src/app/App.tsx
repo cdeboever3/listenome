@@ -270,7 +270,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
                   <span>{report.artists.length} artists</span>
                 </>
               )}
-              {from && through && (
+              {!profileArtist && from && through && (
                 <span>
                   {month(from)}
                   {through !== from && ' – ' + month(through)}
@@ -294,7 +294,13 @@ export function App({ data, privateData, status, open, reset }: Props) {
         {profileId ? (
           profileArtist ? (
             <section className="artist-profile" aria-label="Artist listening profile">
-              <ArtistFeature artist={profileArtist} metric={metric} units={units} color={color} profile />
+              <ArtistFeature
+                artist={profileArtist}
+                metric={metric}
+                units={units}
+                color={color}
+                history={{ months, queryKey: filterKey }}
+              />
             </section>
           ) : (
             <p className="empty">No listening for this artist with the current filters.</p>

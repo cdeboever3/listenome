@@ -12,12 +12,19 @@ export interface RankedTrack {
   album: string
   value: number
 }
+export type MonthDurationDetail = {
+  estimatedMs: number
+  unknownCount: number
+  recordedDuration: boolean
+}
+
 export interface RankedArtist {
   id: string
   name: string
   value: number
   share: number | null
   series: (number | null)[] // aligned to months
+  durationDetails?: ReadonlyMap<number, MonthDurationDetail> // months with estimates or unknown durations
   tracks: RankedTrack[]
   firstDate: string
   peakMonth: Month | null

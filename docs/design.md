@@ -12,9 +12,21 @@ Overview, History and profiles share the listener, date range, metric and attrib
 
 The heatmap uses thin rules, aligned periods and per-page square-root intensity scaling. Zero values are faint, unavailable values are transparent and partial periods are underlined. Narrow layouts aggregate long histories into quarters. Pointer, touch and arrow keys reveal exact cell values. Search and paging retain the rank from the full query.
 
-The spotlight opens a dedicated in-app artist profile. It reuses the illustrated sleeve, listening trend, share, first and peak months and track ranking. Profiles show up to 20 tracks and keep the active filters. Returning to Overview or History restores the prior chart and selection.
+The spotlight opens a dedicated in-app artist profile. It pairs the illustrated sleeve, share, first and peak months and track ranking with a monthly listening chart. Profiles show up to 20 tracks and keep the active filters. Returning to Overview or History restores the prior chart and selection.
 
 Data details discloses coverage, provenance and measured and estimated time. The stream starts with featured artists. Its left margin shows their combined share of total listening for the current filters and featured set. Use **Include Other** to add a ribbon for the remaining listening. Other includes the long tail and unidentified plays. Search from the heatmap or **Browse** in the rankings, with up to 20 artists per page. Selecting a lower-ranked artist promotes it into the stream.
+
+## Visualization principles
+
+- Favor Tufte-inspired information density. Use restrained rules and ticks, direct labels where space allows, and color that carries meaning. Let the editorial layout give the chart its context.
+- Give standalone analytical charts a visible title, time range, units and readable scale. Hover, touch and keyboard inspection add exact values and context. Compact ranking sparklines can omit axes when their table provides the context. Rank trends scale to each artist's own peak.
+- Adapt tick density and temporal resolution to the selected range and available width. Preserve monthly detail in the profile, with sparse calendar-year labels on long ranges. The heatmap can group months into quarters on narrow screens.
+- Identify absolute quantities, proportions and normalized values explicitly. Total bars and profile charts use absolute values. The stream's featured share describes the whole selected period, and the heatmap's intensity scale is relative to the artists on the current page.
+- Align time scales across related panels so the same date occupies the same horizontal position. The Overview bars and ribbons share monthly boundaries and an inspection cursor.
+- Show observed zeros at the baseline and keep unavailable periods as gaps. Mark partial coverage where it affects interpretation. Hours can include estimated listening time. Disclose estimates and unknown durations near the chart and separate measured from estimated time in detail views.
+- Use the same typography, muted labels and coverage cues in both themes. Integrate charts into the page flow with editorial spacing and light rules.
+
+The artist profile uses a zero-based area chart with unsmoothed monthly values. It shows the selected date range and the metric above the plot. Inspect a month to see its value and coverage. In Hours, the tooltip shows the measured and estimated portions when estimates contribute and identifies plays with unknown duration. An artist-month with only unknown durations stays unavailable even if other artists have recorded durations in that month.
 
 ## Global interface
 

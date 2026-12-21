@@ -1,5 +1,12 @@
 import type { Artist, CanonicalEvent, Category, History, Query, Rule, Track } from '../domain/model.ts'
-import type { CoverageStatus, Month, RankedArtist, RankedTrack, Report } from '../domain/report.ts'
+import type {
+  CoverageStatus,
+  Month,
+  MonthDurationDetail,
+  RankedArtist,
+  RankedTrack,
+  Report,
+} from '../domain/report.ts'
 import { civilTime, DAY_MS, offsetIntervals, parseCivilDate, utcIntervals } from './calendar.ts'
 import type { Interval } from './calendar.ts'
 
@@ -15,6 +22,7 @@ interface ArtistTotals {
   firstMs: number
   value: number
   monthlyValues: Map<number, number>
+  durationDetails?: Map<number, MonthDurationDetail>
   tracks: Map<string, RankedTrack>
 }
 
@@ -137,12 +145,17 @@ function rankArtist(totals: ArtistTotals, months: Month[], total: number | null)
     return value
   })
 
+  for (const [index, detail] of totals.durationDetails ?? []) {
+    detail.recordedDuration = totals.monthlyValues.has(index)
+  }
+
   return {
     id: totals.artist.id,
     name: totals.artist.name,
     value: totals.value,
     share: total ? totals.value / total : null,
     series,
+    ...(totals.durationDetails && { durationDetails: totals.durationDetails }),
     tracks: Array.from(totals.tracks.values()).sort(byRank),
     firstDate: new Date(totals.firstMs).toISOString().slice(0, 10),
     peakMonth,
@@ -254,6 +267,13 @@ export function analyze(history: History, query: Query): Report {
       artistTotals.set(artist.id, totals)
     }
     totals.firstMs = Math.min(totals.firstMs, localMs)
+    if (query.metric === 'duration' && event.duration.kind !== 'observed') {
+      const details = (totals.durationDetails ??= new Map())
+      const month = details.get(monthIndex) ?? { estimatedMs: 0, unknownCount: 0, recordedDuration: false }
+      if (event.duration.kind === 'estimated') month.estimatedMs += event.duration.ms
+      else month.unknownCount++
+      details.set(monthIndex, month)
+    }
     if (value === null) continue
 
     totals.value += value

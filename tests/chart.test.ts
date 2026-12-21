@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bands, matrixData, smooth, stack, streamComposition } from '../src/analytics/chart.ts'
+import {
+  bands,
+  matrixData,
+  profileTimeTicks,
+  smooth,
+  stack,
+  streamComposition,
+} from '../src/analytics/chart.ts'
 import { analyze } from '../src/analytics/report.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
 import { initialQuery, updateQuery } from '../src/app/query.ts'
@@ -73,4 +80,19 @@ test('Paper Moons remains in personal history after removing precisely the child
   assert.ok(findSong(personal) > 0)
   assert.equal(findSong(complete) - findSong(personal), complete.byCategory.child)
   assert.equal(complete.count - personal.count, complete.byCategory.child + complete.byCategory.shared)
+})
+
+test('profile calendar ticks adapt to the date range and width', () => {
+  const months = Array.from({ length: 132 }, (_, i) => ({
+    key: new Date(Date.UTC(2015, i, 1)).toISOString().slice(0, 7),
+  }))
+  const keys = (width: number) => profileTimeTicks(months, width).map(({ key }) => key)
+  assert.deepEqual(keys(1050), ['2015-01', '2017-01', '2019-01', '2021-01', '2023-01', '2025-01'])
+  assert.deepEqual(keys(310), ['2015-01', '2018-01', '2021-01', '2024-01'])
+  const short = profileTimeTicks(months.slice(8, 17), 310)
+  assert.deepEqual(
+    short.map(({ key }) => key),
+    ['2015-09', '2015-11', '2016-01', '2016-03', '2016-05'],
+  )
+  assert.ok(short.every(({ format }) => format === 'month'))
 })

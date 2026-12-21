@@ -187,6 +187,25 @@ test('duration sums observed and estimated milliseconds and omits unknown durati
   )
 })
 
+test('artist-month duration details separate estimates, missing time and observed zero', () => {
+  const history = {
+    ...fixture,
+    events: [...fixture.events, event('2024-02-07T00:00:00Z', 'a1', unknown)],
+  }
+  const report = analyze(history, { ...query, metric: 'duration', artistId: 'a' })
+  assert.equal(report.months[1].value, 90_000)
+  assert.deepEqual(
+    report.selected?.durationDetails,
+    new Map([
+      [0, { estimatedMs: 90_000, unknownCount: 0, recordedDuration: true }],
+      [1, { estimatedMs: 0, unknownCount: 1, recordedDuration: false }],
+    ]),
+  )
+  assert.equal(report.selected?.series[2], 0)
+  assert.equal(report.selected?.series[3], null)
+  assert.equal(report.total, 585_000)
+})
+
 test('unknown-only listener duration remains unavailable within confirmed coverage', () => {
   const duration = analyze(
     {

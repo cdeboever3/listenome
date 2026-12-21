@@ -28,7 +28,7 @@ The dev server streams the prepared snapshot to same-origin requests on a loopba
 ## Explore
 
 - Use the moon or sun button beside the listener selector to change the theme. Listenome follows the system appearance until you choose a theme, then remembers your choice in that browser.
-- **Overview** aligns unsmoothed monthly totals with the featured-artist streamgraph. The left margin shows the featured set’s share of the selected period. **History** offers an artist-by-time heatmap and a streamgraph with shared filters and artist focus. Open the spotlight’s **View artist profile** for the artist’s listening trend and top tracks.
+- **Overview** aligns unsmoothed monthly totals with the featured-artist streamgraph. The left margin shows the featured set’s share of the selected period. **History** offers an artist-by-time heatmap and a streamgraph with shared filters and artist focus. Open the spotlight’s **View artist profile** for an axis-labeled monthly listening chart and top tracks.
 - Change listener, months, **Plays / Hours** or **Personal / Complete**. Open **Data details** for gaps, source spans, reconciliation and estimated time. A scrobble counts once even if its duration is unknown. Hours include estimates and omit unknown time.
 - Focus an artist in the stream, legend, rankings or matrix. Use Tab, arrow keys, Enter or Space and **Clear selection**. **Browse** opens searchable rankings. Try Mira Ellis with all years and switch to Complete to see bedtime and shared music. Imported histories start without attribution rules.
 

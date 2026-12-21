@@ -1223,7 +1223,8 @@ dialog button[type='submit'] {
   fill: var(--ink);
   opacity: 0.035;
 }
-.listening-panels .partial-mark {
+.listening-panels .partial-mark,
+.artist-history .partial-mark {
   fill: var(--line);
 }
 
@@ -1304,8 +1305,46 @@ h3.clamp {
 .artist-profile .tracks {
   grid-column: 1/-1;
 }
-.artist-profile .artist-summary .spark {
-  height: clamp(40px, 6vw, 84px);
+.artist-history {
+  grid-column: 1/-1;
+  min-width: 0;
+  margin: 0;
+}
+.artist-history-heading,
+.artist-history-notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.artist-history-heading {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.artist-history-heading h2 {
+  color: var(--ink);
+}
+.artist-history-plot {
+  cursor: crosshair;
+}
+.artist-history-plot:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.artist-history-area {
+  fill-opacity: 0.87;
+}
+.artist-history-zero {
+  stroke-width: 2;
+  stroke-opacity: 0.76;
+}
+.artist-history-tick {
+  font-size: 12px;
+}
+.artist-history-notes {
+  margin-top: 7px;
 }
 .artist-profile .tracks h2 {
   margin-bottom: 13px;

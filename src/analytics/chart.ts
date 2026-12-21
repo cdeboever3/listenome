@@ -1,4 +1,4 @@
-import type { Report } from '../domain/report.ts'
+import type { Month, Report } from '../domain/report.ts'
 
 export interface Band {
   id: string
@@ -86,4 +86,18 @@ export function streamComposition(report: Report) {
   const named = all.filter((row) => row.id !== 'other')
   const value = named.reduce((sum, row) => sum + row.values.reduce<number>((s, n) => s + (n ?? 0), 0), 0)
   return { all, named, share: report.total ? value / report.total : null }
+}
+
+// Keep labels on month boundaries in short ranges and January in long ones.
+export function profileTimeTicks(months: readonly Pick<Month, 'key'>[], width: number) {
+  const pixelsPerMonth = width / months.length
+  if (months.length <= 24) {
+    const step = Math.max(1, Math.ceil(64 / pixelsPerMonth))
+    return months.flatMap(({ key }, i) => (i % step === 0 ? [{ key, i, format: 'month' as const }] : []))
+  }
+  const minimumYears = Math.max(months.length >= 96 ? 2 : 1, Math.ceil(64 / (12 * pixelsPerMonth)))
+  const yearStep = [1, 2, 3, 4, 5, 10, 15, 20].find((step) => step >= minimumYears) ?? minimumYears
+  return months
+    .flatMap(({ key }, i) => (key.endsWith('-01') ? [{ key, i, format: 'year' as const }] : []))
+    .filter((_, i) => i % yearStep === 0)
 }

@@ -50,8 +50,9 @@ export function Quality({
         <section>
           <h4>History &amp; coverage</h4>
           <p>
-            {query.timeZone} · {gaps} missing months · {partial} partial months. Gaps have no coverage.
-            Underlines mark partial periods. Exports alone cannot confirm silent days.
+            {query.timeZone} · {gaps} missing months · {partial} partial months. Gaps can indicate missing
+            coverage or unavailable durations. Underlines mark partial periods. Exports alone cannot confirm
+            silent days.
           </p>
           {stats?.sources.map((s, i) => (
             <p key={i}>

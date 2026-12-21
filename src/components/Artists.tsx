@@ -1,9 +1,11 @@
 import { useDirectory } from './Directory.tsx'
 import { ArrowDown, ArrowRight, ArrowUp, X } from 'lucide-react'
 import type { Ref } from 'react'
-import type { RankedArtist } from '../domain/report.ts'
+import type { Month, RankedArtist } from '../domain/report.ts'
 import { amount, month, percent } from '../app/format.ts'
-import { area, type ChartProps } from '../charts/Timeline.tsx'
+import type { ChartProps } from '../charts/Timeline.tsx'
+import { ArtistHistory } from '../charts/ArtistHistory.tsx'
+import { area } from '../charts/plot.tsx'
 import { smooth } from '../analytics/chart.ts'
 
 function Sparkline({ row, color }: { row: RankedArtist; color: string }) {
@@ -163,19 +165,19 @@ export function ArtistFeature({
   metric,
   units,
   color,
-  profile = false,
+  history,
   children,
 }: Pick<ChartProps, 'metric' | 'units' | 'color'> & {
   artist: RankedArtist
-  profile?: boolean
+  history?: { months: Month[]; queryKey: string }
   children?: React.ReactNode
 }) {
-  const TrackHeading = profile ? 'h2' : 'h4'
+  const TrackHeading = history ? 'h2' : 'h4'
   return (
     <div className="feature">
       <Sleeve artist={artist} hue={color(artist.id)} />
       <div className="artist-summary">
-        {!profile && (
+        {!history && (
           <h3 className="clamp" title={artist.name}>
             {artist.name}
           </h3>
@@ -183,7 +185,7 @@ export function ArtistFeature({
         <p>
           {amount(artist.value, metric)} {units} <span>·</span> {percent(artist.share)} of total
         </p>
-        <Sparkline row={artist} color={color(artist.id)} />
+        {!history && <Sparkline row={artist} color={color(artist.id)} />}
         <div className="facts">
           <span>
             First heard in range<b>{month(artist.firstDate)}</b>
@@ -196,9 +198,18 @@ export function ArtistFeature({
         </div>
         {children}
       </div>
+      {history && (
+        <ArtistHistory
+          key={history.queryKey}
+          artist={artist}
+          months={history.months}
+          metric={metric}
+          color={color(artist.id)}
+        />
+      )}
       <div className="tracks">
         <TrackHeading>Top tracks</TrackHeading>
-        {artist.tracks.slice(0, profile ? 20 : 3).map((track) => (
+        {artist.tracks.slice(0, history ? 20 : 3).map((track) => (
           <div className="track" key={track.id}>
             <strong>{track.name}</strong>
             <span>{track.album}</span>
