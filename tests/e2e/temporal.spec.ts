@@ -8,17 +8,13 @@ import { generateLibrary } from '../../src/data/synthetic.ts'
 const library = reconcile(generateLibrary()).history
 const initial = initialQuery(library)
 
-test('year chart pins then opens a summary, with months, days and scoped profiles', async ({ page }) => {
+test('year chart directly opens a summary, with months, days and scoped profiles', async ({ page }) => {
   await page.goto('/#/history?view=complete&metric=duration&chart=streamgraph&interval=year&from=2024-02-12&until=2024-03-01')
   const plot = page.getByRole('group', { name: 'Total listening by year' })
   await plot.press('Home')
   await expect(page.getByRole('tooltip')).toContainText('2024')
   await expect(page.getByRole('link', { name: /Open period/ })).toHaveCount(0)
   await plot.press('Enter')
-  await expect(page.getByRole('tooltip')).toContainText('Year pinned')
-  const openYear = page.getByRole('link', { name: 'Open period · 2024' })
-  await expect(page.getByText('Summary includes the full year.')).toBeVisible()
-  await openYear.press('Enter')
   const year = page.getByRole('heading', { name: '2024', level: 1 })
   await expect(year).toBeFocused()
   await expect(page.getByText('Jan 1, 2024 – Dec 31, 2024')).toBeVisible()
@@ -51,7 +47,7 @@ test('year chart pins then opens a summary, with months, days and scoped profile
   const name = (await track.textContent())!
   await track.click()
   await expect(page.getByRole('heading', { name, exact: true, level: 1 })).toBeFocused()
-  await page.getByRole('button', { name: 'Back to period' }).click()
+  await page.getByRole('button', { name: 'Back' }).click()
   await expect(track).toBeFocused()
   await page.getByRole('link', { name: 'Next day · Mar 1, 2024' }).click()
   await expect(page.getByRole('heading', { name: 'Mar 1, 2024', level: 1 })).toBeFocused()
@@ -62,9 +58,9 @@ test('year chart pins then opens a summary, with months, days and scoped profile
   await page.goBack()
   await expect(february).toBeFocused()
   await page.goBack()
-  await expect(openYear).toBeFocused()
+  await expect(plot).toBeFocused()
   await expect(page.getByLabel('Date range')).toHaveValue('active')
-  await expect(page.getByRole('tooltip')).toContainText('Year pinned')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
   await page.goForward()
   await expect(year).toBeVisible()
   await page.getByLabel('Listener').selectOption('inez-marsh')
@@ -75,7 +71,7 @@ test('year chart pins then opens a summary, with months, days and scoped profile
   await expect(page.locator('.period-figures')).toContainText(count(otherYear.count) + ' plays')
 })
 
-test('activity remembers its month and aggregation, and a clipped weekly pin opens only included days', async ({ page }) => {
+test('activity remembers its month and aggregation, and a clipped weekly bar opens only included days', async ({ page }) => {
   await page.goto('/#/history?chart=activity&from=2024-02-02&until=2024-04-01')
   await page.getByLabel('Calendar month').selectOption('2024-02')
   await page.getByLabel('Totals interval').selectOption('year')
@@ -88,14 +84,13 @@ test('activity remembers its month and aggregation, and a clipped weekly pin ope
   await expect(page.getByLabel('Calendar month')).toHaveValue('2024-02')
   await expect(page.getByLabel('Totals interval')).toHaveValue('year')
 
-  await page.getByRole('button', { name: 'Artist heatmap' }).click()
+  await page.getByRole('button', { name: 'Timeline' }).click()
   await page.getByLabel('Aggregation').selectOption('week')
-  const row = page.locator('button.matrix-row').first()
-  await row.press('Home')
-  await row.press('Enter')
-  await page.getByText(/Open period · Week of Jan 29/).click()
-  const links = page.locator('.period-action').getByRole('link')
-  await expect(links).toHaveText(['Feb 2, 2024', 'Feb 3, 2024', 'Feb 4, 2024'])
+  const plot = page.locator('.listening-totals')
+  await plot.press('Home')
+  await plot.press('Enter')
+  const links = page.locator('.calendar-tile a')
+  await expect(links).toHaveText(['2', '3', '4'])
   await links.nth(1).click()
   await expect(page.getByRole('heading', { name: 'Feb 3, 2024', level: 1 })).toBeFocused()
   await page.goBack()
@@ -105,10 +100,11 @@ test('activity remembers its month and aggregation, and a clipped weekly pin ope
 test('On This Day uses Pacific today, offers a leap date and compares historical years', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-03-01T07:45:00Z'))
   await page.goto('/')
-  await page.getByRole('link', { name: 'Browse memories' }).click()
+  await page.getByRole('button', { name: 'On This Day' }).click()
   await expect(page.getByRole('heading', { name: 'February 28 through the years' })).toBeVisible()
   await page.getByRole('combobox', { name: 'Day', exact: true }).selectOption('29')
   await expect(page.getByText('February 29 comparisons include leap years only.')).toBeVisible()
+  await expect(page.locator('.memory-years')).not.toContainText('Future date')
   await expect(page.locator('.memory-stamp h3')).toHaveText(['2024', '2020', '2016'])
   const memory = page.getByRole('link', { name: 'Open diary · Feb 29, 2024' })
   await memory.click()
@@ -117,6 +113,7 @@ test('On This Day uses Pacific today, offers a leap date and compares historical
   await expect(memory).toBeFocused()
   await expect(page.getByRole('combobox', { name: 'Day', exact: true })).toHaveValue('29')
   await page.getByRole('combobox', { name: 'Month', exact: true }).selectOption('12')
+  await page.getByLabel('Show years without recorded plays').check()
   await expect(page.locator('.memory-year').first()).toContainText('Future date')
   await expect(page.locator('.memory-year').first().getByRole('link')).toHaveCount(0)
   await page.getByRole('button', { name: 'Today', exact: true }).click()
@@ -125,7 +122,7 @@ test('On This Day uses Pacific today, offers a leap date and compares historical
 })
 
 test('keyboard help and optional tour expose their content and remember completion or dismissal', async ({ page }) => {
-  await page.goto('/#/history?peak=1')
+  await page.goto('/#/history?chart=heatmap&peak=1')
   const help = page.getByLabel('Chart help for Artist heatmap')
   await help.press('Enter')
   await expect(help).toBeFocused()
@@ -184,6 +181,7 @@ test('synthetic temporal views stay readable in both themes on desktop, tablet a
       await page.emulateMedia({ colorScheme })
       await page.goto('/#/' + route)
       await page.evaluate(() => document.fonts.ready)
+      await expect(page.locator('main > .quality')).toHaveCount(name === 'memories' ? 0 : 1)
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
       await expect(page.locator('main h1')).toBeVisible()
       await page.screenshot({ path: 'screenshots/temporal-' + name + '.png' })
@@ -203,5 +201,34 @@ test('synthetic temporal views stay readable in both themes on desktop, tablet a
     expect(errors).toEqual([])
   } finally {
     await context.close()
+  }
+})
+
+test('memory navigation wraps the leap calendar and surprise opens an observed anniversary', async ({ page }) => {
+  await page.goto('/#/memories/12-31')
+  await page.getByLabel('Next date').click()
+  await expect(page.locator('.memory-picker h2')).toContainText('January 1')
+  await page.getByLabel('Previous date').click()
+  await expect(page.locator('.memory-picker h2')).toContainText('December 31')
+  await page.getByRole('button', { name: 'Surprise me' }).click()
+  await expect(page.locator('.memory-note').filter({ hasText: 'First observed' }).first()).toBeVisible()
+  await page.locator('.memory-music h4 a').first().click()
+  await expect(page.locator('.artist-profile')).toBeVisible()
+  await page.goBack()
+  await expect(page.locator('.memory-music h4 a').first()).toBeFocused()
+})
+
+test('touch opens a yearly bar and its monthly totals directly', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, hasTouch: true, viewport: { width: 390, height: 844 } })
+  try {
+    await page.goto('/#/history?interval=year')
+    await page.locator('.listening-bar[data-month="2024"]').tap()
+    await expect(page.locator('h1')).toHaveText('2024')
+    await page.locator('.activity-plot .listening-bar').nth(1).tap()
+    await expect(page.locator('h1')).toHaveText('Feb 2024')
+    await page.locator('.calendar-tile a').last().tap()
+    await expect(page.locator('h1')).toHaveText('Feb 29, 2024')
+  } finally {
+    await page.close()
   }
 })

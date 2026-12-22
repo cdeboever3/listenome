@@ -63,7 +63,7 @@ test('local startup opens a prepared history and falls back to the demo when nec
     await server.listen()
     const origin = server.resolvedUrls!.local[0]
     const endpoint = new URL(localHistoryRoute, origin).href
-    const demo = page.locator('.quality summary').filter({ hasText: 'Synthetic data' })
+    const demo = page.locator('footer').filter({ hasText: 'Fictional listening history' })
     await page.goto(origin)
     await expect(demo).toBeVisible()
 
@@ -86,6 +86,15 @@ test('local startup opens a prepared history and falls back to the demo when nec
     })
     expect(otherOrigin.status()).toBe(204)
 
+    await page.getByRole('button', { name: 'Library', exact: true }).click()
+    await page.getByRole('searchbox').fill('Fixture Artist')
+    await page.getByRole('button', { name: 'View Fixture Artist profile' }).click()
+    await expect(page.locator('h1')).toHaveText('Fixture Artist')
+    await expect(page).toHaveTitle('Library · Listenome')
+    expect(new URL(page.url()).hash).toBe('#/library')
+    expect(await page.evaluate(() => JSON.stringify(history.state))).not.toMatch(/fixture|artist/i)
+    await page.goBack()
+    await expect(page.getByRole('searchbox')).toHaveValue('Fixture Artist')
     await page.getByRole('button', { name: 'History', exact: true }).click()
     await page.getByRole('button', { name: 'Listening activity' }).click()
     const date = page.getByRole('link', { name: /Jan 1, 2024 · 1 play/ })
@@ -100,13 +109,17 @@ test('local startup opens a prepared history and falls back to the demo when nec
     await page.goForward()
     await expect(page.getByRole('heading', { name: 'Listening diary' })).toBeVisible()
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Artist history', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'History', level: 1 })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Listening diary' })).toHaveCount(0)
 
     await page.getByRole('button', { name: 'On This Day' }).click()
     const memories = page.getByRole('region', { name: 'Historical listening memories' })
     await memories.getByRole('combobox', { name: 'Month', exact: true }).selectOption('01')
     await memories.getByRole('combobox', { name: 'Day', exact: true }).selectOption('01')
+    await expect(memories.getByRole('article')).toHaveCount(1)
+    await expect(memories.getByRole('article')).toContainText('First observed in this history · Fixture Artist')
+    await expect(memories.locator('.cover img')).toHaveCount(0)
+    await memories.getByLabel('Show years without recorded plays').check()
     await expect(memories.getByRole('article').filter({ has: page.getByRole('heading', { name: '2020', exact: true }) }))
       .toContainText('Confirmed inactivity')
     await expect(memories.getByRole('article').filter({ has: page.getByRole('heading', { name: '2021', exact: true }) }))

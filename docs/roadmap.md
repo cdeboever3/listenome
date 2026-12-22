@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 and M2 are accepted. M3 and M4 are implemented in Archive.
+M1 and M2 are accepted. Archive is implemented through M4.5. Product review is pending.
 
 ## M1 — Foundation and design exploration
 
@@ -28,6 +28,13 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Delivered On This Day in the main navigation and on Overview. It defaults to Pacific today, compares arbitrary dates and distinguishes missing coverage, partial coverage, confirmed inactivity and future dates. February 29 compares leap years.
 - Added contextual chart help and an optional temporal tour with local completion, dismissal and restart. The app-wide walkthrough remains later work. Diary entries use canonical UTC ordering and local display. Session inference is deferred.
 - Verified with analytics fixtures and synthetic Chromium checks. See [temporal contracts](architecture.md#m4-temporal-drill-down), [verification commands](../README.md#verify) and [private-fixture performance](imports.md#m4-performance-sample).
+
+## M4.5 — Information architecture and usability refinement
+
+- History combines the former Overview and History. Library owns searchable rankings and profiles. On This Day leads with music and keeps inactive years optional.
+- Direct calendar drill-down, temporary inspection, fixed featured selection and contextual Data details replace chart pins and routine diagnostics. Period leaders, normalized and absolute compositions, common-axis rank panels and quantitative heatmap legends are available.
+- Local-only cover interface and synthetic fixtures are implemented. External enrichment remains deferred pending explicit consent, terms and rights review. See [architecture](architecture.md#artwork-boundary).
+- Verification uses the [project checks](../README.md#verify), synthetic visual review and the private [benchmark](imports.md#m45-performance-sample). Stop for owner review before M5.
 
 ## M5 — People and discovery
 

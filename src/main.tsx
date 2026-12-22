@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { ArtworkContext } from './components/Cover.tsx'
+import { demoArtwork, offline } from './data/artwork.ts'
+import { useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app/App.tsx'
 import { generateLibrary } from './data/synthetic.ts'
@@ -14,31 +16,33 @@ const root = createRoot(document.getElementById('root')!)
 function Root({ initialHistory, initialStatus = '' }: { initialHistory?: History; initialStatus?: string }) {
   const [privateData, setPrivate] = useState(Boolean(initialHistory))
   const [data, setData] = useState(() => initialHistory ?? demo())
+  const artwork = useMemo(() => privateData ? offline : demoArtwork(data.albums), [privateData, data])
   const [status, setStatus] = useState(initialStatus)
   async function load(file?: File) {
     if (!local || !file) return
-    setStatus('Opening local file…')
+    setStatus('')
     try {
       const history = await openLocal(file)
       setData(history)
       setPrivate(true)
-      setStatus('')
     } catch {
       setStatus('Could not open this history. Choose the generated history.listenome.gz file.')
     }
   }
   return (
-    <App
-      key={String(privateData)}
-      data={data}
-      privateData={privateData}
-      status={status}
-      open={local ? load : undefined}
-      reset={() => {
-        setData(demo())
-        setPrivate(false)
-      }}
-    />
+    <ArtworkContext.Provider value={artwork}>
+      <App
+        key={String(privateData)}
+        data={data}
+        privateData={privateData}
+        status={status}
+        open={local ? load : undefined}
+        reset={() => {
+          setData(demo())
+          setPrivate(false)
+        }}
+      />
+    </ArtworkContext.Provider>
   )
 }
 async function start() {

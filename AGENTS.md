@@ -4,9 +4,11 @@ Build **Listenome**, a private-by-default music-history explorer that helps peop
 
 ## Current state
 
-M4 adds year and month summaries, daily listening diaries, On This Day, and contextual chart help to the Personal Listening Explorer. The [README](README.md) covers setup, [import findings](docs/imports.md) document results and the [roadmap](docs/roadmap.md) separates delivered work from future proposals.
+M4.5 consolidates Archive around History (default, with Timeline, Artist heatmap, Artist ranks and Listening activity), Library (searchable rankings and entity profiles) and On This Day (rediscovery). Calendar summaries and diaries belong to History. See [setup](README.md), [import findings](docs/imports.md) and [roadmap](docs/roadmap.md). Stop for product review before M5.
 
-Archive is the design system. Overview pairs all-listening bars with featured-artist ribbons. History coordinates the streamgraph, heatmap and full-population rank trajectories with one featured set, date range, focus and pinned period. Listening activity provides calendar totals and local listening rhythm. Artist profiles link to album and track profiles. Keep the shared chart state through navigation and restore it on Back. Synthetic links can carry query, entity and period state. Keep private exploration state in memory. Theme and tour preferences use separate local storage keys.
+Organize navigation around listener intent. Keep controls purposeful, make charts interpretable without hover, and put diagnostics behind Data details. Inspect temporarily, open periods directly from totals, and take artist chart actions to profiles. Only ranking rows select the spotlight. The featured picker controls fixed membership independently of period leaders, spotlight and filters. Preserve true population ranks, visible gaps, theme contrast and quantitative legends. Keep contextual guidance close to each plot. Restore filters, scroll and focus on Back and Forward. Keep private state in memory and out of URLs, titles and serialized history. Store theme and tour preferences separately.
+
+Use local synthetic cover fixtures only. Private imports get neutral placeholders. No live artwork requests, account metadata lookups or private screenshots. See [artwork boundary](docs/architecture.md#artwork-boundary).
 
 Archive uses `America/Los_Angeles` for calendar queries. New local mappings use the same default. Local development loads the prepared private snapshot on a loopback-only listener. Preserve synthetic startup for builds and previews and the manual loopback file picker. The owner authorized local processing only. No deployment, sharing, external enrichment or further milestone is authorized.
 

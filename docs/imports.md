@@ -103,6 +103,24 @@ Headless Chromium 161.0.8219.4 at 1440 × 960 used the production build and the 
 
 Sampled live JS heap after explicit garbage collection was 244 MiB before the temporal sequence and 249 MiB after it. The ordinary M3-style sample earlier in the run was 601 MiB including allocations awaiting collection. All six listener totals matched the import diagnostics. The run recorded zero browser errors and zero external requests. The private workload emits performance and aggregate verification results. Browser screenshots and accessibility checks use fictional data.
 
+## M4.5 performance sample
+
+The production build ran locally in headless Chromium 161.0.8219.4 at 1440 × 960 using the same six-listener projection. All six listener totals and the primary listener’s hours matched the import diagnostics within display precision. No browser errors or external requests were recorded. No private screenshots or traces were taken.
+
+| Interaction | Milliseconds |
+| --- | ---: |
+| Synthetic startup / private file through first chart | 522 / 1,301 |
+| Spotlight / full-range Hours | 57 / 666 |
+| Heatmap / picker search / add featured artist | 83 / 50 / 67 |
+| Weekly / yearly aggregation | 450 / 400 |
+| Rank panels / Library tracks / track search | 67 / 89 / 67 |
+| Listening activity / date range / profile | 69 / 96 / 68 |
+| Cold year / month / diary | 334 / 82 / 67 |
+| Adjacent day, median of five | 84 |
+| On This Day / date change median / Hours | 83 / 34 / 67 |
+
+The ordinary heap sample was 594 MiB including pending garbage. After explicit collection, the temporal workload started at 244 MiB and ended at 248 MiB. The M4 sample measured 1,350 ms for private load and 683 ms for the full-range metric switch. Across three successful M4.5 runs during development, those timings ranged from 1,299 to 1,500 ms and 666 to 783 ms. Samples include automation overhead and two animation frames. The new workload opens a period directly from a bar and searches tracks through Library.
+
 ## Questions for review
 
 Assess album corroboration and minute-level matches against a privately reviewed sample. Should ambiguous links be shown as a sensitivity range? How should reviewed overrides survive new exports, spelling changes and catalog splits? Should short partial plays have an optional threshold? Review standard UTC assumptions before drawing conclusions about daily rhythms. If higher duration coverage is needed, consider separately authorized local metadata keyed by verified recording and release IDs. No external lookups were made.

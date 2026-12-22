@@ -1,14 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { ArrowLeft, ArrowRight, Search } from 'lucide-react'
 import { count } from '../app/format.ts'
 
 const fold = (s: string) => s.normalize('NFC').toLowerCase().trim()
-export function useDirectory<T extends { name: string }>(entries: readonly T[], noun = 'artist', pageSize = 20) {
-  const [search, setSearch] = useState('')
-  const [offset, setOffset] = useState(0)
+export type DirectoryState = { search: string; offset: number; change: (search: string, offset: number) => void }
+export function useDirectory<T extends { name: string }>(entries: readonly T[], noun: string, pageSize: number, directory: DirectoryState) {
+  const { search, offset, change } = directory
   const term = fold(search)
   const matches = useMemo(
-    () => (term ? entries.filter((a) => fold(a.name).includes(term)) : entries),
+    () => (term ? entries.filter((a) => fold(a.name).includes(term) ||
+      ('artistName' in a && typeof a.artistName === 'string' && fold(a.artistName).includes(term))) : entries),
     [term, entries],
   )
   const pageOffset = Math.min(offset, Math.max(0, Math.floor((matches.length - 1) / pageSize) * pageSize))
@@ -23,8 +24,7 @@ export function useDirectory<T extends { name: string }>(entries: readonly T[], 
           placeholder={'Find ' + noun}
           value={search}
           onChange={(e) => {
-            setSearch(e.target.value)
-            setOffset(0)
+            change(e.target.value, 0)
           }}
         />
       </label>
@@ -38,14 +38,14 @@ export function useDirectory<T extends { name: string }>(entries: readonly T[], 
           <button
             aria-label={'Previous ' + noun + 's'}
             disabled={!pageOffset}
-            onClick={() => setOffset(pageOffset - pageSize)}
+            onClick={() => change(search, pageOffset - pageSize)}
           >
             <ArrowLeft />
           </button>
           <button
             aria-label={'Next ' + noun + 's'}
             disabled={pageOffset + pageSize >= matches.length}
-            onClick={() => setOffset(pageOffset + pageSize)}
+            onClick={() => change(search, pageOffset + pageSize)}
           >
             <ArrowRight />
           </button>

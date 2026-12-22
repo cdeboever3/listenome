@@ -1,13 +1,12 @@
 import { useId, useMemo, useState } from 'react'
-import type { KeyboardEvent, PointerEvent } from 'react'
+import type { KeyboardEvent, MouseEvent } from 'react'
 import { profileTimeTicks } from '../analytics/chart.ts'
-import { amount, count, periodName, unit } from '../app/format.ts'
+import { amount, periodName, unit } from '../app/format.ts'
 import type { Query } from '../domain/model.ts'
 import type { Aggregation, Month, RankedArtist } from '../domain/report.ts'
 import { area, quantityAxis, TimeGrid, useWidth } from './plot.tsx'
 import type { Bounds } from './plot.tsx'
 import { ChartHelp } from '../components/ChartHelp.tsx'
-import { OpenPeriod } from '../components/PeriodLinks.tsx'
 import type { PeriodActions } from '../components/PeriodLinks.tsx'
 
 interface Props {
@@ -16,12 +15,10 @@ interface Props {
   aggregation: Aggregation
   metric: Query['metric']
   color: string
-  period: string | null
-  setPeriod: (key: string | null) => void
   actions: PeriodActions
 }
 
-export function ArtistHistory({ artist, months, aggregation, metric, color, period, setPeriod, actions }: Props) {
+export function ArtistHistory({ artist, months, aggregation, metric, color, actions }: Props) {
   const { ref, width } = useWidth()
   const [inspected, setInspected] = useState<number | null>(null)
   const headingId = useId()
@@ -58,22 +55,18 @@ export function ArtistHistory({ artist, months, aggregation, metric, color, peri
   )
   const bounds: Bounds = intervals.map(({ value }) => (value === null ? null : [1 - value / scale.max, 1]))
   const path = area(bounds, chartWidth, height)
-  const active = inspected ?? intervals.findIndex(({ key }) => key === period)
+  const active = inspected ?? -1
   const interval = intervals[active]
-  const detail = artist.durationDetails?.get(active)
   const hasGaps = intervals.some(({ value }) => value === null)
-  const hasPartial = intervals.some(({ coverage }) => coverage === 'partial')
-  const hasEstimates =
-    !!artist.durationDetails && [...artist.durationDetails.values()].some((detail) => detail.estimatedMs > 0)
   const dateRange = periodName(months[0].key) + (months.length === 1 ? '' : ' – ' + periodName(months.at(-1)!.key))
 
-  function inspect(event: PointerEvent<SVGSVGElement>, pin = false) {
+  function inspect(event: MouseEvent<SVGSVGElement>, open = false) {
     const x = event.clientX - event.currentTarget.getBoundingClientRect().left - gutter
     const y = event.clientY - event.currentTarget.getBoundingClientRect().top - top
     const index = Math.floor(x / dx)
     const valid = index >= 0 && index < intervals.length && y >= 0 && y <= height
     setInspected(valid ? index : null)
-    if (pin && valid) setPeriod(period === intervals[index].key ? null : intervals[index].key)
+    if (open && valid) actions.nav.drill({ scale: aggregation, key: intervals[index].key }, actions.startDate, actions.endDate)
   }
 
   function handleKey(event: KeyboardEvent<SVGSVGElement>) {
@@ -81,10 +74,9 @@ export function ArtistHistory({ artist, months, aggregation, metric, color, peri
       case 'Enter':
       case ' ':
         event.preventDefault()
-        if (interval) setPeriod(period === interval.key ? null : interval.key)
+        if (interval) actions.nav.drill({ scale: aggregation, key: interval.key }, actions.startDate, actions.endDate)
         return
       case 'Escape':
-        setPeriod(null)
         setInspected(null)
         return
       case 'Home':
@@ -112,8 +104,8 @@ export function ArtistHistory({ artist, months, aggregation, metric, color, peri
         </span>
       </figcaption>
       <ChartHelp title="Listening history" metric={metric}>
-        <p>The area rises from zero to the artist’s absolute {units} for each interval on the time axis. Values are unsmoothed. Hatching marks unavailable values and underlines mark partial coverage.</p>
-        <p>Use pointer or arrow keys to inspect. Tap or press Enter to pin a period, then use Open period to see all listening in that period.</p>
+        <p>The area rises from zero to the artist’s absolute {units} for each interval on the time axis. Values are unsmoothed. Shading marks unavailable values.</p>
+        <p>Use pointer or arrow keys to inspect. Tap or press Enter to see all listening in that period.</p>
       </ChartHelp>
       <div className="plot" ref={ref}>
         <svg
@@ -122,18 +114,19 @@ export function ArtistHistory({ artist, months, aggregation, metric, color, peri
           height={top + height + 27}
           role="group"
           tabIndex={0}
+          data-nav-focus="profile-plot"
           aria-labelledby={headingId}
           aria-describedby={`${contextId} ${instructionsId}`}
+          onPointerDown={event => inspect(event)}
           onPointerMove={(event) => inspect(event)}
-          onPointerDown={(event) => inspect(event, true)}
-          onPointerLeave={(event) => {
-            if (event.pointerType !== 'touch') setInspected(null)
-          }}
+          onClick={(event) => inspect(event, true)}
+          onPointerLeave={() => setInspected(null)}
+          onFocus={event => { if (event.target.matches(':focus-visible')) setInspected(0) }}
           onBlur={() => setInspected(null)}
           onKeyDown={handleKey}
         >
           <g transform={`translate(${gutter}, ${top})`}>
-            <TimeGrid months={intervals} ticks={ticks} dx={dx} height={height} shadePartial={false} />
+            <TimeGrid months={intervals} ticks={ticks} dx={dx} height={height} />
             {scale.ticks.map(({ value, label }) => {
               const y = height * (1 - value / scale.max)
               return (
@@ -201,33 +194,13 @@ export function ArtistHistory({ artist, months, aggregation, metric, color, peri
             <span>
               {interval.value === null ? 'Unavailable' : amount(interval.value, metric) + ' ' + units}
             </span>
-            {interval.coverage === 'unknown' && <span>No known coverage</span>}
-            {interval.coverage === 'partial' && <span>Partial coverage</span>}
-            {metric === 'duration' && interval.coverage !== 'unknown' && interval.value === null && (
-              <span>Listening time unavailable</span>
-            )}
-            {interval.value === 0 && <span>No listening recorded</span>}
-            {!!detail?.estimatedMs && interval.value !== null && (
-              <>
-                <span>Measured · {amount(interval.value - detail.estimatedMs, metric)} hours</span>
-                <span>Estimated · {amount(detail.estimatedMs, metric)} hours</span>
-              </>
-            )}
-            {!!detail?.unknownCount && (
-              <span>
-                {count(detail.unknownCount)} {detail.unknownCount === 1 ? 'play' : 'plays'} without duration
-              </span>
-            )}
           </div>
         )}
       </div>
       <div className="artist-history-notes">
         {hasGaps && <span>Shading marks unavailable periods</span>}
-        {hasPartial && <span>Underlines mark partial coverage</span>}
-        {hasEstimates && <span>Includes estimated listening time</span>}
-        <span id={instructionsId}>Hover or use arrow keys to inspect · Tap or press Enter to pin</span>
+        <span id={instructionsId}>Hover or use arrow keys to inspect · Tap or press Enter to open the period</span>
       </div>
-      <OpenPeriod actions={actions} period={period ? { scale: aggregation, key: period } : null} context="profile-period" />
     </figure>
   )
 }

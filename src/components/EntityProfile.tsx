@@ -1,3 +1,4 @@
+import { Cover } from './Cover.tsx'
 import { ArrowUpRight } from 'lucide-react'
 import { amount, count, day, percent, unit } from '../app/format.ts'
 import type { EntityRoute } from '../app/explorer.ts'
@@ -34,10 +35,7 @@ export function EntityProfile({
         <div><dt>First observed</dt><dd>{day(entity.firstDate)}</dd></div>
         <div><dt>Most recent observed</dt><dd>{day(entity.lastDate)}</dd></div>
       </dl>
-      <p className="caption">
-        {amount(entity.observedMs, 'duration')} h measured · {amount(entity.estimatedMs, 'duration')} h estimated
-        {' · '}{count(entity.unknownDurationCount)} plays without duration
-      </p>
+      {route.kind === 'album' && <Cover album={entity} />}
       {route.kind === 'album' && (
         <div className="tracks entity-tracks">
           <h2>Top tracks</h2>

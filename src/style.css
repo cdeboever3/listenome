@@ -128,9 +128,7 @@ nav,
 .legend button,
 .summary,
 footer,
-footer div,
-.selection,
-.selection button {
+footer div {
   display: flex;
   align-items: center;
 }
@@ -323,22 +321,10 @@ h1 em {
   background: var(--ink);
   color: var(--paper);
 }
-.notice,
-.selection {
+.notice {
   margin: -12px 0 25px;
   font-size: 13px;
   color: var(--muted);
-}
-.selection {
-  gap: 16px;
-  margin-top: 0;
-}
-.selection button {
-  gap: 6px;
-  background: var(--soft);
-  padding: 6px 10px;
-  border-radius: 6px;
-  color: var(--ink);
 }
 .empty {
   font-size: 20px;
@@ -523,31 +509,6 @@ h2 {
   position: relative;
   width: 100%;
   isolation: isolate;
-}
-.sleeve svg {
-  width: 75%;
-  box-shadow: 2px 4px 8px #1416212b;
-  position: relative;
-}
-.vinyl {
-  width: 73%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  position: absolute;
-  right: 1%;
-  top: 1%;
-  background:
-    repeating-radial-gradient(transparent 0 1px, #0009 1.5px 2px),
-    conic-gradient(#151614, #474848, #111, #232323, #111, #474647, #111, #151614);
-  box-shadow: 2px 4px 6px #0002;
-}
-.vinyl:after {
-  content: '';
-  position: absolute;
-  inset: 34%;
-  background: currentColor;
-  border: 1px solid #000;
-  border-radius: 50%;
 }
 h3 {
   font-size: clamp(27px, 2.5vw, 44px);
@@ -1039,11 +1000,6 @@ dialog button[type='submit'] {
   padding: 10px 14px;
   border-radius: 7px;
 }
-.selection {
-  justify-content: center;
-  margin: 12px 0 0;
-}
-
 .open,
 .open input {
   cursor: pointer;
@@ -1119,8 +1075,7 @@ dialog button[type='submit'] {
 .track,
 .legend button,
 .rank strong,
-.tooltip,
-.selection button {
+.tooltip {
   overflow-wrap: anywhere;
   min-width: 0;
 }
@@ -1202,16 +1157,6 @@ dialog button[type='submit'] {
 .total-guide {
   stroke: var(--faint);
 }
-.featured-share {
-  fill: var(--muted);
-  font-size: 12px;
-  pointer-events: none;
-}
-@media (max-width: 675px) {
-  .featured-share {
-    font-size: 11px;
-  }
-}
 .total-tick {
   font-size: 12px;
 }
@@ -1219,15 +1164,6 @@ dialog button[type='submit'] {
   fill: var(--ink);
   opacity: 0.08;
 }
-.time-partial {
-  fill: var(--ink);
-  opacity: 0.035;
-}
-.listening-panels .partial-mark,
-.artist-history .partial-mark {
-  fill: var(--line);
-}
-
 .clamp {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1268,21 +1204,10 @@ h3.clamp {
 .history-views .switch button {
   min-height: 38px;
 }
-.matrix .partial-mark {
-  opacity: 0.5;
-}
-.history-spotlight,
 .artist-profile {
   margin-top: 32px;
   padding-top: 26px;
   border-top: 1px solid var(--line);
-}
-.history-spotlight .feature {
-  grid-template-columns: 20% 28% minmax(0, 1fr);
-  gap: clamp(18px, 3vw, 48px);
-}
-.history-spotlight .tracks {
-  grid-column: auto;
 }
 .profile-link {
   margin-top: 12px;
@@ -1350,13 +1275,9 @@ h3.clamp {
   margin-bottom: 13px;
 }
 @media (max-width: 800px) {
-  .history-spotlight .feature,
   .artist-profile .feature {
     grid-template-columns: 32% minmax(0, 1fr);
     gap: 16px;
-  }
-  .history-spotlight .tracks {
-    grid-column: 1/-1;
   }
 }
 @media (max-width: 675px) {

@@ -33,3 +33,24 @@ export function memoriesOnDate(data: History, query: Query, monthDay: string, no
   }
   return years
 }
+
+export function highlights(years: ReturnType<typeof memoriesOnDate>, first: ReadonlyMap<string, string>) {
+  return years.map(({ period, summary, playHighlights }) => {
+    const report = playHighlights ?? summary?.report
+    if (!report) return null
+    const artist = report.artists.find(row => first.get(row.id) === period.key)
+    if (artist) return 'First observed in this history · ' + artist.name
+    const album = report.albums[0]
+    if (album && album.count >= 5 && album.count * 2 >= report.count)
+      return album.name + ' · ' + album.count + ' of ' + report.count + ' plays'
+    const lead = report.artists[0]
+    if (!lead) return null
+    const repeated = years.filter(year => year.summary?.report.getArtistProfile(lead.id)?.count).length
+    return repeated > 1 ? lead.name + ' on this date in ' + repeated + ' years' : null
+  })
+}
+
+export function anniversaryOptions(first: ReadonlyMap<string, string>, today: string, current: string) {
+  return [...new Set(Array.from(first.values()).filter(date => date < today).map(date => date.slice(5)))]
+    .filter(date => date !== current)
+}

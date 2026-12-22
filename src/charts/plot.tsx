@@ -59,35 +59,28 @@ export function TimeGrid({
   ticks,
   dx,
   height,
-  shadePartial = true,
 }: {
   months: Month[]
   ticks: readonly { i: number }[]
   dx: number
   height: number
-  shadePartial?: boolean
 }) {
   return (
     <g aria-hidden="true" pointerEvents="none">
-      {months.map(({ coverage, value, key }, i) =>
-        value === null || (shadePartial && coverage === 'partial') ? (
+      {months.map(({ value, key }, i) =>
+        value === null ? (
           <rect
             key={key}
             x={i * dx}
             width={dx}
             height={height}
-            className={value === null ? 'time-gap' : 'time-partial'}
+            className="time-gap"
           />
         ) : null,
       )}
       {ticks.map(({ i }) => (
         <line key={i} x1={i * dx + 0.5} x2={i * dx + 0.5} y2={height} className="gridline" />
       ))}
-      {months.map(({ key, coverage }, i) =>
-        coverage === 'partial' ? (
-          <rect key={key} x={i * dx} y={height + 1} width={dx} height={2} className="partial-mark" />
-        ) : null,
-      )}
     </g>
   )
 }

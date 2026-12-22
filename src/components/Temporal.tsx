@@ -1,3 +1,4 @@
+import { HeatLegend } from '../charts/Heat.tsx'
 import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react'
 import { adjacentPeriod, civilKey, DAY_MS, parseCivilDate, periodRange } from '../analytics/calendar.ts'
 import type { CalendarPeriod } from '../analytics/calendar.ts'
@@ -7,7 +8,7 @@ import type { CoverageStatus, Report } from '../domain/report.ts'
 import type { History, Query } from '../domain/model.ts'
 import type { EntityKind, ExplorerNavigation } from '../app/explorer.ts'
 import { amount, count, day, periodName, unit } from '../app/format.ts'
-import { CalendarGrid, CalendarHelp, calendarLegend, VolumeChart } from './Activity.tsx'
+import { CalendarGrid, CalendarHelp, VolumeChart } from './Activity.tsx'
 import { ArchiveLink } from './PeriodLinks.tsx'
 
 export type PeriodSummary = ReturnType<typeof summarizePeriod>
@@ -18,26 +19,20 @@ export function coverageLabel(coverage: CoverageStatus, plays: number) {
   return plays ? 'Observed coverage' : 'Confirmed inactivity'
 }
 
-export function ListeningTotals({ summary, compact }: { summary: PeriodSummary; compact?: boolean }) {
+function ListeningTotals({ summary }: { summary: PeriodSummary }) {
   const { report, coverage, hasTimedListening } = summary
   const knownTime = report.count > report.unknownDurationCount
   const showZero = coverage === 'observed' && report.count === 0
   return (
-    <div className={'period-totals' + (compact ? ' compact' : '')}>
-      <p className="period-coverage" data-coverage={coverage}>{coverageLabel(coverage, report.count)}</p>
+    <div className="period-totals">
       <p className="period-figures">
         {report.count > 0 || showZero
           ? <strong>{count(report.count)} <span>{report.count === 1 ? 'play' : 'plays'}</span></strong>
-          : <span>No plays recorded</span>}
+          : <span>{coverage === 'unknown' ? 'Listening unavailable' : 'No plays recorded'}</span>}
         {knownTime || (showZero && hasTimedListening)
           ? <strong>{amount(report.observedMs + report.estimatedMs, 'duration')} <span>hours</span></strong>
           : <span>Listening time unavailable</span>}
       </p>
-      {knownTime && <p className="caption">
-        {amount(report.observedMs, 'duration')} h measured · {amount(report.estimatedMs, 'duration')} h estimated
-        {!!report.unknownDurationCount && ' · ' + count(report.unknownDurationCount) + ' plays without duration'}
-      </p>}
-      {!knownTime && !!report.unknownDurationCount && <p className="caption">{count(report.unknownDurationCount)} plays without duration</p>}
     </div>
   )
 }
@@ -80,17 +75,16 @@ export function TemporalNav({ period, nav }: { period: CalendarPeriod; nav: Expl
 const rankingGroups = [['artist', 'artists'], ['album', 'albums'], ['track', 'tracks']] as const
 type HighlightsRow = { id: string; name: string; value: number; artistName?: string }
 
-export function PeriodHighlights({ report, period, metric, nav, compact = false }: {
-  report: Report; period: CalendarPeriod; metric: Query['metric']; nav: ExplorerNavigation; compact?: boolean
+function PeriodHighlights({ report, period, metric, nav }: {
+  report: Report; period: CalendarPeriod; metric: Query['metric']; nav: ExplorerNavigation
 }) {
   return (
-    <div className={'period-highlights' + (compact ? ' compact' : '')}>
+    <div className="period-highlights">
       {rankingGroups.map(([kind, plural]) => {
-        const rows: HighlightsRow[] = report[plural].slice(0, compact ? 1 : 5)
-        if (compact && !rows.length) return null
+        const rows: HighlightsRow[] = report[plural].slice(0, 5)
         return (
           <section key={kind}>
-            {compact ? <h4>Top {kind}</h4> : <h2>Top {plural}</h2>}
+            <h2>Top {plural}</h2>
             {rows.length ? <ol>{rows.map((row) => (
               <li key={row.id}>
                 <ArchiveLink nav={nav} area="history" period={period} entity={{ kind, id: row.id }}
@@ -172,8 +166,7 @@ function Diary({ diary, report, period, timeZone, nav }: {
           </div>
         </div>
         <span className="diary-duration">{event.duration.kind === 'unknown' ? 'Duration unavailable' :
-          Math.floor(event.duration.ms / 60_000) + ':' + String(Math.floor(event.duration.ms / 1000) % 60).padStart(2, '0') +
-          ' ' + (event.duration.kind === 'observed' ? 'measured' : 'estimated')}</span>
+          Math.floor(event.duration.ms / 60_000) + ':' + String(Math.floor(event.duration.ms / 1000) % 60).padStart(2, '0')}</span>
       </li>
     )
   }
@@ -186,9 +179,9 @@ function Diary({ diary, report, period, timeZone, nav }: {
   )
 }
 
-export function Temporal({ summary, period, data, query, nav, discoveries, pin, setPin }: {
+export function Temporal({ summary, period, data, query, nav, discoveries }: {
   summary: PeriodSummary; period: CalendarPeriod; data: History; query: Query; nav: ExplorerNavigation
-  discoveries: Discoveries | null; pin: string | null; setPin: (key: string | null) => void
+  discoveries: Discoveries | null
 }) {
   const { report, dates, diary } = summary
   const maximum = Math.max(0, ...report.days.map(({ value }) => value ?? 0))
@@ -197,12 +190,12 @@ export function Temporal({ summary, period, data, query, nav, discoveries, pin, 
     <div className="temporal">
       <ListeningTotals summary={summary} />
       {period.scale === 'year' && <VolumeChart bins={report.monthly} metric={query.metric} scale="month"
-        period={pin} pin={(key) => setPin(pin === key ? null : key)} rangeLabel={period.key} actions={{ nav, ...dates }} />}
+        rangeLabel={period.key} actions={{ nav, ...dates }} />}
       {period.scale !== 'day' && (
         <section className="period-calendar">
           <h2>{calendarTitle}</h2>
           <CalendarHelp title={calendarTitle} metric={query.metric} annual={period.scale === 'year'} />
-          <p className="caption">{unit(query.metric)} per day · {calendarLegend}</p>
+          <HeatLegend metric={query.metric} maximum={maximum} />
           <div className={period.scale === 'year' ? 'annual-calendar' : 'month-calendar'}>
             {report.monthly.map(({ key }) => (
               <section key={key} className="calendar-month">

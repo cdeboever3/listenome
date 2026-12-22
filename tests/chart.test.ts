@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  bands,
+  composition,
   matrixScales,
   profileTimeTicks,
   rankSeries,
   smooth,
-  stack,
-  streamComposition,
 } from '../src/analytics/chart.ts'
 import { analyze } from '../src/analytics/report.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
@@ -34,32 +32,33 @@ test('listener change clears selection and preserves metric, custom range and at
   assert.ok(!('accountId' in switched))
 })
 
-test('lower-ranked artist focus preserves monthly totals including Other and missing tracks', () => {
-  const original = analyze(library, initial)
-  const artistId = original.artists[10].id
-  const report = analyze(library, { ...initial, artistId })
-  const rows = bands(report)
-  assert.equal(report.total, original.total)
-  assert.ok(rows.find((row) => row.id === artistId))
-  assert.ok(rows.find((row) => row.id === 'other'))
-  const featured = [...original.artists.slice(0, 7), original.artists[10]]
-  const share = featured.reduce((sum, artist) => sum + artist.value, 0) / original.total!
-  assert.equal(streamComposition(report).share, share)
-  assert.notEqual(streamComposition(original).share, share)
-  assert.deepEqual(
-    report.months.map((_, i) => rows.reduce((sum, row) => sum + row.values[i]!, 0)),
-    report.months.map((m) => m.value),
-  )
-  assert.equal(
-    report.artists.reduce((sum, a) => sum + a.value, report.unknownTrackValue),
-    report.total,
-  )
+test('dynamic stacks use period ranks, conserve totals and normalize by the displayed set', () => {
+  for (const metric of ['duration', 'count'] as const) {
+    for (const interval of ['week', 'month', 'year'] as const) {
+      const report = analyze(library, { ...initial, metric }, interval)
+      const { columns } = composition(report, 4, false)
+      const all = composition(report, 4, true)
+      const fixed = composition(report, [report.artists[10]], false)
+      assert.ok(new Set(columns.flatMap(c => c.slices.map(s => s.id))).size > 4)
+      columns.forEach(({ sum, slices }, i) => {
+        const ranks = report.ranks[i]
+        assert.equal(slices.length, Math.min(4, ranks.size))
+        assert.equal(all.columns[i].sum, report.months[i].value ?? 0)
+        assert.equal(fixed.columns[i].sum, report.artists[10].series[i] ?? 0)
+        assert.equal(slices.at(-1)?.end ?? 0, sum)
+        if (sum) assert.ok(Math.abs(slices.reduce((n, s) => n + (s.end - s.start) / sum, 0) - 1) < 1e-12)
+        for (const slice of slices) {
+          assert.ok(ranks.get(slice.id)! <= 4)
+          assert.equal(slice.end - slice.start, report.getArtistProfile(slice.id)!.series[i])
+        }
+      })
+    }
+  }
 })
 
 test('smoothing, stream gaps and matrix scales respect unknown months', () => {
   const values = [0, 3, null, 10]
   assert.deepEqual(smooth(values, 1), [1, 2, null, 10])
-  assert.equal(stack([{ id: 'id', name: 'test', values }], 1)[0].bounds[2], null)
   const report = analyze(library, { ...initial, listenerId: 'noa-bennett', timeZone: 'Asia/Tokyo' })
   const rows = report.artists.slice(0, 3)
   const maxima = rows.map((row) => Math.max(...row.series.map((v) => v ?? 0)))
@@ -107,5 +106,4 @@ test('curated artists keep full-population ranks and unavailable periods', () =>
   const ranks = [new Map([[artist.id, 9]]), new Map<string, number>(), new Map(), new Map([[artist.id, 15]])]
   const curated = { ...artist, series: [4, 0, null, 2] }
   assert.deepEqual(rankSeries({ ...report, months: [...months], ranks }, [curated])[0].ranks, [9, null, null, 15])
-  assert.equal(streamComposition({ ...report, months: [...months], total: 55 }, [curated]).share, 6 / 55)
 })

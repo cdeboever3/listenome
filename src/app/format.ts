@@ -9,7 +9,7 @@ export function amount(value: number | null, metric: Query['metric']) {
   if (value > 0 && value < 180_000) return '<0.1'
   return (value / 3_600_000).toLocaleString('en-US', { maximumFractionDigits: 1 })
 }
-export const percent = (share: number | null) => (share === null ? '—' : (share * 100).toFixed(1) + '%')
+export const percent = (share: number | null) => (share === null ? '—' : share > 0 && share < 0.0005 ? '<0.1%' : (share * 100).toFixed(1) + '%')
 const date = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 export const month = (key: string) => date.format(new Date(key.slice(0, 7) + '-01T00:00:00Z'))
 

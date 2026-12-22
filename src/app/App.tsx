@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -10,11 +10,10 @@ import {
   Music2,
   UserRound,
   UsersRound,
-  X,
 } from 'lucide-react'
 import { analyze, firstObserved } from '../analytics/report.ts'
 import { summarizePeriod } from '../analytics/temporal.ts'
-import { Bump, Matrix, Timeline } from '../charts/Timeline.tsx'
+import { Ranks, Matrix, Timeline } from '../charts/Timeline.tsx'
 import type { ChartProps } from '../charts/Timeline.tsx'
 import { Activity } from '../components/Activity.tsx'
 import { Featured, featuredArtists } from '../components/Featured.tsx'
@@ -26,14 +25,14 @@ import { ArtistFeature, Rankings, Spotlight } from '../components/Artists.tsx'
 import type { History, Query } from '../domain/model.ts'
 import { amount, count, day, month, palette, periodName, unit } from './format.ts'
 import { range, updateQuery } from './query.ts'
-import { OnThisDay, memoryDateName } from '../components/OnThisDay.tsx'
+import { OnThisDay } from '../components/OnThisDay.tsx'
 import { Temporal, TemporalNav, periodDateLabel } from '../components/Temporal.tsx'
 import { ArchiveLink } from '../components/PeriodLinks.tsx'
 import { GuidedTour } from '../components/GuidedTour.tsx'
 
 import type { Aggregation } from '../domain/report.ts'
-import { DAY_MS, localDay, parseCivilDate, periodOn, periodRange } from '../analytics/calendar.ts'
-import { featuredLimit, useExplorer } from './explorer.ts'
+import { DAY_MS, localDay, parseCivilDate, periodRange } from '../analytics/calendar.ts'
+import { featuredCounts, featuredLimit, useExplorer } from './explorer.ts'
 import type { EntityKind, EntityRoute, HistoryChart } from './explorer.ts'
 import './explorer.css'
 import './temporal.css'
@@ -81,8 +80,8 @@ interface Props {
   reset: () => void
 }
 const charts: readonly [HistoryChart, string][] = [
+  ['streamgraph', 'Timeline'],
   ['heatmap', 'Artist heatmap'],
-  ['streamgraph', 'Streamgraph'],
   ['ranks', 'Artist ranks'],
   ['activity', 'Listening activity'],
 ]
@@ -90,7 +89,7 @@ const charts: readonly [HistoryChart, string][] = [
 export function App({ data, privateData, status, open, reset }: Props) {
   const explorer = useExplorer(data, privateData)
   const { state, update, navigate, back, arrival } = explorer
-  const { entity, area, chart, aggregation, period, destination } = state
+  const { entity, area, chart, aggregation, destination } = state
   const history = area === 'history'
   const memories = area === 'memories'
   const now = Date.now()
@@ -100,7 +99,6 @@ export function App({ data, privateData, status, open, reset }: Props) {
     : state.query, [state.query, destination])
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const [expanded, setExpanded] = useState(false)
   const { listenerId, timeZone, startDate, endDate, metric, view, artistId } = query
   const people = data.listeners
   const listener = people.find((person) => person.id === listenerId)!
@@ -123,31 +121,27 @@ export function App({ data, privateData, status, open, reset }: Props) {
     [temporal, memories, data, listenerId, timeZone, startDate, endDate, metric, view, aggregation],
   )
   const discoveries = useMemo(() => {
-    if (!destination || destination.scale === 'day' || entity) return null
+    if (!memories && (!destination || destination.scale === 'day' || entity)) return null
     return firstObserved(data, { ...query, startDate: limits.from + '-01', endDate: limits.endDate })
-  }, [data, query, destination, entity, limits])
-  const selected = report.artists.find((artist) => artist.id === artistId) ?? null
+  }, [data, query, destination, entity, limits, memories])
   const featured = useMemo(
-    () => featuredArtists(report.artists, state.featuredCount, state.included, state.excluded, artistId),
-    [report.artists, state.featuredCount, state.included, state.excluded, artistId],
+    () => featuredArtists(report.artists, state.featuredCount, state.included, state.excluded),
+    [report.artists, state.featuredCount, state.included, state.excluded],
   )
+  const selected = (history ? featured : report.artists).find(artist => artist.id === artistId) ?? null
   const featuredIds = useMemo(() => new Set(featured.map(({ id }) => id)), [featured])
   const searchCatalog = useMemo(() => {
     const ranked = new Set(report.artists.map(({ id }) => id))
     return [...report.artists, ...catalog.filter(({ id }) => !ranked.has(id))]
   }, [report.artists, catalog])
-  const { months, byCategory } = report
-  const pinned = period ? periodRange(period) : null
-  const pinnedDate = pinned && pinned.endDate > startDate && pinned.startDate < endDate
-    ? pinned.startDate < startDate ? startDate : pinned.startDate
-    : null
-  const pinKey = pinnedDate ? periodOn(pinnedDate, aggregation).key : null
-  const activePeriod = pinKey && months.some(({ key }) => key === pinKey) ? pinKey : null
+  const { months } = report
   const filterKey = [listenerId, startDate, endDate, metric, view, aggregation].join('/')
   const from = limits.from + '-01'
   const allYears = startDate === from && endDate === limits.endDate
   const isArtist = entity?.kind === 'artist'
   const profileArtist = isArtist ? report.getArtistProfile(entity.id) : null
+  const profile = profileArtist ?? (entity?.kind === 'album' ? report.getAlbumProfile(entity.id)
+    : entity?.kind === 'track' ? report.getTrackProfile(entity.id) : null)
   const lifetime = useMemo(() => (
     isArtist && !allYears
       ? analyze(data, { listenerId, timeZone, startDate: from, endDate: limits.endDate, metric, view, artistId: null })
@@ -179,27 +173,27 @@ export function App({ data, privateData, status, open, reset }: Props) {
   function change(changes: Partial<Query>, clearPeriod = false) {
     const next = updateQuery(data, state.query, changes)
     if (next.listenerId !== listenerId) {
-      if (entity) navigate(area, null, destination)
-      setExpanded(false)
-      update({ query: next, period: null, detailPin: null, calendarMonth: null, included: [], excluded: [] })
-    } else update({ query: next, ...(clearPeriod ? { period: null, calendarMonth: null } : {}) })
+      if (entity) navigate(destination ? 'history' : 'library', null, destination)
+      update({ query: next, search: '', offset: 0, pickerSearch: '', pickerOffset: 0, calendarMonth: null, included: [], excluded: [] })
+    } else update({ query: next, ...(clearPeriod ? { calendarMonth: null, offset: 0 } : {}) })
   }
 
-  const select = (id: string) => change({ artistId: artistId === id ? null : id })
+  const select = (id: string) => {
+    change({ artistId: id })
+    requestAnimationFrame(() => {
+      const panel = document.getElementById('spotlight')
+      if (!panel) return
+      const box = panel.getBoundingClientRect()
+      if (box.top < 0 || box.top > innerHeight - 200) panel.scrollIntoView({ block: 'start' })
+    })
+  }
   const clear = () => change({ artistId: null })
   const openProfile = (route: EntityRoute, opener?: HTMLElement) => navigate(area, route, destination, opener)
   const openArtist = (id: string, opener?: HTMLElement) => openProfile({ kind: 'artist', id }, opener)
-  const showAll = () => {
-    if (history) update({ ranking: 'artist' })
-    setExpanded(true)
-    requestAnimationFrame(() => document.getElementById('rankings')?.scrollIntoView({ block: 'start' }))
-  }
   const shared: ChartProps = {
-    report, selected, metric, units, color, select, expand: showAll, featured,
-    period: activePeriod,
-    setPeriod: (key) => update({ period: key ? { scale: aggregation, key } : null }),
+    report, selected, metric, units, color, select, featured,
     periodActions: { nav: explorer, startDate, endDate },
-    radius: state.smoothing ?? (months.length > 60 ? 3 : months.length > 12 ? 1 : 0),
+    fixed: state.fixed, absolute: state.absolute, top: state.top,
     showOther: state.other,
     setShowOther: (other) => update({ other }),
     normalize: state.normalize,
@@ -211,26 +205,26 @@ export function App({ data, privateData, status, open, reset }: Props) {
   const dateLabel = startDate.endsWith('-01') && endDate.endsWith('-01') ? month : day
   const rangeLabel = dateLabel(startDate) + (dateLabel(startDate) === dateLabel(lastDate) ? '' : ' – ' + dateLabel(lastDate))
   const spotlight = (
-    <Spotlight {...shared} clear={clear} openProfile={openArtist} />
+    <Spotlight {...shared} fallback={history ? featured[0] : report.artists[0]} clear={clear} openProfile={openArtist} />
   )
-  const showChart = !history || chart === 'streamgraph'
-  const overviewSummary = !entity && !history && !memories
+  const showChart = chart === 'streamgraph'
   const hasDetail = !!entity || !!destination || memories
-  const ranking = history ? state.ranking : 'artist'
+  const ranking = history ? 'artist' : state.ranking
   const rankings = (
-    <Rankings
-      key={filterKey + '/' + ranking}
-      {...shared}
-      kind={ranking}
-      byShare={history && state.rankingValues === 'share'}
-      expanded={expanded}
-      expand={() => setExpanded(!expanded)}
+    <Rankings key={filterKey + '/' + ranking}
+      {...shared} kind={ranking} featuredOnly={history}
+      directory={{ search: state.search, offset: state.offset, change: (search, offset) => update({ search, offset }) }}
       openProfile={openProfile}
     />
   )
+  const title = history ? 'History' : memories ? 'On This Day' : 'Library'
+  const section = profileName ?? (destination ? periodName(destination.key) : history ? charts.find(([key]) => key === chart)?.[1] : null)
+  useLayoutEffect(() => {
+    document.title = [privateData ? null : section, title, 'Listenome'].filter(Boolean).join(' · ')
+  }, [privateData, section, title])
 
   return (
-    <div className="app">
+    <div className="app" data-area={area}>
       {!destination && !memories && <Dates
         key={startDate + '/' + endDate + '/' + listenerId}
         dialog={dialog}
@@ -246,8 +240,8 @@ export function App({ data, privateData, status, open, reset }: Props) {
           Listenome
         </div>
         <nav aria-label="Explore">
-          <button aria-pressed={area === 'overview' && !entity} onClick={(event) => navigate('overview', null, null, event.currentTarget)} data-nav-focus="nav-overview">Overview</button>
-          <button aria-pressed={history && !hasDetail} onClick={(event) => navigate('history', null, null, event.currentTarget)} data-nav-focus="nav-history">History</button>
+          <button aria-pressed={history} onClick={(event) => navigate('history', null, null, event.currentTarget)} data-nav-focus="nav-history">History</button>
+          <button aria-pressed={area === 'library'} onClick={(event) => navigate('library', null, null, event.currentTarget)} data-nav-focus="nav-library">Library</button>
           <button aria-pressed={memories} onClick={(event) => navigate('memories', null, null, event.currentTarget)} data-nav-focus="nav-memories">On This Day</button>
         </nav>
         <div className="header-actions">
@@ -265,19 +259,17 @@ export function App({ data, privateData, status, open, reset }: Props) {
         </div>
       </header>
       <main className="layout">
-        {hasDetail && (
-          <button className="plain back" onClick={back}>
-            <ArrowLeft /> {entity && arrival?.parentEntity ? 'Back to previous profile' :
-              destination ? entity ? 'Back to period' : 'Back' : memories ? 'Back' :
-              'Back to ' + (history ? 'History' : 'Overview')}
-          </button>
-        )}
+        {(entity || destination) && <button className="plain back" onClick={back}><ArrowLeft /> Back</button>}
+        {entity && <div className="temporal-nav"><nav className="breadcrumbs" aria-label="Breadcrumbs">
+          <ArchiveLink nav={explorer} area="library" focusKey="crumb-library">Library</ArchiveLink>
+          <span>/</span><span aria-current="page">{entity.kind} · {profileName}</span>
+          {destination && <ArchiveLink nav={explorer} area="history" period={destination} focusKey="crumb-scope">In {periodName(destination.key)}</ArchiveLink>}
+        </nav></div>}
         {destination && !entity && <TemporalNav period={destination} nav={explorer} />}
         <div className="intro">
           <div>
             <h1 ref={heading} tabIndex={-1} className={entity ? 'profile-heading' : undefined}>
-              {profileName ?? (destination ? periodName(destination.key) : memories ? <>On <em>This Day</em></> :
-                history ? <>Artist <em>history</em></> : <>Listening <em>history</em></>)}
+              {profileName ?? (destination ? periodName(destination.key) : memories ? <>On <em>This Day</em></> : title)}
             </h1>
             <div className="summary" aria-live="polite">
               {!hasDetail && (
@@ -285,7 +277,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
                   <strong data-testid="total">
                     {report.total === null ? 'Unavailable' : amount(report.total, metric) + ' ' + units}
                   </strong>
-                  <span>{count(report.artists.length)} artists</span>
+                  <span>{count(report.artists.length)} {report.artists.length === 1 ? 'artist' : 'artists'}</span>
                 </>
               )}
               <span>{destination ? destination.scale === 'day' ? timeZone : periodDateLabel(destination)
@@ -341,12 +333,13 @@ export function App({ data, privateData, status, open, reset }: Props) {
           </div>
         </div>
         {status && <p className="notice" role="status">{status}</p>}
-        {!memories && !temporal && <Quality report={report} query={query} privateData={privateData} stats={data.diagnostics?.[listenerId]} />}
+        {!memories && <Quality key={'quality:' + (entity?.id ?? destination?.key ?? area)} coverage={temporal?.coverage} profile={profile} report={report}
+          query={query} privateData={privateData} stats={data.diagnostics?.[listenerId]} />}
         {temporal && destination ? (
           <Temporal key={destination.key} summary={temporal} period={destination} data={data} query={query} nav={explorer}
-            discoveries={discoveries} pin={state.detailPin} setPin={(detailPin) => update({ detailPin })} />
+            discoveries={discoveries} />
         ) : memories ? (
-          <OnThisDay data={data} query={query} date={state.monthDay ?? today.slice(5)} setDate={(monthDay) => update({ monthDay })} nav={explorer} now={now} />
+          <OnThisDay first={discoveries!.artists} showQuiet={state.showQuiet} setQuiet={(showQuiet) => update({ showQuiet })} data={data} query={query} date={state.monthDay ?? today.slice(5)} setDate={(monthDay) => update({ monthDay })} nav={explorer} now={now} />
         ) : isArtist ? (
           profileArtist ? (
             <section className="artist-profile" aria-label="Artist listening profile">
@@ -355,7 +348,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
                 metric={metric}
                 units={units}
                 color={color}
-                history={{ months, queryKey: filterKey, aggregation, period: activePeriod, setPeriod: shared.setPeriod, actions: shared.periodActions }}
+                history={{ months, queryKey: filterKey, aggregation, actions: shared.periodActions }}
                 lifetimeShare={(lifetime ?? report).getArtistProfile(entity.id)?.share}
                 fullHistory={allYears}
                 openProfile={openProfile}
@@ -364,82 +357,99 @@ export function App({ data, privateData, status, open, reset }: Props) {
           ) : <p className="empty">No listening for this artist with the current filters.</p>
         ) : entity ? (
           <EntityProfile route={entity} report={report} metric={metric} openProfile={openProfile} />
+        ) : !history ? (
+          <>
+            <div className="switch" role="group" aria-label="Library category">
+              {(['artist', 'album', 'track'] as EntityKind[]).map((kind) => (
+                <button key={kind} data-nav-focus={'category:' + kind} aria-pressed={ranking === kind}
+                  onClick={() => ranking !== kind && explorer.visit({ ranking: kind, search: '', offset: 0 })}>
+                  {kind[0].toUpperCase() + kind.slice(1)}s
+                </button>
+              ))}
+            </div>
+            <div className={ranking === 'artist' ? 'details' : 'history-rankings'}>
+              {rankings}{ranking === 'artist' && spotlight}
+            </div>
+          </>
         ) : (
           <>
-            {history && (
-              <>
-                <div className="history-views">
-                  <div className="switch" role="group" aria-label="History visualization">
-                    {charts.map(([id, label]) => (
-                      <button key={id} aria-pressed={chart === id} onClick={() => update({ chart: id })}>{label}</button>
-                    ))}
-                  </div>
-                  {chart !== 'activity' && (
-                    <div className="history-fields">
-                      <label className="field">
-                        Aggregation
-                        <select value={aggregation} onChange={(event) => {
-                          const next = event.target.value as Aggregation
-                          update({ aggregation: next, period: pinnedDate ? periodOn(pinnedDate, next) : null })
-                        }}>
-                          <option value="week">Weekly</option>
-                          <option value="month">Monthly</option>
-                          <option value="year">Yearly</option>
-                        </select>
-                      </label>
-                      {chart === 'heatmap' && (
-                        <label className="field">
-                          Heatmap intensity
-                          <select value={state.normalize ? 'peak' : 'absolute'} onChange={(event) => update({ normalize: event.target.value === 'peak' })}>
-                            <option value="absolute">Absolute</option>
-                            <option value="peak">Artist peak</option>
-                          </select>
-                        </label>
-                      )}
-                      {chart === 'streamgraph' && (
-                        <label className="field">
-                          Smoothing
-                          <select
-                            value={state.smoothing ?? 'auto'}
-                            onChange={(event) => update({ smoothing: event.target.value === 'auto' ? null : Number(event.target.value) })}
-                          >
-                            <option value="auto">Automatic</option>
-                            <option value="0">None</option>
-                            <option value="1">3 periods</option>
-                            <option value="2">5 periods</option>
-                            <option value="3">7 periods</option>
-                          </select>
-                        </label>
-                      )}
-                    </div>
+            <div className="history-views">
+              <div className="switch" role="group" aria-label="History visualization">
+                {charts.map(([id, label]) => (
+                  <button key={id} data-nav-focus={'chart:' + id} aria-pressed={chart === id} onClick={() => id !== chart && explorer.visit({ chart: id })}>{label}</button>
+                ))}
+              </div>
+              {chart !== 'activity' && (
+                <div className="history-fields">
+                  <label className="field">
+                    Aggregation
+                    <select value={aggregation} onChange={(event) => {
+                      const next = event.target.value as Aggregation
+                      update({ aggregation: next })
+                    }}>
+                      <option value="week">Weekly</option>
+                      <option value="month">Monthly</option>
+                      <option value="year">Yearly</option>
+                    </select>
+                  </label>
+                  {chart === 'heatmap' && (
+                    <label className="field">
+                      Heatmap intensity
+                      <select value={state.normalize ? 'peak' : 'absolute'} onChange={(event) => update({ normalize: event.target.value === 'peak' })}>
+                        <option value="absolute">Absolute</option>
+                        <option value="peak">Artist peak</option>
+                      </select>
+                    </label>
                   )}
+                  {showChart && <>
+                    <label className="field">Artists
+                      <select value={state.fixed ? 'fixed' : 'period'} onChange={(event) => update({ fixed: event.target.value === 'fixed' })}>
+                        <option value="period">Top artists per period</option>
+                        <option value="fixed">Featured artists</option>
+                      </select>
+                    </label>
+                    {!state.fixed && <label className="field">Top
+                      <select value={state.top} onChange={(event) => update({ top: Number(event.target.value) })}>
+                        {featuredCounts.map(n => <option key={n}>{n}</option>)}
+                      </select>
+                    </label>}
+                    <label className="field">Scale
+                      <select value={state.absolute ? 'absolute' : 'normalized'} onChange={(event) => update({ absolute: event.target.value === 'absolute' })}>
+                        <option value="normalized">100% stacked</option>
+                        <option value="absolute">Absolute</option>
+                      </select>
+                    </label>
+                  </>}
                 </div>
-                {chart !== 'activity' && (
-                  <Featured
-                    key={listenerId}
-                    catalog={searchCatalog}
-                    featured={featuredIds}
-                    included={state.included}
-                    automatic={state.featuredCount}
-                    setAutomatic={(featuredCount) => update({ featuredCount })}
-                    toggle={(id, include) => update(include ? {
-                      included: [...state.included.filter((value) => value !== id), id],
-                      excluded: state.excluded.filter((value) => value !== id),
-                    } : {
-                      included: state.included.filter((value) => value !== id),
-                      excluded: [...state.excluded.filter((value) => value !== id), id],
-                    })}
-                    reset={() => update({ included: [], excluded: [], featuredCount: 8 })}
-                    atLimit={state.included.length >= featuredLimit}
-                    customized={state.included.length > 0 || state.excluded.length > 0 || state.featuredCount !== 8}
-                    openProfile={openArtist}
-                    color={color}
-                  />
-                )}
-              </>
+              )}
+            </div>
+            {chart !== 'activity' && (
+              <Featured
+                key={listenerId}
+                directory={{ search: state.pickerSearch, offset: state.pickerOffset, change: (pickerSearch, pickerOffset) => update({ pickerSearch, pickerOffset }) }}
+                catalog={searchCatalog}
+                featured={featuredIds}
+                included={state.included}
+                automatic={state.featuredCount}
+                setAutomatic={(featuredCount) => update({ featuredCount, fixed: true })}
+                toggle={(id, include) => update(include ? {
+                  fixed: true,
+                  included: [...state.included.filter((value) => value !== id), id],
+                  excluded: state.excluded.filter((value) => value !== id),
+                } : {
+                  fixed: true,
+                  included: state.included.filter((value) => value !== id),
+                  excluded: [...state.excluded.filter((value) => value !== id), id],
+                })}
+                reset={() => update({ fixed: true, included: [], excluded: [], featuredCount: 8 })}
+                atLimit={state.included.length >= featuredLimit}
+                customized={state.included.length > 0 || state.excluded.length > 0 || state.featuredCount !== 8}
+                openProfile={openArtist}
+                color={color}
+              />
             )}
-            {history && chart === 'activity' ? (
-              <Activity key={filterKey} report={report} query={query} period={period} pin={(period) => update({ period })}
+            {chart === 'activity' ? (
+              <Activity key={filterKey} report={report} query={query}
                 calendarMonth={state.calendarMonth} selectMonth={(calendarMonth) => update({ calendarMonth })}
                 totalsScale={state.totalsScale} setTotalsScale={(totalsScale) => update({ totalsScale })} actions={shared.periodActions} />
             ) : report.total === null || (!showChart && !featured.length) ? (
@@ -451,67 +461,14 @@ export function App({ data, privateData, status, open, reset }: Props) {
               </p>
             ) : showChart ? <Timeline {...shared} key={filterKey} />
               : chart === 'heatmap' ? <Matrix {...shared} key={filterKey} />
-              : <Bump {...shared} key={filterKey} />}
-            {!entity && showChart && selected && (
-              <div className="selection">
-                <button onClick={clear}><X /> {selected.name}</button>
-                <a href="#spotlight" onClick={(event) => {
-                  event.preventDefault()
-                  document.getElementById('spotlight')?.scrollIntoView()
-                }}>View spotlight</a>
-              </div>
-            )}
-            {overviewSummary ? (
-              <>
-                <aside className="memory-entry">
-                  <div><h2>On This Day</h2><p>{memoryDateName(today.slice(5))} in your listening history</p></div>
-                  <ArchiveLink nav={explorer} area="memories" className="period-link" focusKey="overview-memories">Browse memories <span aria-hidden="true">↗</span></ArchiveLink>
-                </aside>
-                <div className="details">{rankings}{spotlight}</div>
-              </>
-            ) : (
-              <>
-                {chart !== 'activity' && <div className="history-spotlight">{spotlight}</div>}
-                <div className="history-rankings">
-                  <div className="history-fields">
-                    <label className="field">
-                      Ranking category
-                      <select value={ranking} onChange={(event) => {
-                        update({ ranking: event.target.value as EntityKind })
-                        setExpanded(false)
-                      }}>
-                        <option value="artist">Artists</option>
-                        <option value="album">Albums</option>
-                        <option value="track">Tracks</option>
-                      </select>
-                    </label>
-                    <label className="field">
-                      Ranking values
-                      <select value={state.rankingValues} onChange={(event) => update({ rankingValues: event.target.value === 'share' ? 'share' : 'value' })}>
-                        <option value="value">Listening volume</option>
-                        <option value="share">Share of listening</option>
-                      </select>
-                    </label>
-                  </div>
-                  {rankings}
-                </div>
-              </>
-            )}
+              : <Ranks {...shared} key={filterKey} />}
+            {chart !== 'activity' && <div className="details">{rankings}{spotlight}</div>}
           </>
         )}
         <footer>
           <div><Disc3 /> {timeZone} · {privateData ? 'Private, on this device' : 'Fictional listening history'}</div>
-          {!memories && <div>
-            {query.view === 'personal' ? 'Filtered out' : 'Included'} (events) · {count(byCategory.child)}{' '}
-            bedtime · {count(byCategory.shared)} shared · {count(byCategory.excluded)} other
-          </div>}
-          {!memories && <div>
-            {amount(report.unknownTrackValue, metric)} {units} with unknown tracks
-            {metric === 'duration' && report.unknownDurationCount > 0 &&
-              ' · ' + count(report.unknownDurationCount) + ' unknown durations omitted'}
-          </div>}
           <GuidedTour id="temporal-v1" title="Tour temporal exploration" steps={[
-            { title: 'From a chart to a calendar period', text: 'In Overview or History, move across a chart with the pointer or arrow keys. Click, tap or press Enter to pin. Open period takes you to the calendar summary.' },
+            { title: 'From a chart to a calendar period', text: 'In History, hover or use arrow keys to inspect. Click a total bar, tap or press Enter to open the period. Artist bands open profiles. Select a ranking row to change the spotlight.' },
             { title: 'From a calendar to a diary', text: 'Select a day for its local listening diary. Breadcrumbs lead to larger periods, and Back returns to the chart or calendar you came from.' },
             { title: 'Revisit a date', text: 'On This Day compares a calendar date across the years. Choose a month and day, then open a year’s diary to see the listening in order.' },
           ]} />

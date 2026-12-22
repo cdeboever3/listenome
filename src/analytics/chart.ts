@@ -1,25 +1,39 @@
 import type { Month, RankedArtist, Report } from '../domain/report.ts'
 
-export interface Band {
-  id: string
-  name: string
-  values: (number | null)[]
-}
+export type Slice = { id: string; name: string; value: number; start: number; end: number }
 
-function defaultFeatured(report: Report) {
-  const visible = report.artists.slice(0, 8)
-  // A selected lower-ranked artist gets its own ribbon instead of being lost in Other.
-  if (report.selected && !visible.includes(report.selected)) visible[7] = report.selected
-  return visible
-}
-
-export function bands(report: Report, visible = defaultFeatured(report)): Band[] {
-  const rows = visible.map(({ id, name, series }) => ({ id, name, values: series }))
-  const remainder = report.months.map(({ value }, i) =>
-    value === null ? null : value - visible.reduce((sum, row) => sum + (row.series[i] ?? 0), 0),
-  )
-  if (remainder.some((v) => v !== null && v > 0)) rows.push({ id: 'other', name: 'Other', values: remainder })
-  return rows
+// Rank maps are built over the complete eligible population. Keep the stack
+// order stable across bins even as the membership changes.
+export function composition(report: Report, membership: number | readonly RankedArtist[], other: boolean) {
+  const order = new Map(report.artists.map(({ id }, i) => [id, i]))
+  const volume = new Map<string, number>()
+  let hasOther = false
+  const columns = report.months.map(({ value }, index) => {
+    const slices: Slice[] = []
+    let sum = 0
+    function add(id: string, name: string, quantity: number) {
+      if (quantity > 0) {
+        slices.push({ id, name, value: quantity, start: sum, end: sum + quantity })
+        volume.set(id, (volume.get(id) ?? 0) + quantity)
+        sum += quantity
+      }
+    }
+    if (value) {
+      const rows = typeof membership === 'number'
+        ? Array.from(report.ranks[index]).filter(([, rank]) => rank <= membership)
+          .map(([id]) => order.get(id)!).sort((a, b) => a - b).map(i => report.artists[i])
+        : membership
+      for (const row of rows) add(row.id, row.name, row.series[index] ?? 0)
+      if (value > sum) {
+        hasOther = true
+        if (other) add('other', 'Other', value - sum)
+      }
+    }
+    return { sum, slices }
+  })
+  const leaders = Array.from(volume.keys()).filter(id => id !== 'other')
+    .sort((a, b) => volume.get(b)! - volume.get(a)!).slice(0, 6)
+  return { columns, hasOther, leaders }
 }
 
 // Centered triangular mean. Never draw across months of unknown coverage.
@@ -41,33 +55,10 @@ export function smooth(values: (number | null)[], radius: number) {
   })
 }
 
-export function stack(rows: Band[], radius: number) {
-  const layers = rows.map((row) => smooth(row.values, radius))
-  const heights = layers[0]?.map((_, i) => layers.reduce((sum, layer) => sum + (layer[i] ?? 0), 0)) ?? []
-  const max = Math.max(...heights, 1)
-  const base = heights.map((h) => (1 - h / max) / 2)
-  return rows.map((row, j) => ({
-    ...row,
-    bounds: layers[j].map((v, i) => {
-      if (v === null) return null
-      const top = base[i]
-      base[i] += v / max
-      return [top, base[i]] as const
-    }),
-  }))
-}
-
 export function matrixScales(artists: readonly RankedArtist[], normalize: boolean) {
   const maxima = artists.map((row) => row.series.reduce<number>((max, value) => Math.max(max, value ?? 0), 0))
   const shared = Math.max(0, ...maxima)
   return maxima.map((max) => (normalize ? max : shared) || 1)
-}
-
-export function streamComposition(report: Report, featured?: RankedArtist[]) {
-  const all = bands(report, featured)
-  const named = all.filter((row) => row.id !== 'other')
-  const value = named.reduce((sum, row) => sum + row.values.reduce<number>((s, n) => s + (n ?? 0), 0), 0)
-  return { all, named, share: report.total ? value / report.total : null }
 }
 
 export function rankSeries(report: Report, featured: readonly RankedArtist[]) {

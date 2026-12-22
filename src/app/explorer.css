@@ -218,13 +218,6 @@ button.track:hover {
   border-radius: 2px;
   font-size: 12px;
 }
-.rhythm-cell {
-  background: color-mix(in srgb, light-dark(#29776e, #6db4a6) var(--intensity), var(--soft));
-}
-.calendar-tile {
-  color: light-dark(#131b19, #f9fbf7);
-  background: color-mix(in srgb, light-dark(#78aaa2, #385d55) var(--intensity), var(--soft));
-}
 .calendar-tile:hover,
 .calendar-tile:focus-within,
 .rhythm-cell[data-active] {
@@ -235,10 +228,7 @@ button.track:hover {
 }
 .calendar-tile[data-gap],
 .rhythm-cell[data-gap] {
-  background: repeating-linear-gradient(135deg, var(--paper) 0 3px, var(--faint) 3px 4px);
-}
-.calendar-tile[data-partial] {
-  border-bottom: 2px solid var(--bar);
+  background: repeating-linear-gradient(135deg, var(--paper) 0 3px, var(--line) 3px 4px);
 }
 .calendar-outside {
   opacity: 0.46;
@@ -295,4 +285,80 @@ button.track:hover {
     grid-column: 2;
     grid-row: 1;
   }
+}
+.heat-key, .heat-key div, .album-title {
+  display: flex;
+  align-items: center;
+}
+.heat-key {
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 10px 0;
+}
+.heat-key span {
+  display: grid;
+  place-items: center;
+  height: 18px;
+  width: 18px;
+}
+.heat-key i {
+  border-radius: 0;
+  width: 12px;
+  height: 14px;
+}
+.heat-key span[data-gap] {
+  margin-left: 8px;
+  background: repeating-linear-gradient(135deg, var(--paper) 0 3px, var(--line) 3px 4px);
+}
+.ranking-hint, .sleeve small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  margin-bottom: 10px;
+}
+.breadcrumbs { overflow-wrap: anywhere; }
+.album-title { gap: 10px; }
+.cover {
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  color: var(--muted);
+  aspect-ratio: 1;
+  width: 100%;
+  max-width: 200px;
+  margin-bottom: 6px;
+  box-shadow: 1px 2px 5px #14162122;
+}
+.album-title .cover { flex: 0 0 36px; margin: 0; }
+.cover svg { width: 45%; height: 45%; stroke-width: 1; }
+.cover img { width: 100%; }
+@media (min-width: 1000px) {
+  .details .spotlight { position: sticky; top: 22px; align-self: start; }
+}
+
+.calendar-reading { min-height: 24px; }
+
+.duration-limit {
+  margin: -10px 0 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 970px) {
+  .app[data-area="library"] .details .spotlight { grid-row: auto; }
+}
+@media (max-width: 520px) {
+  .history-views .switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+}
+.coverage-list {
+  max-height: 14rem;
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
 }

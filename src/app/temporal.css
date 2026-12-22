@@ -31,35 +31,17 @@
   margin-top: 6px;
 }
 .chart-help > button:focus-visible,
-.period-action summary:focus-visible,
 .first-observed summary:focus-visible,
 .activity-plot:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
-.period-action {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 5px 12px;
-  margin-top: 7px;
-}
-.period-action details ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  list-style: none;
-  padding: 0;
-}
-.period-link,
-.period-action summary {
+.period-link {
   color: var(--ink);
   text-underline-offset: 3px;
   cursor: pointer;
   font-size: 13px;
   font-weight: 600;
-}
-.period-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -69,11 +51,6 @@
 .calendar-month svg {
   width: 13px;
   height: 13px;
-}
-.period-hint {
-  margin-top: 7px;
-  color: var(--muted);
-  font-size: 12px;
 }
 .chart-units {
   margin: 0 0 6px;
@@ -124,15 +101,6 @@
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--faint);
 }
-.period-coverage {
-  color: var(--muted);
-  font-size: 12px;
-  letter-spacing: 0.035em;
-  font-weight: 650;
-}
-.period-coverage[data-coverage='observed'] {
-  color: light-dark(#28645b, #9ec4b9);
-}
 .period-figures {
   display: flex;
   flex-wrap: wrap;
@@ -147,13 +115,6 @@
 }
 .period-figures strong span {
   font-size: 0.67em;
-}
-.period-totals.compact {
-  padding: 0;
-  border: 0;
-}
-.period-totals.compact .period-figures strong {
-  font-size: 28px;
 }
 .temporal .section-title {
   margin: 0;
@@ -290,22 +251,12 @@
   min-height: 0;
   padding-top: 10px;
 }
-.memory-entry,
 .memory-picker {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 22px;
   justify-content: space-between;
-}
-.memory-entry {
-  border-block: 1px solid var(--faint);
-  margin: 23px 0;
-  padding: 13px 0;
-}
-.memory-entry p {
-  font-size: 13px;
-  color: var(--muted);
 }
 .memory-picker {
   border-top: 1px solid var(--line);
@@ -321,9 +272,10 @@
   align-items: center;
   gap: 8px 12px;
 }
-.memory-today {
-  min-height: 31px;
-  padding-inline: 9px;
+.memory-fields .memory-today {
+  padding-inline: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
 .memory-year {
   display: grid;
@@ -334,20 +286,6 @@
 }
 .memory-stamp h3 {
   font: 500 38px/1.05 var(--heading);
-}
-.period-highlights.compact {
-  margin-top: 12px;
-}
-.period-highlights.compact h4 {
-  color: var(--muted);
-  font-size: 12px;
-}
-.period-highlights.compact ol {
-  margin-top: 5px;
-}
-.period-highlights.compact .period-ranked {
-  flex-wrap: wrap;
-  gap: 3px 8px;
 }
 .tour-trigger {
   font-size: 12px;
@@ -427,4 +365,34 @@
   .annual-calendar {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.memory-music {
+  display: grid;
+  grid-template-columns: clamp(78px, 13vw, 156px) minmax(0, 1fr);
+  gap: clamp(12px, 3vw, 38px);
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.memory-music h4 {
+  text-transform: none;
+  font: 500 clamp(24px, 3vw, 38px)/1.1 var(--heading);
+  letter-spacing: -0.04em;
+}
+.memory-music a { text-decoration: none; }
+.memory-music a:hover { text-decoration: underline; }
+.memory-music p { margin: 5px 0; }
+.memory-music details, .quiet-toggle {
+  color: var(--muted);
+  font-size: 12px;
+}
+.memory-music summary, .quiet-toggle { cursor: pointer; }
+.quiet-toggle { display: block; margin-bottom: 14px; }
+.memory-note { font: italic 19px/1.3 var(--heading); padding-top: 5px; }
+.memory-stamp h3 { font-size: 48px; font-style: italic; }
+.memory-fields .plain { min-height: 36px; min-width: 30px; }
+@media (max-width: 360px) {
+  .memory-fields { gap: 8px 4px; }
+  .memory-fields .field { gap: 3px; }
+  .memory-fields .plain { min-width: 26px; }
 }

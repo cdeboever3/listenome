@@ -54,7 +54,7 @@ try {
     step = 'stream composition'
     if (await page.getByRole('button', { name: 'Include Other' }).count()) {
       await page.getByRole('button', { name: 'Include Other' }).click()
-      check((await page.locator('.legend button').count()) === 9)
+      check((await page.locator('[data-artist="other"]').count()) === 1)
       await page.getByRole('button', { name: 'Hide Other' }).click()
     }
     await measure('focusMs', async () => {
@@ -66,7 +66,7 @@ try {
       check(Math.abs((await number()) - (totals[0].observedMs + totals[0].estimatedMs) / 3600000) < 0.051)
     })
     await measure('heatmapMs', async () => {
-      await page.getByRole('button', { name: 'History', exact: true }).click()
+      await page.getByRole('button', { name: 'Artist heatmap', exact: true }).click()
       await page.locator('button.matrix-row').first().waitFor()
       check((await page.locator('button.matrix-row').count()) === 8)
     })
@@ -107,14 +107,13 @@ try {
     })
     await measure('ranksMs', async () => {
       await page.getByRole('button', { name: 'Artist ranks', exact: true }).click()
-      await page.getByLabel('Ranking category').waitFor()
-      await page.getByLabel('Ranking values').selectOption('share')
+      await page.locator('.rank-panel').first().waitFor()
     })
+    await page.getByRole('button', { name: 'Library', exact: true }).click()
     await measure('trackRankMs', async () => {
-      await page.getByLabel('Ranking category').selectOption('track')
+      await page.getByRole('button', { name: 'Tracks', exact: true }).click()
       await page.locator('#rankings').getByRole('heading', { name: 'Top tracks', exact: true }).waitFor()
     })
-    await page.locator('#rankings button[aria-expanded=false]').click()
     await measure('trackSearchMs', async () => {
       check(await page.locator('#rankings').evaluate((section) => {
         const titles = [...section.querySelectorAll('.rank strong')].map((node) => node.textContent ?? '')
@@ -127,7 +126,7 @@ try {
       }))
       check((await page.locator('#rankings .rank').count()) > 0)
     })
-    await page.getByLabel('Ranking category').selectOption('artist')
+    await page.getByRole('button', { name: 'History', exact: true }).click()
     await measure('rhythmMs', async () => {
       await page.getByRole('button', { name: 'Listening activity', exact: true }).click()
       await page.getByRole('heading', { name: 'Listening by hour and weekday', exact: true }).waitFor()
@@ -147,15 +146,17 @@ try {
     })
     await page.getByLabel('Date range').selectOption({ label: 'All years' })
     await page.getByRole('button', { name: 'Plays', exact: true }).click()
-    await page.getByRole('button', { name: 'Overview', exact: true }).click()
+    await page.getByRole('button', { name: 'Timeline', exact: true }).click()
     const session = await page.context().newCDPSession(page)
     const heap = await session.send('Runtime.getHeapUsage')
     await measure('profileMs', async () => {
-      await page.getByRole('button', { name: 'View artist profile' }).click()
+      await page.getByRole('button', { name: 'View artist profile', exact: true }).click()
       await page.getByRole('region', { name: 'Artist listening profile' }).waitFor()
     })
-    check(new URL(page.url()).hash === '#/overview')
-    await page.getByRole('button', { name: 'Back to Overview' }).click()
+    step = 'profile route'
+    check(new URL(page.url()).hash === '#/library')
+    step = 'return from profile'
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
     for (let i = 0; i < totals.length; i++) {
       step = 'listener check ' + i
       if (i) await page.getByLabel('Listener').selectOption({ index: i })
@@ -171,23 +172,21 @@ try {
     const yearChart = page.getByRole('group', { name: 'Listening totals' })
     await yearChart.press('End')
     await yearChart.press('ArrowLeft')
-    await yearChart.press('Enter')
-    const yearLink = page.getByRole('link', { name: /^Open period/ })
     await session.send('HeapProfiler.collectGarbage')
     const temporalStartHeap = await session.send('Runtime.getHeapUsage')
     await measure('yearSummaryColdMs', async () => {
-      await yearLink.click()
+      await yearChart.press('Enter')
       await page.getByRole('heading', { name: 'A year of listening' }).waitFor()
     })
     check(new URL(page.url()).hash === '#/history')
-    const activeDate = page.getByRole('link', { name: / · [1-9][0-9,]* plays? · / })
+    const activeDate = page.getByRole('link', { name: / · [1-9][0-9,]* plays?$/ })
     const activeMonth = page.locator('.annual-calendar .calendar-month').filter({ has: activeDate }).last()
     await measure('monthSummaryMs', async () => {
       await activeMonth.locator('h3 a').click()
       await page.locator('.month-calendar').waitFor()
     })
     await measure('diaryMs', async () => {
-      await page.locator('.month-calendar').getByRole('link', { name: / · [1-9][0-9,]* plays? · / }).first().click()
+      await page.locator('.month-calendar').getByRole('link', { name: / · [1-9][0-9,]* plays?$/ }).first().click()
       await page.locator('.diary-row').first().waitFor()
     })
     const adjacent = []
@@ -202,7 +201,7 @@ try {
     timings.adjacentDiaryMedianMs = adjacent.sort((a, b) => a - b)[2]
     await measure('memoriesMs', async () => {
       await page.getByRole('button', { name: 'On This Day' }).click()
-      await page.locator('.memory-year').first().waitFor()
+      await page.locator('.memory-years').waitFor()
     })
     check(new URL(page.url()).hash === '#/memories')
     const comparisons = []
@@ -210,7 +209,7 @@ try {
     for (const value of ['02', '03', '04', '05', '06']) {
       await measure('comparisonSample', async () => {
         await pickerMonth.selectOption(value)
-        await page.locator('.memory-year').first().waitFor()
+        await page.locator('.memory-years').waitFor()
       })
       comparisons.push(timings.comparisonSample)
     }
@@ -220,7 +219,7 @@ try {
       const hours = page.getByRole('button', { name: 'Hours', exact: true })
       await hours.click()
       check(await hours.getAttribute('aria-pressed') === 'true')
-      await page.locator('.memory-year').first().waitFor()
+      await page.locator('.memory-years').waitFor()
     })
     await session.send('HeapProfiler.collectGarbage')
     const temporalEndHeap = await session.send('Runtime.getHeapUsage')

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { analyze, firstObserved } from '../src/analytics/report.ts'
 import { adjacentPeriod, calendarPeriod, chartPeriod, civilDays, localDay, periodRange, validMonthDay } from '../src/analytics/calendar.ts'
-import { memoriesOnDate, summarizePeriod } from '../src/analytics/temporal.ts'
+import { composition } from '../src/analytics/chart.ts'
+import { highlights, anniversaryOptions, memoriesOnDate, summarizePeriod } from '../src/analytics/temporal.ts'
 import type { CanonicalEvent, Coverage, Duration, History, Query } from '../src/domain/model.ts'
 
 const listen = (ms: number): Duration => ({ kind: 'observed', ms })
@@ -668,4 +669,32 @@ test('first observed dates use lifetime evidence and attribution independently o
   assert.equal(firstObserved(history, personal).artists.get('a'), '2024-02-03')
   assert.equal(firstObserved(history, personal).tracks.get('a1'), '2024-03-02')
   assert.equal(firstObserved(history, personal), firstObserved(history, { ...personal, metric: 'count' }))
+})
+
+test('period composition leaves unavailable and observed zero bins empty and accounts for unidentified plays', () => {
+  const report = analyze({ ...fixture, coverage: [coverage('2024-01-01', '2024-03-01')], events: [
+    event('2024-01-01', 'a1'), event('2024-01-02', null), event('2024-04-01', 'b1', unknown),
+  ] }, { ...query, metric: 'duration' })
+  assert.deepEqual(report.months.map(row => row.value), [2000, 0, null, null])
+  const displayed = composition(report, 1, false)
+  const all = composition(report, 1, true)
+  assert.equal(displayed.columns[0].sum, 1000)
+  assert.deepEqual(all.columns[0].slices.map(row => [row.id, row.value]), [['a', 1000], ['other', 1000]])
+  for (const column of all.columns.slice(1)) assert.deepEqual(column.slices, [])
+})
+
+test('memory highlights use date evidence, a minimum album count and distinct years', () => {
+  const years = memoriesOnDate({ ...fixture, events: [
+    event('2022-03-01', 'a1'),
+    event('2023-03-01', 'a2'),
+    ...Array.from({ length: 5 }, (_, i) => event('2024-03-01T10:0' + i + ':00Z', 'a2')),
+    event('2024-03-01T11:00:00Z', null),
+  ] }, query, '03-01', Date.parse('2024-05-01'))
+  const first = new Map([['a', '2022-03-01']])
+  assert.deepEqual(highlights(years, first), [
+    'First Album · 5 of 6 plays', 'Baker on this date in 3 years', 'First observed in this history · Baker',
+  ])
+  first.set('b', '2025-01-01')
+  assert.deepEqual(anniversaryOptions(first, '2024-05-01', '05-01'), ['03-01'])
+  assert.deepEqual(anniversaryOptions(first, '2024-05-01', '03-01'), [])
 })

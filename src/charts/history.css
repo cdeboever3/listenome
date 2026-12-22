@@ -1,6 +1,4 @@
 .matrix .matrix-entry {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px;
   border-bottom: 1px solid var(--faint);
 }
 .matrix .matrix-entry .matrix-row {
@@ -12,11 +10,6 @@
 .matrix .matrix-header .matrix-heading {
   border-top: 0;
 }
-.matrix .matrix-profile {
-  color: var(--muted);
-  min-height: 38px;
-  font-size: 18px;
-}
 .matrix .cells {
   display: block;
   cursor: crosshair;
@@ -25,10 +18,18 @@
 .rank-plot {
   display: block;
 }
-.rank-plot [data-artist] {
-  cursor: pointer;
+.rank-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 18px 32px;
 }
-.rank-plot:focus-visible {
+.rank-panel {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.rank-panel strong { display: block; padding-bottom: 8px; }
+.rank-panel:focus-visible, .artist-stream:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
