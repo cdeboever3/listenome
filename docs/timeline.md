@@ -1,4 +1,31 @@
-# M4.6 · Which artists tell the story of a year?
+# Historical highlights
+
+## M4.8 — Full-screen exploration
+
+In **History → Timeline → Historical highlights**, select the diagonal arrows beside **Include Other**. The overview stays in place behind a modal that fills the browser viewport. The two presentations share colors, metric, attribution, period boundaries, smoothing and treatment of unknown listening. The printed percentage beside the artist count always refers to the full filtered range.
+
+![Fictional history with three-month smoothing, aligned monthly hours and time controls](exploration.png)
+
+- Use **+** and **−** to change the number of visible periods. When zoomed, drag the ribbons horizontally, move the slider or use the chevrons. A window can be as small as one period. The aggregation chosen in History stays fixed. Smoothing uses the complete range before cropping. The total area retains its absolute scale.
+- Search across ranked artists in the filtered history. Choose a result to isolate its ribbon. When necessary, the set temporarily includes that artist and the displayed denominator changes. The header flags this addition. The **Include Other** denominator always covers all listening. A dot locates a highlighted band without a label. If the selection has no activity in the window, search moves toward its strongest recorded period. Zooming in follows the strongest recorded period in view.
+- Arrow keys inspect period and band. Enter or a tap opens the artist profile or calendar period. **Reset** restores the time window, artist set and opening Other setting. Escape and the close button return to the same History filters, scroll and expand control. Search and zoom stay out of routes, browser history and storage.
+
+### Choosing the composition
+
+I compared two production builds at 1440 × 900 using monthly Personal plays across six prepared histories. I inspected anonymized renderings of the real aggregate ribbon boundaries, label placements and total shapes from long and short histories. The renderings replaced names and omitted dates, listener details and absolute values. Screenshots of the application use fictional fixtures only.
+
+| Composition | Longest history | One shorter history |
+| --- | --- | --- |
+| A · Date and navigation above the plot, larger artist set, labels up to 18 px | 67 artists, 29 labels, 28 callouts | 16 artists, 15 labels, 8 callouts |
+| B · Date beside the title, time controls below totals, labels up to 21 px | 60 artists, 22 labels, 19 callouts | 14 artists, 13 labels, no callouts |
+
+**Selected B.** A’s dense callouts obscured some of the short peaks they identified. Moving the navigation below the totals freed vertical space for the chart. In B, a name can occupy just the readable portion of a curved bin. The layout checks each quadratic boundary at both ends of the text footprint and at interior extrema. The shorter histories showed 13–17 names, most directly on the music. The longest still needs search and zoom for many artists. The 60-artist selection covered 93% of annual top-five slots in the study below, compared with 86% for the 50-artist overview. This diagnostic favors the selection algorithm and cannot measure personal recognition.
+
+The chosen budget extends the same historical nominations by up to 28%. Extra room starts above 560 px in height, grows by 20% at 900 px and scales down proportionally below 1100 px in width. The play-count cap and available candidates still apply. The chart measures its remaining space after controls, totals and text layout. It distributes labels by peak region, tries 21, 16 and 13 px type on wider charts, and falls back to callouts at narrow peaks. Artist colors can repeat, as in the overview.
+
+The private Chromium benchmark checked all six histories at 390, 768 and 1440 px with network monitoring. One run opened the prepared snapshot in 1.37 s, entered full screen in 116 ms and zoomed in 65 ms. No external requests or browser errors occurred. The synthetic review included desktop, tablet, 320 and 390 px phones, landscape, dark and light themes, touch emulation, keyboard inspection, short ranges, a search outside the automatic set and restoration on exit. Physical devices and screen-reader user testing remain open.
+
+## M4.6 · Which artists tell the story of a year?
 
 **Recommendation for review — Historical highlights.** On the longest import, the default desktop set contained 86% of annual top-five slots, up from 26% with eight lifetime favorites. A typical month had about six prominent bands. The biggest remaining challenge is identifying a brief peak on a phone.
 

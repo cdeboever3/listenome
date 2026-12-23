@@ -1,3 +1,8 @@
 export const localHistoryRoute = '/__listenome/local-history'
 export const maxCompressedSnapshotBytes = 256 * 1024 * 1024
 export const loopbackHosts = ['127.0.0.1', 'localhost', '[::1]'] as const
+
+export const localArtworkRoute = '/__listenome/local-artwork'
+export const maxArtworkManifestBytes = 32 * 1024 * 1024
+export const maxArtworkImageBytes = 2 * 1024 * 1024
+export const artworkImageName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(jpg|png|webp)$/

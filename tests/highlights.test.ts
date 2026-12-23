@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { historicalArtists, rolling, trend, windowSize } from '../src/analytics/highlights.ts'
+import { explorationArtists, historicalArtists, rolling, trend, windowSize } from '../src/analytics/highlights.ts'
 import type { RankedArtist, Report } from '../src/domain/report.ts'
 import { analyze } from '../src/analytics/report.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
@@ -84,4 +84,16 @@ test('shares pool eligible quantities, preserve observations and account for the
   const missing = trend(data, rows, 3, true, true).columns[0]
   assert.equal(missing.slices.find(s => s.id === rows[0].id)?.observed, null)
   assert.equal(missing.sum, 30)
+})
+
+test('more room extends the same historical selection without inventing support', () => {
+  const data = fixture(Array.from({ length: 176 }, (_, i) => ({ ['artist' + i]: 40 })))
+  const original = historicalArtists(data, 1200)
+  const larger = explorationArtists(data, original, 1440, 900)
+  assert.equal(larger.length, Math.round(original.length * 1.2))
+  assert.ok(original.every(row => larger.includes(row)))
+  assert.deepEqual(explorationArtists(data, original, 1440, 500), original)
+  assert.ok(explorationArtists(data, original, 390, 900).length < larger.length)
+  const sparse = fixture([{ solo: 1 }])
+  assert.deepEqual(ids(explorationArtists(sparse, historicalArtists(sparse, 1200), 1920, 1200)), ['solo'])
 })

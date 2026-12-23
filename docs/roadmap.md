@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 and M2 are accepted. Archive is implemented through M4.7. Product review is pending.
+M1 and M2 are accepted. Archive is implemented through M4.8. Product review is pending.
 
 ## M1 — Foundation and design exploration
 
@@ -33,7 +33,7 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 
 - History combines the former Overview and History. Library owns searchable rankings and profiles. On This Day leads with music and keeps inactive years optional.
 - Direct calendar drill-down, temporary inspection, fixed featured selection and contextual Data details replace chart pins and routine diagnostics. Period leaders, normalized and absolute compositions, common-axis rank panels and quantitative heatmap legends are available.
-- Local-only cover interface and synthetic fixtures are implemented. External enrichment remains deferred pending explicit consent, terms and rights review. See [architecture](architecture.md#artwork-boundary).
+- Local-only cover interface and synthetic fixtures are implemented. M4.8 adds optional local enrichment. See [architecture](architecture.md#artwork-boundary).
 - Verification uses the [project checks](../README.md#verify), synthetic visual review and the private [benchmark](imports.md#m45-performance-sample). Stop for owner review before M5.
 
 ## M4.6 — Signature listening history visualization
@@ -46,6 +46,11 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 
 - Delivered [single-listener insights](memories.md), a local candidate inspector, an editorial On This Day view and a compact total area beneath Historical highlights.
 - Stop for owner review. Evaluate musical recognition, adjacent dates, quiet periods, private coverage caveats and the usefulness of evidence links across all six imports. Review the default ribbons and Peak share alongside the new volume display.
+
+## M4.8 — Exploring the archive
+
+- Delivered [full-screen Historical highlights](timeline.md#m48--full-screen-exploration) and [opt-in local artwork](artwork.md). Compare recognition, label density, zoom and search across long and short histories. Review the offline identity and cover counts separately from [album-story eligibility](memories.md#why-album-memories-are-missing).
+- [Five visualization ideas](visual-explorations.md) remain proposals. Stop for product-owner review. No online private batch, sharing, deployment or M5 work is included.
 
 ## M5 — People and discovery
 

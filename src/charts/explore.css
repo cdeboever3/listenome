@@ -1,0 +1,182 @@
+html:has(.explore[open]) { overflow: hidden; }
+dialog.explore {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  background: var(--paper);
+  padding: clamp(12px, 2.3vw, 42px);
+  overscroll-behavior: contain;
+}
+.explore[open] {
+  display: grid;
+  grid-template-rows: auto minmax(310px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.lens-heading, .lens-tools, .lens-zoom, .explore .lens-reset,
+.explore .lens-search button, .expand-history {
+  display: flex;
+  align-items: center;
+}
+.lens-heading { gap: 20px; margin-bottom: 18px; }
+.lens-heading h2:focus { outline: none; }
+.lens-heading h2 {
+  font-size: clamp(30px, 3.3vw, 60px);
+  letter-spacing: -.045em;
+}
+.lens-heading em { font-weight: 400; }
+.lens-search {
+  position: relative;
+  width: clamp(205px, 21vw, 360px);
+  margin-left: auto;
+  min-width: 0;
+}
+.lens-search > svg { position: absolute; left: 13px; top: 12px; color: var(--muted); }
+.lens-search input, .lens-pin {
+  height: 40px;
+  width: 100%;
+  border-radius: 24px;
+  padding: 0 14px 0 36px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+}
+.lens-search button { padding: 9px 13px; gap: 9px; overflow-wrap: anywhere; text-align: left; width: 100%; }
+.lens-pin span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lens-pin svg { margin-left: auto; }
+.lens-search i { flex: none; width: 11px; height: 11px; border-radius: 50%; }
+.lens-results {
+  position: absolute;
+  z-index: 9;
+  top: calc(100% + 6px);
+  width: 100%;
+  max-height: 45dvh;
+  overflow: auto;
+  border-radius: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 30px #0002;
+  padding: 5px;
+}
+.lens-results p { padding: 8px; }
+.lens-results button:focus-visible { outline-offset: -3px; }
+.lens-exit, .lens-zoom button, .expand-history {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+.lens-exit { border: 1px solid var(--line); width: 40px; height: 40px; }
+.lens-exit svg { width: 20px; height: 20px; }
+.lens-tools {
+  margin-top: 10px;
+  gap: 16px;
+}
+.lens-heading output { color: var(--muted); font-size: clamp(14px, 1.26vw, 20px); }
+.lens-zoom { background: var(--soft); border-radius: 24px; padding: 2px; }
+.lens-zoom button:disabled { opacity: .32; }
+.lens-tools .lens-reset { font-weight: 550; font-size: 13px; gap: 6px; min-height: 36px; }
+.lens-reset:hover { text-decoration: underline; }
+.lens-heading button:hover, .expand-history:hover { background: var(--soft); }
+.lens-zoom button:enabled:hover { background: var(--paper); }
+.expand-history { -webkit-tap-highlight-color: transparent; align-self: center; height: 30px; width: 30px; color: var(--ink); }
+.expand-history:first-of-type { margin-left: auto; }
+.explore .stream, .explore .listening-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+.explore .stream { grid-template-rows: minmax(0, 1fr) auto; }
+.explore .listening-panels {
+  grid-template-rows: auto minmax(100px, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 14px;
+}
+.explore .plot { grid-column: 1 / -1; }
+.explore .lens-plot { height: 100%; user-select: none; }
+.explore .artist-stream { touch-action: pinch-zoom; }
+.explore .timeline-heading, .explore .chart-help { margin: 0; }
+.explore .chart-help { position: relative; }
+.explore .chart-help-copy {
+  position: absolute;
+  right: 0;
+  z-index: 7;
+  width: min(480px, 87vw);
+  max-height: 42dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 20px #0002;
+  border-radius: 8px;
+}
+.explore .total-heading + .chart-help .chart-help-copy { bottom: 100%; }
+.explore .total-heading + .chart-help + .plot .tooltip { top: auto !important; bottom: 12px; }
+.explore .caption { position: absolute; clip-path: inset(100%); width: 1px; height: 1px; overflow: hidden; }
+.explore .artist-panel-heading, .explore .artist-panel-heading + .chart-help { margin-bottom: 10px; }
+.explore .total-heading, .explore .total-heading + .chart-help { margin-top: 8px; }
+.explore .lens-meta { color: var(--ink); font-weight: 600; }
+.lens-endpoint { color: var(--muted); font-size: 12px; }
+.lens-rail {
+  touch-action: none;
+  cursor: grab;
+  flex: 1;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+}
+.lens-rail::before, .lens-rail span {
+  content: "";
+  background: var(--faint);
+  position: absolute;
+  width: 100%;
+  height: 4px;
+  border-radius: 8px;
+}
+.lens-rail span { background: var(--muted); height: 8px; min-width: 3px; }
+.lens-rail[data-full] { cursor: default; }
+.lens-rail[data-full] span { height: 2px; background: var(--line); }
+.lens-rail input {
+  opacity: 0;
+  pointer-events: none;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  height: 36px;
+}
+.lens-rail:focus-within { outline: 2px solid var(--focus); }
+@media (max-width: 940px) {
+  .lens-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .lens-exit { grid-area: 1 / 2; }
+  .lens-search { grid-column: 1 / -1; width: 100%; }
+  .lens-tools { gap: 6px; flex-wrap: wrap; margin: 8px 0; padding-bottom: 6px; }
+  .lens-heading output { font-size: 14px; grid-column: 1 / -1; }
+  .lens-heading { margin-bottom: 8px; }
+  .lens-tools .lens-reset { font-size: 0; gap: 0; justify-content: center; width: 32px; }
+  .lens-zoom button { width: 32px; height: 32px; }
+  .explore .timeline-heading { font-size: 12px; }
+  .explore .other-toggle { margin-left: 0; font-size: 12px; }
+  .explore .listening-panels { column-gap: 6px; }
+  .explore .axis { font-size: 11px; }
+  .explore .chart-help > button { font-size: 0; gap: 0; width: 30px; justify-content: center; }
+  .explore .chart-help > button svg { width: 17px; height: 17px; }
+}
+@media (max-width: 600px) {
+  .lens-endpoint { display: none; }
+}
+@media (max-height: 520px) and (min-width: 640px) {
+  dialog.explore[open] { padding: 8px 14px; grid-template-rows: auto minmax(240px, 1fr) auto; }
+  .lens-heading { display: flex; gap: 10px; margin-bottom: 2px; }
+  .lens-heading h2 { font-size: 24px; }
+  .lens-heading output { font-size: 12px; }
+  .lens-search { width: 185px; }
+  .lens-tools, .explore .total-heading, .explore .total-heading + .chart-help { margin: 0; padding: 0; }
+  .explore .artist-panel-heading, .explore .artist-panel-heading + .chart-help { margin-bottom: 2px; }
+}

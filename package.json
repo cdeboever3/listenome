@@ -18,7 +18,8 @@
     "test:e2e": "playwright test",
     "map": "node scripts/map.ts",
     "import": "node --max-old-space-size=7168 scripts/import.ts",
-    "benchmark": "node scripts/benchmark.ts"
+    "benchmark": "node scripts/benchmark.ts",
+    "artwork": "node scripts/enrich-artwork.ts"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

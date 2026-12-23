@@ -1,4 +1,7 @@
-import { useMemo, useState, useId } from 'react'
+import { Maximize2 } from 'lucide-react'
+import { Explore } from './Explore.tsx'
+import type { Lens } from './Explore.tsx'
+import { useMemo, useState, useId, useRef, useLayoutEffect } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { composition, matrixScales, rankSeries } from '../analytics/chart.ts'
 import { trend } from '../analytics/highlights.ts'
@@ -76,10 +79,10 @@ function shapesFor(columns: ReturnType<typeof composition>['columns'], dx: numbe
       const lower = Math.min(...span.map(p => p.bottom))
       if (lower - upper > best) {
         best = lower - upper
-        label = { index, badge: false, width: 0, x: (index + length / 2) * dx, y: (upper + lower) / 2 }
+        label = { index, font: 13, badge: false, width: 0, x: (index + length / 2) * dx, y: (upper + lower) / 2 }
       }
     }
-    return { id, name, path, label }
+    return { id, name, path, label, marker: null }
   })
 }
 
@@ -120,15 +123,39 @@ function nextBin(key: string, index: number, length: number) {
 
 type Inspection = { panel: 'totals' | 'artists'; index: number; artistId?: string }
 
-export function Timeline({
+export function Timeline(props: ChartProps) {
+  const [open, setOpen] = useState(false)
+  return <>
+    <Panels {...props} expand={() => setOpen(true)} />
+    {open && <Explore chart={props} close={() => setOpen(false)}>
+      {(chart, lens) => <Panels {...chart} lens={lens} />}
+    </Explore>}
+  </>
+}
+
+function Panels({
+  lens, expand,
   report, metric, units, color, featured, periodActions, membership, size, centered, top, absolute, showOther, setShowOther, openProfile,
-}: ChartProps) {
+}: ChartProps & { lens?: Lens; expand?: () => void }) {
   const { ref, width } = useWidth()
   const [keyHover, setKeyHover] = useState<string | null>(null)
   const [shown, setInspection] = useState<Inspection | null>(null)
   const instructionsId = useId()
   const scaleId = useId()
-  const { months, aggregation } = report
+  const { aggregation } = report
+  const start = lens?.start ?? 0
+  const end = start + (lens?.span ?? report.months.length)
+  const months = useMemo(() => report.months.slice(start, end), [report, start, end])
+  const plot = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ x: number; start: number; moved: boolean } | null>(null)
+  const [available, setAvailable] = useState(324)
+  const immersive = !!lens
+  useLayoutEffect(() => {
+    if (!immersive) return
+    const observer = new ResizeObserver(([entry]) => setAvailable(Math.max(60, Math.floor(entry.contentRect.height) - 34)))
+    observer.observe(plot.current!)
+    return () => observer.disconnect()
+  }, [immersive])
   const gutter = width < 520 ? 49 : 61
   const chartWidth = Math.max(1, width - gutter)
   const totalHeight = width < 520 ? 51 : 60
@@ -138,19 +165,20 @@ export function Timeline({
   const scale = useMemo(
     () =>
       quantityAxis(
-        months.map(({ value }) => value),
+        report.months.map(({ value }) => value),
         metric,
       ),
-    [months, metric],
+    [report, metric],
   )
   const fixed = membership === 'fixed'
   const peaks = membership === 'peaks'
   const flow = centered || membership === 'highlights'
-  const { columns, hasOther, leaders } = useMemo(() => flow
+  const { columns: full, hasOther, leaders } = useMemo(() => flow
     ? trend(report, featured, size, showOther, peaks)
     : composition(report, fixed ? featured : top, showOther),
     [report, flow, fixed, featured, size, top, showOther, peaks])
-  const height = width < 520 ? 246 : width < 850 ? 284 : 324
+  const columns = useMemo(() => full.slice(start, end), [full, start, end])
+  const height = lens ? available : width < 520 ? 246 : width < 850 ? 284 : 324
   const quantity = absolute || (fixed && centered)
   const max = useMemo(() => {
     if (peaks) {
@@ -164,17 +192,18 @@ export function Timeline({
     notation: 'compact', maximumSignificantDigits: 3,
   }).format(max / (metric === 'duration' ? 7_200_000 : 2))
   const shapes = useMemo(() => flow
-    ? flowShapes(columns, dx, height, centered, max, peaks, size > 1 || fixed)
-    : shapesFor(columns, dx, height, max), [columns, dx, height, max, centered, flow, fixed, peaks, size])
+    ? flowShapes(columns, dx, height, centered, max, peaks, size > 1 || fixed, immersive)
+    : shapesFor(columns, dx, height, max), [columns, dx, height, max, centered, flow, fixed, peaks, size, immersive])
   const keyArtists = leaders.flatMap(id => shapes.filter(shape => shape.id === id && !shape.label))
   const title = fixed ? 'Featured artists' : peaks ? 'Peak share' : flow ? 'Historical highlights' : 'Top ' + top + ' artists per ' + aggregation
   const denominator = showOther || peaks ? 'all ' : 'displayed '
   const active: Slice | undefined = shown ? columns[shown.index]?.slices.find(row => row.id === shown.artistId) : undefined
   const selectedShare = report.total ? featured.reduce((sum, r) => sum + r.value, 0) / report.total : null
-  const highlight = active?.id ?? keyHover
+  const pinned = lens?.pin && shapes.find(shape => shape.id === lens.pin)
+  const highlight = lens?.pin ?? active?.id ?? keyHover
   const smoothing = size > 1 ? size + '-' + aggregation + ' rolling average' : 'Unsmoothed'
   const inspect = (e: MouseEvent<SVGSVGElement>, panel: Inspection['panel']) => {
-    if (e.target instanceof SVGRectElement && e.target.dataset.peak) {
+    if (e.target instanceof SVGElement && e.target.dataset.peak) {
       return { panel, index: Number(e.target.dataset.peak), artistId: e.target.dataset.id }
     }
     const index = Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left - gutter) / dx)
@@ -184,6 +213,7 @@ export function Timeline({
   }
   function activate(item: Inspection | null) {
     if (!item) return
+    lens?.close()
     if (item.artistId && item.artistId !== 'other') openProfile(item.artistId)
     else periodActions.nav.drill({ scale: aggregation, key: months[item.index].key }, periodActions.startDate, periodActions.endDate)
   }
@@ -216,7 +246,7 @@ export function Timeline({
     const x = gutter + dx * (shown.index + 0.5)
     const leaders: string[] = []
     if (panel === 'totals') {
-      for (const id of report.ranks[shown.index].keys()) {
+      for (const id of report.ranks[start + shown.index].keys()) {
         leaders.push(id)
         if (leaders.length === 3) break
       }
@@ -248,12 +278,17 @@ export function Timeline({
         }}
       >
         <div className="timeline-heading artist-panel-heading">
-          <h2>{title}</h2>
+          {!lens && <h2>{title}</h2>}
+          {lens && <span className="lens-meta">{featured.length} {featured.length === 1 ? 'artist' : 'artists'} · {percent(selectedShare)} of all {units} in full range{lens.added && ' · Includes search pick'}</span>}
+          {lens?.pin && !pinned && <span role="status">No band in this window</span>}
           <span id={scaleId}>{quantity ? 'Absolute ' + units : 'Share of ' + denominator + units}
             {flow && ' · ' + smoothing}</span>
           {hasOther && <button className="other-toggle" aria-pressed={showOther} onClick={() => setShowOther(!showOther)}>
             {showOther ? 'Hide Other' : 'Include Other'}
           </button>}
+          {!lens && membership === 'highlights' && months.length > 0 &&
+            <button className="expand-history" aria-label="Explore Historical highlights in full screen"
+              title="Explore in full screen" data-nav-focus="expand-highlights" onClick={expand}><Maximize2 /></button>}
         </div>
         <ChartHelp title={title} metric={metric}>
           <p>{fixed ? 'Follow your chosen artists across the range.' : peaks
@@ -266,15 +301,31 @@ export function Timeline({
           <p>{size > 1 ? 'Curves show trends. Bands use centered rolling quantities, shortened at gaps and edges. Inspection shows the recorded period amount and rolling share. A trend can persist through a zero for an individual artist.'
             : fixed && centered ? 'Curves connect period values. Inspect a period for exact amounts.' : 'Values are unsmoothed.'}
             {' '}Shading marks unavailable totals. Partial periods reflect recorded listening only.</p>
+          {lens && <p>Use + and − to zoom. Drag the chart or use the chevrons to pan. Zoom keeps the full range’s smoothing, artist selection and total scale. A taller view can include more historical leaders. Search highlights an artist, temporarily adding them to displayed listening if needed. Zoom in centers on the highlighted artist’s strongest recorded period in view. Clear the highlight to restore the set. Escape exits.</p>}
           <p>Move left or right by period and up or down by band. Click, tap or press Enter to open an artist profile or the period for Other.</p>
         </ChartHelp>
-        <div className="plot">
+        <div className="plot lens-plot" ref={plot}>
           <svg className="artist-stream" width="100%" height={height + 34} role="group" tabIndex={0}
             aria-label={title} aria-describedby={scaleId + ' ' + instructionsId} data-nav-focus="timeline-bands"
-            onPointerDown={e => setInspection(inspect(e, 'artists'))}
-            onPointerMove={e => setInspection(inspect(e, 'artists'))}
+            onPointerDown={e => {
+              drag.current = null
+              if (lens && lens.span < report.months.length && e.isPrimary) {
+                drag.current = { x: e.clientX, start, moved: false }
+              }
+              setInspection(inspect(e, 'artists'))
+            }}
+            onPointerMove={e => {
+              const pan = drag.current
+              if (lens && pan && e.buttons && (pan.moved || Math.abs(e.clientX - pan.x) > 6)) {
+                e.currentTarget.setPointerCapture(e.pointerId)
+                pan.moved = true
+                setInspection(null)
+                lens.move(pan.start + (pan.x - e.clientX) / dx)
+              } else setInspection(inspect(e, 'artists'))
+            }}
+            onPointerCancel={() => { drag.current = null; setInspection(null) }}
             onPointerLeave={() => setInspection(null)}
-            onClick={e => activate(inspect(e, 'artists'))}
+            onClick={e => { if (!drag.current?.moved) activate(inspect(e, 'artists')) }}
             onFocus={e => {
               if (e.target.matches(':focus-visible')) setInspection({ panel: 'artists', index: 0, artistId: columns[0].slices.find(s => s.value > 0)?.id })
             }}
@@ -299,11 +350,15 @@ export function Timeline({
               {shapes.map(({ id, name, label }) => label && (!highlight || highlight === id) && (
                 <g key={id} pointerEvents="none">
                   {label.badge && <rect data-peak={label.index} data-id={id} pointerEvents="all" cursor="pointer" x={label.x - label.width / 2} y={label.y - 11}
-                    width={label.width} height={22} rx={4} fill={color(id)} stroke="var(--paper)" strokeWidth={1.5} />}
-                  <text x={label.x} y={label.y} className="direct" textAnchor="middle" dominantBaseline="central"
+                    width={label.width} height={22} rx={lens ? 11 : 4} fill={color(id)} stroke="var(--paper)" strokeWidth={lens ? 0.8 : 1.5} />}
+                  <text x={label.x} y={label.y} className="direct" style={{ fontSize: label.font }} textAnchor="middle" dominantBaseline="central"
                     fill={ribbonLabelColor(color(id))}>{name}</text>
                 </g>
               ))}
+              {pinned && !pinned.label && pinned.marker &&
+                <circle className="pin-marker" data-peak={pinned.marker.index} data-id={pinned.id}
+                  cx={pinned.marker.x} cy={pinned.marker.y} r={5} cursor="pointer"
+                  fill={color(pinned.id)} stroke="var(--ink)" strokeWidth={2} />}
               {cursor(height)}
             </g>
           </svg>
@@ -363,7 +418,7 @@ export function Timeline({
           {tooltip('totals')}
         </div>
       </div>
-      {!!keyArtists.length && <div className="legend" aria-label="Leading artists without direct labels" role="group">
+      {!lens && !!keyArtists.length && <div className="legend" aria-label="Leading artists without direct labels" role="group">
         {keyArtists.map(({ id, name }) => (
           <button key={id} data-nav-focus={'key:' + id} onClick={() => openProfile(id)}
             onPointerEnter={() => setKeyHover(id)} onPointerLeave={() => setKeyHover(null)}
@@ -372,10 +427,10 @@ export function Timeline({
           </button>
         ))}
       </div>}
-      {flow && selectedShare !== null && <p className="caption selection-share">
+      {!lens && flow && selectedShare !== null && <p className="caption selection-share">
         {featured.length} {featured.length === 1 ? 'artist' : 'artists'} · {percent(selectedShare)} of all {units} across this range
       </p>}
-      <p id={instructionsId} className="caption">{months.some(m => m.value === null) && 'Shading marks unavailable periods · '}Arrows inspect · Open a total for its period or a band for its artist{showOther && ' · Other opens the period'}</p>
+      <p id={instructionsId} className="caption">{months.some(m => m.value === null) && 'Shading marks unavailable periods · '}{lens && 'Zoom with + or − · Drag when zoomed · '}Arrows inspect · Open a total for its period or a band for its artist{showOther && ' · Other opens the period'}</p>
     </section>
   )
 }

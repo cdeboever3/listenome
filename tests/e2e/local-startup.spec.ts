@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
 import react from '@vitejs/plugin-react'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { createServer } from 'vite'
 import { localHistoryPlugin } from '../../scripts/local-history.ts'
-import { localHistoryRoute } from '../../src/data/local-history.ts'
+import { localArtworkRoute, localHistoryRoute } from '../../src/data/local-history.ts'
 import { snapshot } from '../../src/data/snapshot.ts'
 import type { History } from '../../src/domain/model.ts'
 
@@ -134,6 +134,52 @@ test('local startup opens a prepared history and falls back to the demo when nec
     await expect(page.getByText('Fixture Listener', { exact: true })).toBeVisible()
     await page.goto(new URL('?demo=1', origin).href)
     await expect(demo).toBeVisible()
+
+    const mbid = '12345678-1234-1234-1234-123456789abc'
+    const filename = mbid + '.png'
+    const cache = join(dirname(path), 'artwork')
+    await mkdir(join(cache, 'images'), { recursive: true })
+    const imagePath = join(cache, 'images', filename)
+    await writeFile(imagePath, Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMFAAAAAASUVORK5CYII=',
+      'base64',
+    ))
+    await writeFile(join(cache, 'artwork.json'), JSON.stringify({
+      version: 1,
+      albums: {
+        album: {
+          matchStatus: 'matched',
+          artworkStatus: 'available',
+          approvedFront: true,
+          confidence: 'canonical-id',
+          file: 'images/' + filename,
+          releaseMbid: mbid,
+          attributionUrl: 'https://musicbrainz.org/release/' + mbid + '/cover-art',
+        },
+      },
+    }))
+    const externalRequests: string[] = []
+    page.on('request', (request) => {
+      if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== new URL(origin).origin)
+        externalRequests.push(request.url())
+    })
+    expect((await page.request.get(new URL(localArtworkRoute, origin).href)).status()).toBe(204)
+    expect((await page.request.get(new URL(localArtworkRoute + '/' + filename, origin).href)).status()).toBe(204)
+    async function openArtist() {
+      await page.goto(origin)
+      await page.getByRole('button', { name: 'Library', exact: true }).click()
+      await page.getByRole('searchbox').fill('Fixture Artist')
+      await page.getByRole('button', { name: 'View Fixture Artist profile' }).click()
+    }
+    await openArtist()
+    const art = page.getByRole('img', { name: 'Cover of Fixture Album' }).first()
+    await expect(art).toBeVisible()
+    await expect.poll(() => art.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1)
+    await writeFile(imagePath, 'invalid image')
+    await openArtist()
+    await expect(page.getByRole('img', { name: 'Artwork unavailable' }).first()).toBeVisible()
+    await expect(art).toHaveCount(0)
+    expect(externalRequests).toEqual([])
 
     await writeFile(path, 'invalid snapshot')
     await page.goto(origin)

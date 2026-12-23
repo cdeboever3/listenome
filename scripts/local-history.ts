@@ -1,23 +1,32 @@
 import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { open, realpath } from 'node:fs/promises'
 import type { ServerResponse } from 'node:http'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { Plugin } from 'vite'
-import { localHistoryRoute, loopbackHosts, maxCompressedSnapshotBytes } from '../src/data/local-history.ts'
+import {
+  artworkImageName, localArtworkRoute, localHistoryRoute, loopbackHosts,
+  maxArtworkImageBytes, maxArtworkManifestBytes, maxCompressedSnapshotBytes,
+} from '../src/data/local-history.ts'
 
 const isLoopbackAddress = (address?: string) => address === '127.0.0.1' || address === '::1'
 
-async function sendHistory(path: string, response: ServerResponse) {
+async function sendPrivateFile(
+  path: string, response: ServerResponse, contentType: string, maxBytes: number, checkDirectory = false,
+) {
   try {
+    if (checkDirectory && await realpath(dirname(path)) !== dirname(path)) {
+      response.writeHead(204).end()
+      return
+    }
     await using file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     const info = await file.stat()
-    if (!info.isFile() || info.size > maxCompressedSnapshotBytes) {
+    if (!info.isFile() || info.size > maxBytes) {
       response.writeHead(422).end()
       return
     }
     response.writeHead(200, {
-      'Content-Type': 'application/gzip',
+      'Content-Type': contentType,
       'Content-Length': info.size,
     })
     await pipeline(file.createReadStream({ autoClose: false }), response)
@@ -37,8 +46,14 @@ export function localHistoryPlugin(snapshotPath?: string): Plugin {
     name: 'listenome-local-history',
     configureServer(server) {
       const path = snapshotPath ?? resolve(server.config.root, '../listenome-private/history.listenome.gz')
+      const cache = resolve(dirname(path), 'artwork')
       server.middlewares.use((request, response, next) => {
-        if (request.url !== localHistoryRoute) {
+        const url = request.url ?? ''
+        const manifest = url === localArtworkRoute
+        const image = url.startsWith(localArtworkRoute + '/')
+          ? artworkImageName.exec(url.slice(localArtworkRoute.length + 1))
+          : null
+        if (url !== localHistoryRoute && !manifest && !image) {
           next()
           return
         }
@@ -58,13 +73,20 @@ export function localHistoryPlugin(snapshotPath?: string): Plugin {
           !loopbackHosts.some((host) => request.headers.host === `${host}:${address.port}`) ||
           request.method !== 'GET' ||
           request.headers['sec-fetch-site'] !== 'same-origin' ||
-          request.headers['sec-fetch-mode'] !== 'same-origin' ||
-          request.headers['sec-fetch-dest'] !== 'empty'
+          request.headers['sec-fetch-mode'] !== (image ? 'no-cors' : 'same-origin') ||
+          request.headers['sec-fetch-dest'] !== (image ? 'image' : 'empty')
         ) {
           response.writeHead(204).end()
           return
         }
-        void sendHistory(path, response)
+        if (manifest) {
+          void sendPrivateFile(resolve(cache, 'artwork.json'), response, 'application/json', maxArtworkManifestBytes, true)
+        } else if (image) {
+          const extension = image[2] === 'jpg' ? 'jpeg' : image[2]
+          void sendPrivateFile(resolve(cache, 'images', image[0]), response, 'image/' + extension, maxArtworkImageBytes, true)
+        } else {
+          void sendPrivateFile(path, response, 'application/gzip', maxCompressedSnapshotBytes)
+        }
       })
     },
   }

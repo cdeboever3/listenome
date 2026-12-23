@@ -1,0 +1,149 @@
+import { randomInt, randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { gunzipSync } from 'node:zlib'
+import { restore } from '../src/data/snapshot.ts'
+import {
+  artworkFetcher, cachedRecord, enrichAlbum, hasAlbumIdentity, imagePath, priorityAlbums, ProviderCooldown,
+} from './artwork-enrichment.ts'
+import type { ArtworkRecord } from './artwork-enrichment.ts'
+import { output } from './files.ts'
+
+const cacheDir = join(output, 'artwork')
+const manifest = join(cacheDir, 'artwork.json')
+
+async function atomicWrite(path: string, data: string | Buffer) {
+  const temporary = join(dirname(path), '.' + randomUUID())
+  try {
+    await writeFile(temporary, data, { flag: 'wx', mode: 0o600 })
+    await rename(temporary, path)
+  } finally {
+    await unlink(temporary).catch(() => undefined)
+  }
+}
+
+async function loadCache(): Promise<Record<string, ArtworkRecord>> {
+  try {
+    if (!(await lstat(manifest)).isFile() || await realpath(cacheDir) !== cacheDir) throw Error('Unsafe cache path')
+    const data = JSON.parse(await readFile(manifest, 'utf8'))
+    if (data.version !== 1 || !data.albums || typeof data.albums !== 'object' || Array.isArray(data.albums)) {
+      throw Error('Invalid cache manifest')
+    }
+    return Object.assign(Object.create(null), data.albums)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return Object.create(null)
+  }
+}
+
+async function ready(record?: ArtworkRecord) {
+  if (!record || record.reason === 'provider-error') return false
+  if (record.artworkStatus !== 'available') return record.matchStatus !== 'matched' || record.artworkStatus === 'missing'
+  if (!record.file || !imagePath.test(record.file)) return false
+  return lstat(join(cacheDir, record.file)).then(info => info.isFile() && info.size > 0 && info.size <= 2_000_000, () => false)
+}
+
+async function main() {
+  const { values } = parseArgs({ options: {
+    online: { type: 'boolean' }, limit: { type: 'string', default: '25' },
+    preview: { type: 'boolean' }, refresh: { type: 'boolean' }, help: { type: 'boolean' },
+  } })
+  if (values.help) {
+    console.log('npm run artwork -- [--preview | --online] [--limit 25] [--refresh]')
+    return
+  }
+  const limit = Number(values.limit)
+  if (!/^\d+$/.test(values.limit) || limit < 1 || limit > 1000) throw Error('Choose a limit from 1 to 1000')
+  if (values.online && values.preview) throw Error('Choose preview or online')
+  if ((values.online || values.preview) && await realpath(output) !== output) throw Error('Use a physical private sibling directory')
+
+  const history = restore(JSON.parse(gunzipSync(await readFile(join(output, 'history.listenome.gz'))).toString()))
+  const albums = priorityAlbums(history)
+  const lock = join(cacheDir, '.enrichment.lock')
+  if (values.online) {
+    await mkdir(cacheDir, { mode: 0o700, recursive: true })
+    if (await realpath(cacheDir) !== cacheDir) throw Error('Unsafe cache path')
+    await writeFile(lock, '', { flag: 'wx', mode: 0o600 })
+  }
+  try {
+    const cache = await loadCache()
+    const canonicalReleases = albums.filter(album => album.identity.release).length
+    const coverage = { albums: albums.length, canonicalReleases, matched: 0, ambiguous: 0, unresolved: 0, missingIdentity: 0, unattempted: 0 }
+    const artwork = { available: 0, missing: 0, unchecked: 0 }
+    const candidates: typeof albums = []
+    for (const album of albums) {
+      if (candidates.length >= limit) break
+      if (!hasAlbumIdentity(album.identity)) continue
+      const record = cachedRecord(album.identity, cache[album.id])
+      if (values.refresh || !await ready(record)) candidates.push(album)
+    }
+
+    if (values.preview) {
+      // Let the owner review the exact proposed scope without logging names.
+      const identities = candidates.map(({ identity }) => identity)
+      await atomicWrite(join(output, 'artwork-preview.json'), JSON.stringify(identities, null, 2) + '\n')
+    }
+    let errors = 0
+    let deferred = false
+    if (values.online) {
+      // Select using local play counts, but avoid revealing rank in request order.
+      for (let index = candidates.length - 1; index > 0; index--) {
+        const other = randomInt(index + 1)
+        const album = candidates[index]
+        candidates[index] = candidates[other]
+        candidates[other] = album
+      }
+      const request = artworkFetcher('Listenome/0.1.0 (https://github.com/cdeboever3/listenome)')
+      for (const { id, identity } of candidates) {
+        const previous = cachedRecord(identity, cache[id])
+        const record = await enrichAlbum(identity, request, async (file, bytes) => {
+          const path = join(cacheDir, file)
+          const directory = dirname(path)
+          await mkdir(directory, { recursive: true, mode: 0o700 })
+          if (await realpath(directory) !== directory) throw Error('Unsafe images directory')
+          await atomicWrite(path, bytes)
+        }, values.refresh ? undefined : previous).catch(error => {
+          if (error instanceof ProviderCooldown) return undefined
+          throw error
+        })
+        if (!record) {
+          deferred = true
+          break
+        }
+        if (record.reason === 'provider-error') {
+          errors++
+          if (previous && await ready(previous)) continue
+        }
+        cache[id] = record
+        await atomicWrite(manifest, JSON.stringify({ version: 1, albums: cache }) + '\n')
+      }
+    }
+    for (const { id, identity } of albums) {
+      if (!hasAlbumIdentity(identity)) {
+        coverage.missingIdentity++
+        artwork.unchecked++
+        continue
+      }
+      const record = cachedRecord(identity, cache[id])
+      coverage[record?.matchStatus ?? 'unattempted']++
+      if (record?.artworkStatus === 'available' && await ready(record)) artwork.available++
+      else if (record?.artworkStatus === 'missing') artwork.missing++
+      else artwork.unchecked++
+    }
+    console.log(JSON.stringify({ mode: values.online ? 'online' : 'offline', planned: candidates.length, errors, deferred, coverage, artwork }, null, 2))
+    if (errors || deferred) process.exitCode = 1
+  } finally {
+    if (values.online) await unlink(lock)
+  }
+}
+
+await main().catch(error => {
+  // Do not print provider URLs, private paths, record names or response bodies.
+  const code = (error as NodeJS.ErrnoException).code
+  const message = code === 'EEXIST' ? 'Another artwork enrichment run holds the cache lock' :
+    code === 'ENOENT' ? 'Prepared private history snapshot is required' :
+    'Artwork enrichment failed. Check arguments and local cache permissions.'
+  console.error(message)
+  process.exitCode = 1
+})

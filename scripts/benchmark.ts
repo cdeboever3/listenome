@@ -178,6 +178,35 @@ try {
               labels.every((a, j) => a.left >= bounds.left && a.right <= bounds.right &&
                 labels.slice(j + 1).every(b => a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom))
           }))
+          if (value === 'highlights') {
+            step = 'full screen ' + i + ' ' + width
+            const dialog = page.locator('dialog.explore')
+            const open = async () => {
+              await page.locator('.expand-history').click()
+              await dialog.waitFor()
+            }
+            if (!i && width === 1440) await measure('fullScreenMs', open)
+            else await open()
+            check(await dialog.evaluate(async el => {
+              await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+              const plot = el.querySelector('.artist-stream')!
+              const bounds = plot.getBoundingClientRect()
+              const labels = [...plot.querySelectorAll('.direct')].map(el => el.getBoundingClientRect())
+              return el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1 &&
+                !!labels.length && labels.every((a, j) => a.left >= bounds.left && a.right <= bounds.right &&
+                  labels.slice(j + 1).every(b => a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom))
+            }))
+            const count = await dialog.locator('.total-point').count()
+            const zoom = async () => { await dialog.getByLabel('Zoom in', { exact: true }).click() }
+            if (!i && width === 1440) await measure('zoomMs', zoom)
+            else await zoom()
+            check(await dialog.locator('.total-point').count() < count)
+            await dialog.getByRole('searchbox').focus()
+            await page.keyboard.press('Enter')
+            check(await dialog.locator('.lens-pin').count() === 1)
+            await page.keyboard.press('Escape')
+            await dialog.waitFor({ state: 'detached' })
+          }
           check(new URL(page.url()).hash === '#/history')
         }
       }

@@ -1,5 +1,6 @@
 import { ArtworkContext } from './components/Cover.tsx'
-import { demoArtwork, offline } from './data/artwork.ts'
+import { demoArtwork, offline, readDevelopmentArtwork } from './data/artwork.ts'
+import type { ArtworkProvider } from './data/artwork.ts'
 import { useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app/App.tsx'
@@ -13,10 +14,18 @@ import './style.css'
 const local = loopbackHosts.some((host) => host === location.hostname)
 const demo = () => reconcile(generateLibrary()).history
 const root = createRoot(document.getElementById('root')!)
-function Root({ initialHistory, initialStatus = '' }: { initialHistory?: History; initialStatus?: string }) {
+function Root({
+  initialHistory, initialArtwork = offline, initialStatus = '',
+}: {
+  initialHistory?: History
+  initialArtwork?: ArtworkProvider
+  initialStatus?: string
+}) {
   const [privateData, setPrivate] = useState(Boolean(initialHistory))
   const [data, setData] = useState(() => initialHistory ?? demo())
-  const artwork = useMemo(() => privateData ? offline : demoArtwork(data.albums), [privateData, data])
+  const artwork = useMemo(() => privateData
+    ? (data === initialHistory ? initialArtwork : offline)
+    : demoArtwork(data.albums), [privateData, data, initialHistory, initialArtwork])
   const [status, setStatus] = useState(initialStatus)
   async function load(file?: File) {
     if (!local || !file) return
@@ -57,7 +66,9 @@ async function start() {
       </div>,
     )
     try {
-      root.render(<Root initialHistory={await readDevelopmentHistory()} />)
+      const history = await readDevelopmentHistory()
+      const artwork = history ? await readDevelopmentArtwork(history.albums) : offline
+      root.render(<Root initialHistory={history} initialArtwork={artwork} />)
     } catch {
       root.render(<Root initialStatus="Could not open the prepared history. Showing the demo." />)
     }

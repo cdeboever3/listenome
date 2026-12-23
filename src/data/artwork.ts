@@ -1,11 +1,13 @@
-// Only trusted, prepackaged art is eligible. The provider returns a local
-// record or a cache miss, never a network location from the listening file.
+import { artworkImageName, localArtworkRoute, maxArtworkManifestBytes } from './local-history.ts'
+
+// Eligible artwork is embedded demo art or comes from the private loopback cache.
 export interface Artwork {
   image: string
   source: string
   releaseId: string
-  confidence: 'verified-id' | 'reviewed'
+  confidence: 'verified-id' | 'reviewed' | 'exact-title-and-credit'
   rights: string
+  attributionUrl?: string
 }
 export interface ArtworkProvider {
   lookup(albumId: string): Artwork | undefined
@@ -20,6 +22,54 @@ export function localArtwork(records: ReadonlyMap<string, Artwork>): ArtworkProv
       if (record?.rights && record.source && record.releaseId &&
         /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+=*$/.test(record.image)) return record
     },
+  }
+}
+
+export function cachedArtwork(manifest: unknown, albums: readonly { id: string }[]): ArtworkProvider {
+  if (!manifest || typeof manifest !== 'object' || !('version' in manifest) || manifest.version !== 1 ||
+    !('albums' in manifest) || !manifest.albums || typeof manifest.albums !== 'object' ||
+    Array.isArray(manifest.albums)) return offline
+  const index = manifest.albums as Record<string, unknown>
+  const cache = new Map<string, Artwork>()
+  for (const { id } of albums) {
+    if (!Object.hasOwn(index, id)) continue
+    const entry = index[id] as Record<string, unknown> | null
+    if (entry?.matchStatus !== 'matched' || entry.artworkStatus !== 'available' || entry.approvedFront !== true ||
+      (entry.confidence !== 'canonical-id' && entry.confidence !== 'exact-title-and-credit') ||
+      typeof entry.file !== 'string' || !entry.file.startsWith('images/')) continue
+    const filename = entry.file.slice('images/'.length)
+    const image = artworkImageName.exec(filename)
+    if (!image || image[0] !== filename || entry.releaseMbid !== image[1]) continue
+    const attributionUrl = 'https://musicbrainz.org/release/' + image[1] + '/cover-art'
+    if (entry.attributionUrl !== attributionUrl) continue
+    cache.set(id, {
+      image: localArtworkRoute + '/' + filename,
+      source: 'Cover Art Archive',
+      releaseId: image[1],
+      confidence: entry.confidence === 'canonical-id' ? 'verified-id' : 'exact-title-and-credit',
+      rights: 'Rights remain with the copyright holder',
+      attributionUrl,
+    })
+  }
+  return { lookup: (id) => cache.get(id) }
+}
+
+export async function readDevelopmentArtwork(albums: readonly { id: string }[]): Promise<ArtworkProvider> {
+  try {
+    const response = await fetch(localArtworkRoute, {
+      mode: 'same-origin',
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+    })
+    const size = Number(response.headers.get('Content-Length'))
+    if (response.status !== 200 || !size || size > maxArtworkManifestBytes) {
+      await response.body?.cancel()
+      return offline
+    }
+    return cachedArtwork(await response.json(), albums)
+  } catch {
+    return offline
   }
 }
 

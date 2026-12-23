@@ -60,12 +60,31 @@ A sweep of 366 calendar keys per personal history found 7,452 active dates and 4
 
 These are selected placements across overlapping windows. Several dates can describe the same underlying phase. The longest history had 3,693 album leads and the other five had none. A sleeve-first layout would have left too much empty space. The second history had 167 repeated-track leads. The shortest by active dates gained 122 entries from nearby music. One early pass produced a seasonal lead on 302 of 366 dates for the longest import. Raising support and lift reduced that to 237. Chance overlaps, concentrated histories, missing releases, changed providers and repeated rotations remain important limitations. Only the owner can judge personal resonance.
 
+### Why album memories are missing
+
+The aggregate inspector measures release naming, listening support and final selection on the same six Personal histories. It counts each canonical album grouping once per local day. Support is evaluated with the full day's play count as the denominator, then the named support count is checked against the insight engine's actual candidate count.
+
+| Import | Named album plays / all plays | Days with named albums / active days | Named groups below support | Album candidates | Selected | Unnamed groups passing numeric support |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 345,607 / 376,410 | 4,858 / 4,896 | 87,133 | 16,384 | 3,693 | 861 |
+| 2 | 0 / 40,301 | 0 / 352 | 0 | 0 | 0 | 405 |
+| 3 | 0 / 5,818 | 0 / 290 | 0 | 0 | 0 | 124 |
+| 4 | 0 / 40,411 | 0 / 726 | 0 | 0 | 0 | 1,315 |
+| 5 | 0 / 14,767 | 0 / 514 | 0 | 0 | 0 | 528 |
+| 6 | 0 / 17,862 | 0 / 674 | 0 | 0 | 0 | 736 |
+
+Release metadata is the binding constraint for imports 2–6. All 119,159 qualifying plays had a canonical track, and none had a named album. Their Spotify standard exports provide artist and track names without dependable release information. Lowering the listening thresholds alone would still produce zero album stories. The 3,108 supported unnamed groups show that track breadth and concentration can exist within unresolved groupings. A placeholder can pool tracks from several releases, so these counts cannot estimate how many album stories richer exports would yield. [Import findings](imports.md)
+
+In import 1, naming covered 91.8% of plays. Of 103,517 named album-day groups, 87,133 fell below the support rules. Of 16,384 candidates, 12,691 lost the single exact-day story slot to stronger exact-day candidates, including other albums on the same day. Metadata availability explains the complete absence in imports 2–6. The support rules and ranking substantially narrow the named evidence in import 1.
+
 On this Mac, building the personal index took 7–271 ms in Node. The 95th percentile across picker dates was 8.85 ms for the longest import and at most 1.34 ms for the others, excluding UI and the audit. A local Chromium production run loaded the snapshot in 1.42 s, opened memories in 265 ms, changed dates in a median 50 ms and switched to Hours in 83 ms. Collected heap rose from 246 to 264 MiB over the entire temporal workload. The benchmark exercised all six histories at 390, 768 and 1440 pixels without private images or traces. No browser errors or external requests occurred. Synthetic review included keyboard, touch emulation, both themes and a 320-pixel phone. Physical devices and screen-reader user testing remain open.
 
 ## Future work
+
+See [visual explorations](visual-explorations.md) for possible Archive views and longer-term comparison concepts.
 
 **Metadata.** Keep the [artwork boundary](architecture.md#artwork-boundary). Authorized local artwork, reliable ordered track lists and stronger playback evidence could support album journeys. Resolve aliases, edition and remaster identities before combining releases. With attributed genre metadata, explore genre phases. Verified original release dates could support release anniversaries distinct from first recorded listens.
 
 **M5/M7.** Start from two authorized histories and search for interesting shared periods independent of a chosen calendar day. Compare stable shared identities, overlapping phases, near-simultaneous first records, shared interests emerging or diverging and changes in similarity. Retain separate listener windows, eligibility, denominators and coverage. Require consent, access checks on every query and result, and handling for revocation. One listener preceding another establishes no influence or causality.
 
-**Optional conversational exploration.** A future assistant could ask when an artist peaked, which artists first recorded in 2015 later faded, when an album was on repeat or when two consenting listeners were most similar. Resolve names and permitted scopes, retrieve deterministic insights or invoke bounded typed aggregation and comparison tools locally or server-side. Return only the evidence needed, with links and uncertainty. Reuse analytical chart interfaces for requested visualizations. Statistics must come from verified calculations. Require explicit authorization, minimize outputs and avoid sending raw histories to external models. No model integration, comparison engine, chat or metadata retrieval ships in this milestone.
+**Optional conversational exploration.** A future assistant could ask when an artist peaked, which artists first recorded in 2015 later faded, when an album was on repeat or when two consenting listeners were most similar. Resolve names and permitted scopes, retrieve deterministic insights or invoke bounded typed aggregation and comparison tools locally or server-side. Return only the evidence needed, with links and uncertainty. Reuse analytical chart interfaces for requested visualizations. Statistics must come from verified calculations. Require explicit authorization, minimize outputs and avoid sending raw histories to external models. No model integration, comparison engine or chat is included. The optional [artwork cache](artwork.md) supplies images only.

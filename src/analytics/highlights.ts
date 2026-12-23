@@ -98,6 +98,14 @@ export function historicalArtists(report: Evidence, width: number, peaks = false
   return artists.filter(a => chosen.has(a.id))
 }
 
+// Allocate extra room to the same greedy sequence. The overview is always
+// retained, even in sparse histories that used the four-artist fallback.
+export function explorationArtists(report: Evidence, overview: RankedArtist[], width: number, height: number) {
+  const extra = Math.min(0.28, Math.max(0, height - 560) / 1700 * Math.min(1, width / 1100))
+  const limit = Math.round(Math.min(Math.sqrt(report.count), overview.length * (1 + extra)))
+  return limit > overview.length ? historicalArtists(report, width, false, limit) : overview
+}
+
 export function periodArtists(report: Report, n: number) {
   const ids = new Set<string>()
   for (const ranks of report.ranks) {

@@ -12,6 +12,41 @@ import { memoryAnchors } from '../src/analytics/temporal.ts'
 import { listeningIndex } from '../src/analytics/listeningIndex.ts'
 import { listeningInsights, selectedInsight } from '../src/analytics/insights.ts'
 
+function albumCoverage(index: ReturnType<typeof listeningIndex>) {
+  const counts = { plays: 0, trackPlays: 0, namedAlbumPlays: 0, daysWithNamedAlbum: 0,
+    namedGroups: 0, namedBelowSupport: 0, namedWithSupport: 0, unnamedGroups: 0, unnamedWithSupport: 0 }
+  for (const day of index.days) {
+    counts.plays += day.plays
+    const albums = new Map<string, { tracks: number; plays: number }>()
+    for (const [track, plays] of day.tracks) {
+      const album = albums.get(track.albumId) ?? { tracks: 0, plays: 0 }
+      album.tracks++
+      album.plays += plays
+      albums.set(track.albumId, album)
+      counts.trackPlays += plays
+    }
+    let hasNamedAlbum = false
+    for (const [id, { tracks, plays }] of albums) {
+      const name = index.catalog.albumNames.get(id)
+      // Mirror the day candidate support rules to measure them independently of the name gate.
+      const supported = tracks >= 6 || (tracks >= 4 && plays >= day.plays * 0.18) ||
+        (tracks >= 2 && plays >= 5 && plays * 2 >= day.plays)
+      if (!name || name === 'Unknown album') {
+        counts.unnamedGroups++
+        if (supported) counts.unnamedWithSupport++
+        continue
+      }
+      hasNamedAlbum = true
+      counts.namedGroups++
+      counts.namedAlbumPlays += plays
+      if (supported) counts.namedWithSupport++
+      else counts.namedBelowSupport++
+    }
+    if (hasNamedAlbum) counts.daysWithNamedAlbum++
+  }
+  return counts
+}
+
 const history = restore(JSON.parse(gunzipSync(readFileSync(join(output, 'history.listenome.gz'))).toString()))
 const [, , number, date] = process.argv
 if ((date || number) && (!history.listeners[Number(number) - 1] || !date || !validMonthDay(date))) {
@@ -72,6 +107,12 @@ for (const [n, listener] of history.listeners.entries()) {
   }
   if (!date) {
     times.sort((a, b) => a - b)
-    console.log({ buildMs, audited, p95Ms: +times[347].toFixed(2), active, partial, contextOnly, empty, same, selected, candidates })
+    const coverage = albumCoverage(index)
+    if (coverage.namedWithSupport !== (candidates.album ?? 0)) {
+      throw Error('Album support diagnostic does not match the candidate count')
+    }
+    const albums = { ...coverage, selected: selected.album ?? 0,
+      outranked: coverage.namedWithSupport - (selected.album ?? 0) }
+    console.log({ buildMs, audited, p95Ms: +times[347].toFixed(2), active, partial, contextOnly, empty, same, albums, selected, candidates })
   }
 }
