@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 and M2 are accepted. Archive is implemented through M4.5. Product review is pending.
+M1 and M2 are accepted. Archive is implemented through M4.6. Product review is pending.
 
 ## M1 — Foundation and design exploration
 
@@ -35,6 +35,12 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Direct calendar drill-down, temporary inspection, fixed featured selection and contextual Data details replace chart pins and routine diagnostics. Period leaders, normalized and absolute compositions, common-axis rank panels and quantitative heatmap legends are available.
 - Local-only cover interface and synthetic fixtures are implemented. External enrichment remains deferred pending explicit consent, terms and rights review. See [architecture](architecture.md#artwork-boundary).
 - Verification uses the [project checks](../README.md#verify), synthetic visual review and the private [benchmark](imports.md#m45-performance-sample). Stop for owner review before M5.
+
+## M4.6 — Signature listening history visualization
+
+- [Historical highlights and Peak share](timeline.md) are ready for owner comparison on the six local imports. Review which years feel recognizable, how often labels need inspection and whether the denominator is clear. The recommendation remains provisional.
+- Quarterly aggregation, adaptive trend windows, searchable displayed artists, the fixed centered stream and exact period leaders are available. The study and benchmark use aggregate diagnostics. Only fictional charts appear in the review document.
+- Stop here for product review. [Listening eras](product.md#m46--recognizing-a-year-in-music) remains future analysis. No segmentation or M5 work is included.
 
 ## M5 — People and discovery
 

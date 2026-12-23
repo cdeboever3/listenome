@@ -82,7 +82,7 @@ export const HOUR_MS = DAY_MS / 24
 
 export type CalendarScale = 'year' | 'month' | 'day'
 export type CalendarPeriod = { scale: CalendarScale; key: string }
-export type ChartPeriod = { scale: CalendarScale | 'week'; key: string }
+export type ChartPeriod = { scale: CalendarScale | 'week' | 'quarter'; key: string }
 
 export function civilKey(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10)
@@ -105,14 +105,17 @@ export function calendarPeriod(scale: CalendarScale, key: string): CalendarPerio
 }
 
 export function chartPeriod(scale: ChartPeriod['scale'], key: string): ChartPeriod | null {
+  if (scale === 'quarter') return /^[0-9]{4}-Q[1-4]$/.test(key) && calendarPeriod('year', key.slice(0, 4)) ? { scale, key } : null
   if (scale !== 'week') return calendarPeriod(scale, key)
   return calendarPeriod('day', key) && mondayIndex(new Date(parseCivilDate(key))) === 0 ? { scale, key } : null
 }
 
 export function periodRange({ scale, key }: ChartPeriod) {
-  const startDate = key + (scale === 'year' ? '-01-01' : scale === 'month' ? '-01' : '')
+  const startDate = scale === 'quarter' ? key.slice(0, 4) + '-' + ['01', '04', '07', '10'][Number(key[6]) - 1] + '-01'
+    : key + (scale === 'year' ? '-01-01' : scale === 'month' ? '-01' : '')
   const next = new Date(parseCivilDate(startDate))
   if (scale === 'year') next.setUTCFullYear(next.getUTCFullYear() + 1)
+  else if (scale === 'quarter') next.setUTCMonth(next.getUTCMonth() + 3)
   else if (scale === 'month') next.setUTCMonth(next.getUTCMonth() + 1)
   else next.setUTCDate(next.getUTCDate() + (scale === 'week' ? 7 : 1))
   return { startDate, endDate: civilKey(next.getTime()) }
@@ -121,6 +124,7 @@ export function periodRange({ scale, key }: ChartPeriod) {
 export function periodOn(date: string, scale: ChartPeriod['scale']): ChartPeriod {
   if (scale === 'year') return { scale, key: date.slice(0, 4) }
   if (scale === 'month') return { scale, key: date.slice(0, 7) }
+  if (scale === 'quarter') return { scale, key: date.slice(0, 4) + '-Q' + Math.ceil(Number(date.slice(5, 7)) / 3) }
   if (scale === 'day') return { scale, key: date }
   const ms = parseCivilDate(date)
   return { scale, key: civilKey(ms - mondayIndex(new Date(ms)) * DAY_MS) }

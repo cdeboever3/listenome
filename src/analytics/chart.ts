@@ -1,6 +1,6 @@
 import type { Month, RankedArtist, Report } from '../domain/report.ts'
 
-export type Slice = { id: string; name: string; value: number; start: number; end: number }
+export type Slice = { observed?: number | null; id: string; name: string; value: number; start: number; end: number }
 
 // Rank maps are built over the complete eligible population. Keep the stack
 // order stable across bins even as the membership changes.

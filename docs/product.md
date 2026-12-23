@@ -30,9 +30,15 @@ Use **Data details** for coverage, attribution counts, time evidence and source 
 4. Choose a friend; find artists/albums/tracks they love that you rarely/never listen to, with evidence for why each recommendation appears, and links to artist detail. Avoid fabricated match probabilities. Later introduce collaborative filtering, novelty and retrospective temporal holdout tests.
 5. Search the library. Identify misattributed listening (children's sleep music, party playlists, shared speakers, etc.). Preview a reversible rule, see affected events, apply and toggle between personal and complete history. Eventually attribute to a private virtual family/kids profile rather than merely exclude.
 
+## M4.6 — Recognizing a year in music
+
+History should make it possible to recognize the artists associated with a period even when they rank low over a lifetime. [Historical highlights](timeline.md) balances local prominence with continuity. The aligned bars preserve the volume story. Search the displayed artists for a particular trajectory, or switch to exact period leaders and manual selection for narrower questions.
+
+**Listening eras** is a separate future investigation. Estimate contiguous intervals of relatively stable artist preference from normalized listening distributions using change points or temporal segmentation. Check support and sensitivity to provider gaps, attribution changes and short-term spikes. Allow a single stable era or insufficient evidence. A future browser could link each interval to defining artists, albums and tracks, summaries and transitions, with comparisons between consenting friends later. The current timeline draws no such boundaries.
+
 ## M4 — Temporal exploration and listening diaries
 
-- Open a year, month or day summary from an available timeline period, a calendar day or a synthetic deep link. Move between levels and use Previous or Next to visit the adjacent period. A weekly bar opens History filtered to the included days.
+- Open a year, month or day summary from an available timeline period, a calendar day or a synthetic deep link. Move between levels and use Previous or Next to visit the adjacent period. A weekly or quarterly bar opens History filtered to the included days.
 - A summary covers the complete local calendar period and shows totals, highlights and coverage. If the chart date range clipped the source bin, make the wider scope clear on the destination. Carry the selected listener, metric and attribution view into each period. Back restores the original range, chart, featured artists and scroll position.
 - Open a month’s calendar heatmap and select a day to view its summary and chronological diary. Show qualifying plays in Pacific time, including unidentified tracks and plays whose duration is unknown. Distinguish unavailable days from confirmed inactivity.
 - Open **On This Day** from the main navigation. Start on today’s month and day in America/Los_Angeles and choose any valid month and day. The newest years appear first, with totals, representative artists, albums, tracks and links to historical daily diaries. A switch reveals quiet years with distinct labels for future dates, confirmed inactivity and gaps. Surprise me chooses a date with an artist first observed in the available history. February 29 compares leap years.
@@ -61,7 +67,7 @@ Playback is not a reliable indicator of personal preference. Repeated bedtime li
 ## Analytical features
 
 - Absolute time and play counts; normalized proportion for meaningful cross-person comparisons.
-- Weekly, monthly and yearly artist heatmaps, population rank histories, stacked compositions with optional Other, daily calendars and hour-of-week patterns.
+- Weekly, monthly, quarterly and yearly artist heatmaps, population rank histories, stacked compositions with optional Other, daily calendars and hour-of-week patterns.
 - Flexible sorting and thresholds for shared favorites (not raw play-count products). Consensus could combine support across listeners and geometric mean of normalized shares with clearly documented smoothing; show zeros and low coverage. Distinctiveness/polarization use relative distributions and support filters.
 - Musical eras: change-point detection or clustering on normalized period profiles, with user annotations; distinguish real taste changes from changed listening coverage or household context.
 - Related-artist graph: stable seeds, expandable neighbors, meaningful edge weights, node size by listening intensity, optional trim leaves; listener overlays. Use licensed/authorized metadata or sufficiently supported co-listening data and state the source. Five synthetic personas are not adequate evidence for real artist similarity.

@@ -30,7 +30,8 @@ import { Temporal, TemporalNav, periodDateLabel } from '../components/Temporal.t
 import { ArchiveLink } from '../components/PeriodLinks.tsx'
 import { GuidedTour } from '../components/GuidedTour.tsx'
 
-import type { Aggregation } from '../domain/report.ts'
+import { historicalArtists, periodArtists, windowSize } from '../analytics/highlights.ts'
+import { useWidth } from '../charts/plot.tsx'
 import { DAY_MS, localDay, parseCivilDate, periodRange } from '../analytics/calendar.ts'
 import { featuredCounts, featuredLimit, useExplorer } from './explorer.ts'
 import type { EntityKind, EntityRoute, HistoryChart } from './explorer.ts'
@@ -89,7 +90,11 @@ const charts: readonly [HistoryChart, string][] = [
 export function App({ data, privateData, status, open, reset }: Props) {
   const explorer = useExplorer(data, privateData)
   const { state, update, navigate, back, arrival } = explorer
-  const { entity, area, chart, aggregation, destination } = state
+  const { entity, area, chart, destination, membership } = state
+  const { ref, width } = useWidth()
+  const displayWidth = width < 520 ? 360 : width < 850 ? 768 : 1200
+  const showChart = chart === 'streamgraph'
+  const automatic = membership === 'highlights' || membership === 'peaks'
   const history = area === 'history'
   const memories = area === 'memories'
   const now = Date.now()
@@ -100,6 +105,9 @@ export function App({ data, privateData, status, open, reset }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const { listenerId, timeZone, startDate, endDate, metric, view, artistId } = query
+  const aggregation = state.aggregation === 'auto'
+    ? parseCivilDate(endDate) - parseCivilDate(startDate) <= 90 * DAY_MS ? 'week' : 'month'
+    : state.aggregation
   const people = data.listeners
   const listener = people.find((person) => person.id === listenerId)!
   const limits = useMemo(() => range(data, listenerId), [data, listenerId])
@@ -124,12 +132,20 @@ export function App({ data, privateData, status, open, reset }: Props) {
     if (!memories && (!destination || destination.scale === 'day' || entity)) return null
     return firstObserved(data, { ...query, startDate: limits.from + '-01', endDate: limits.endDate })
   }, [data, query, destination, entity, limits, memories])
-  const featured = useMemo(
+  const manual = useMemo(
     () => featuredArtists(report.artists, state.featuredCount, state.included, state.excluded),
     [report.artists, state.featuredCount, state.included, state.excluded],
   )
+  const timeline = history && !destination && showChart
+  const supportsSmoothing = automatic || (membership === 'fixed' && state.scale === 'stream')
+  const size = supportsSmoothing ? windowSize(report, state.smoothing) : 1
+  const featured = useMemo(() => {
+    if (!timeline || membership === 'fixed') return manual
+    if (membership === 'period') return periodArtists(report, state.top)
+    return historicalArtists(report, displayWidth, membership === 'peaks')
+  }, [timeline, membership, manual, report, state.top, displayWidth])
   const selected = (history ? featured : report.artists).find(artist => artist.id === artistId) ?? null
-  const featuredIds = useMemo(() => new Set(featured.map(({ id }) => id)), [featured])
+  const featuredIds = useMemo(() => new Set(manual.map(({ id }) => id)), [manual])
   const searchCatalog = useMemo(() => {
     const ranked = new Set(report.artists.map(({ id }) => id))
     return [...report.artists, ...catalog.filter(({ id }) => !ranked.has(id))]
@@ -193,7 +209,9 @@ export function App({ data, privateData, status, open, reset }: Props) {
   const shared: ChartProps = {
     report, selected, metric, units, color, select, featured,
     periodActions: { nav: explorer, startDate, endDate },
-    fixed: state.fixed, absolute: state.absolute, top: state.top,
+    membership, size, top: state.top,
+    absolute: !automatic && state.scale === 'absolute',
+    centered: membership === 'peaks' || (membership === 'fixed' && state.scale === 'stream'),
     showOther: state.other,
     setShowOther: (other) => update({ other }),
     normalize: state.normalize,
@@ -207,13 +225,14 @@ export function App({ data, privateData, status, open, reset }: Props) {
   const spotlight = (
     <Spotlight {...shared} fallback={history ? featured[0] : report.artists[0]} clear={clear} openProfile={openArtist} />
   )
-  const showChart = chart === 'streamgraph'
   const hasDetail = !!entity || !!destination || memories
   const ranking = history ? 'artist' : state.ranking
   const rankings = (
     <Rankings key={filterKey + '/' + ranking}
       {...shared} kind={ranking} featuredOnly={history}
-      directory={{ search: state.search, offset: state.offset, change: (search, offset) => update({ search, offset }) }}
+      timeline={timeline ? membership : 'fixed'}
+      directory={history ? { search: state.tableSearch, offset: state.tableOffset, change: (tableSearch, tableOffset) => update({ tableSearch, tableOffset }) }
+        : { search: state.search, offset: state.offset, change: (search, offset) => update({ search, offset }) }}
       openProfile={openProfile}
     />
   )
@@ -258,7 +277,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
           </div>
         </div>
       </header>
-      <main className="layout">
+      <main className="layout" ref={ref}>
         {(entity || destination) && <button className="plain back" onClick={back}><ArrowLeft /> Back</button>}
         {entity && <div className="temporal-nav"><nav className="breadcrumbs" aria-label="Breadcrumbs">
           <ArchiveLink nav={explorer} area="library" focusKey="crumb-library">Library</ArchiveLink>
@@ -383,12 +402,11 @@ export function App({ data, privateData, status, open, reset }: Props) {
                 <div className="history-fields">
                   <label className="field">
                     Aggregation
-                    <select value={aggregation} onChange={(event) => {
-                      const next = event.target.value as Aggregation
-                      update({ aggregation: next })
-                    }}>
+                    <select value={state.aggregation} onChange={event => update({ aggregation: event.target.value as typeof state.aggregation })}>
+                      <option value="auto">Auto · {aggregation === 'week' ? 'Weekly' : 'Monthly'}</option>
                       <option value="week">Weekly</option>
                       <option value="month">Monthly</option>
+                      <option value="quarter">Quarterly</option>
                       <option value="year">Yearly</option>
                     </select>
                   </label>
@@ -403,27 +421,38 @@ export function App({ data, privateData, status, open, reset }: Props) {
                   )}
                   {showChart && <>
                     <label className="field">Artists
-                      <select value={state.fixed ? 'fixed' : 'period'} onChange={(event) => update({ fixed: event.target.value === 'fixed' })}>
+                      <select value={membership} onChange={event => update({ membership: event.target.value as typeof membership })}>
+                        <option value="highlights">Historical highlights</option>
+                        <option value="peaks">Peak share · preview</option>
                         <option value="period">Top artists per period</option>
                         <option value="fixed">Featured artists</option>
                       </select>
                     </label>
-                    {!state.fixed && <label className="field">Top
+                    {membership === 'period' && <label className="field">Top
                       <select value={state.top} onChange={(event) => update({ top: Number(event.target.value) })}>
                         {featuredCounts.map(n => <option key={n}>{n}</option>)}
                       </select>
                     </label>}
-                    <label className="field">Scale
-                      <select value={state.absolute ? 'absolute' : 'normalized'} onChange={(event) => update({ absolute: event.target.value === 'absolute' })}>
+                    {supportsSmoothing && aggregation !== 'year' && report.months.length > 2 && <label className="field">Smoothing
+                      <select value={state.smoothing} onChange={event => update({ smoothing: event.target.value as typeof state.smoothing })}>
+                        <option value="auto">Auto</option>
+                        <option value="off">Off</option>
+                        <option value="3">3 {aggregation}s</option>
+                        <option value="6">6 {aggregation}s</option>
+                      </select>
+                    </label>}
+                    {!automatic && <label className="field">Scale
+                      <select value={membership === 'period' && state.scale === 'stream' ? 'normalized' : state.scale} onChange={event => update({ scale: event.target.value as typeof state.scale })}>
                         <option value="normalized">100% stacked</option>
                         <option value="absolute">Absolute</option>
+                        {membership === 'fixed' && <option value="stream">Centered stream</option>}
                       </select>
-                    </label>
+                    </label>}
                   </>}
                 </div>
               )}
             </div>
-            {chart !== 'activity' && (
+            {chart !== 'activity' && (!showChart || membership === 'fixed') && (
               <Featured
                 key={listenerId}
                 directory={{ search: state.pickerSearch, offset: state.pickerOffset, change: (pickerSearch, pickerOffset) => update({ pickerSearch, pickerOffset }) }}
@@ -431,17 +460,17 @@ export function App({ data, privateData, status, open, reset }: Props) {
                 featured={featuredIds}
                 included={state.included}
                 automatic={state.featuredCount}
-                setAutomatic={(featuredCount) => update({ featuredCount, fixed: true })}
+                setAutomatic={(featuredCount) => update({ featuredCount, membership: 'fixed' })}
                 toggle={(id, include) => update(include ? {
-                  fixed: true,
+                  membership: 'fixed',
                   included: [...state.included.filter((value) => value !== id), id],
                   excluded: state.excluded.filter((value) => value !== id),
                 } : {
-                  fixed: true,
+                  membership: 'fixed',
                   included: state.included.filter((value) => value !== id),
                   excluded: [...state.excluded.filter((value) => value !== id), id],
                 })}
-                reset={() => update({ fixed: true, included: [], excluded: [], featuredCount: 8 })}
+                reset={() => update({ membership: 'fixed', included: [], excluded: [], featuredCount: 8 })}
                 atLimit={state.included.length >= featuredLimit}
                 customized={state.included.length > 0 || state.excluded.length > 0 || state.featuredCount !== 8}
                 openProfile={openArtist}
@@ -459,7 +488,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
                   : 'No coverage for this period.'
                 : report.artists.length ? 'Choose featured artists to populate this chart.' : 'No identified artists in this view.'}
               </p>
-            ) : showChart ? <Timeline {...shared} key={filterKey} />
+            ) : showChart ? <Timeline {...shared} key={filterKey + membership} />
               : chart === 'heatmap' ? <Matrix {...shared} key={filterKey} />
               : <Ranks {...shared} key={filterKey} />}
             {chart !== 'activity' && <div className="details">{rankings}{spotlight}</div>}

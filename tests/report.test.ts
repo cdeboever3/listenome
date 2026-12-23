@@ -698,3 +698,25 @@ test('memory highlights use date evidence, a minimum album count and distinct ye
   assert.deepEqual(anniversaryOptions(first, '2024-05-01', '05-01'), ['03-01'])
   assert.deepEqual(anniversaryOptions(first, '2024-05-01', '03-01'), [])
 })
+
+test('quarter keys, clipped Pacific boundaries, true ranks and cross-year gaps', () => {
+  const q = { ...query, timeZone: 'America/Los_Angeles', startDate: '2024-03-12', endDate: '2025-01-04' }
+  const data = { ...fixture, coverage: [], events: [
+    event('2024-03-11T22:00Z', 'a1'),
+    event('2024-04-01T06:59Z', 'a1'),
+    event('2024-04-01T07:00Z', 'b1'),
+    event('2024-04-03T00:00Z', 'a2'),
+    event('2025-01-01T07:59Z', 'a2'),
+    event('2025-01-01T08:00Z', 'b1', unknown),
+    event('2025-01-04T08:00Z', 'a2'),
+  ] }
+  const report = analyze(data, q, 'quarter')
+  assert.deepEqual(report.months.map(m => m.key), ['2024-Q1','2024-Q2','2024-Q3','2024-Q4','2025-Q1'])
+  assert.deepEqual(report.months.map(m => m.value), [1, 2, null, 1, 1])
+  assert.equal(report.ranks[1].get('a'), 1)
+  assert.equal(report.total, analyze(data, q).total)
+  assert.deepEqual(report.getArtistProfile('b')?.series, [0, 1, null, 0, 1])
+  assert.equal(analyze(data, { ...q, metric: 'duration' }, 'quarter').months[4].value, null)
+  assert.equal(chartPeriod('quarter', '2024-Q5'), null)
+  assert.deepEqual(periodRange(chartPeriod('quarter', '2024-Q4')!), { startDate: '2024-10-01', endDate: '2025-01-01' })
+})

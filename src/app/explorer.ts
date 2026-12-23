@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { calendarPeriod, periodRange, parseCivilDate, validMonthDay } from '../analytics/calendar.ts'
 import type { CalendarPeriod, ChartPeriod } from '../analytics/calendar.ts'
 import type { History, Query } from '../domain/model.ts'
+import type { Membership, Smoothing } from '../analytics/highlights.ts'
 import type { Aggregation } from '../domain/report.ts'
 import { initialQuery, range } from './query.ts'
 
@@ -18,9 +19,12 @@ type Explorer = {
   monthDay: string | null
   query: Query
   chart: HistoryChart
-  aggregation: Aggregation
-  fixed: boolean
-  absolute: boolean
+  aggregation: Aggregation | 'auto'
+  membership: Membership
+  smoothing: Smoothing
+  scale: 'normalized' | 'absolute' | 'stream'
+  tableSearch: string
+  tableOffset: number
   top: number
   pickerSearch: string
   pickerOffset: number
@@ -38,7 +42,7 @@ type Explorer = {
 }
 
 const chartOptions: HistoryChart[] = ['heatmap', 'streamgraph', 'ranks', 'activity']
-const aggregations: Aggregation[] = ['week', 'month', 'year']
+const aggregations: Aggregation[] = ['week', 'month', 'quarter', 'year']
 const entityKinds: EntityKind[] = ['artist', 'album', 'track']
 export const featuredCounts = [4, 8, 12, 16, 20]
 export const featuredLimit = 24
@@ -51,9 +55,12 @@ function defaults(data: History, area: Area = 'history'): Explorer {
     monthDay: null,
     query: initialQuery(data),
     chart: 'streamgraph',
-    aggregation: 'month',
-    fixed: false,
-    absolute: false,
+    aggregation: 'auto',
+    membership: 'highlights',
+    smoothing: 'auto',
+    scale: 'normalized',
+    tableSearch: '',
+    tableOffset: 0,
     top: 8,
     pickerSearch: '',
     pickerOffset: 0,
@@ -111,7 +118,7 @@ function read(data: History, privateData: boolean): Explorer {
       // A malformed hash falls back to its parent page.
     }
   }
-  const aggregation = option(aggregations, params.get('interval'), 'month')
+  const aggregation = option([...aggregations, 'auto'], params.get('interval'), 'auto')
   if (state.entity) state.area = 'library'
   else if (state.destination) state.area = 'history'
   const calendar = params.get('calendar')
@@ -124,8 +131,10 @@ function read(data: History, privateData: boolean): Explorer {
     query,
     chart: option(chartOptions, params.get('chart'), 'streamgraph'),
     aggregation,
-    fixed: params.has('fixed'),
-    absolute: params.has('absolute'),
+    membership: params.has('fixed') ? 'fixed' : option(['period', 'fixed', 'highlights', 'peaks'], params.get('artists'),
+      params.has('top') || params.has('absolute') ? 'period' : 'highlights'),
+    smoothing: option(['auto', 'off', '3', '6'], params.get('smooth'), 'auto'),
+    scale: params.has('absolute') ? 'absolute' : option(['normalized', 'stream'], params.get('scale'), 'normalized'),
     top: featuredCounts.includes(top) ? top : state.top,
     search: params.get('search') ?? '',
     offset: Math.max(0, parseInt(params.get('offset') ?? '') || 0),
@@ -158,8 +167,10 @@ function hash(state: Explorer, privateData: boolean): string {
   if (query.metric === 'duration') params.set('metric', query.metric)
   if (query.view === 'complete') params.set('view', query.view)
   if (query.artistId) params.set('focus', query.artistId)
-  if (state.fixed) params.set('fixed', '1')
-  if (state.absolute) params.set('absolute', '1')
+  params.set('artists', state.membership)
+  if (state.smoothing !== 'auto') params.set('smooth', state.smoothing)
+  if (state.scale === 'absolute') params.set('absolute', '1')
+  if (state.scale === 'stream') params.set('scale', 'stream')
   if (state.top !== 8) params.set('top', String(state.top))
   if (state.search) params.set('search', state.search)
   if (state.offset) params.set('offset', String(state.offset))
@@ -235,6 +246,12 @@ export function useExplorer(data: History, privateData: boolean) {
   }
 
   function update(change: Partial<Explorer>) {
+    const previous = current.current.query
+    const q = change.query
+    if (change.membership || change.top || change.aggregation || (q && (q.listenerId !== previous.listenerId ||
+        q.startDate !== previous.startDate || q.endDate !== previous.endDate || q.metric !== previous.metric || q.view !== previous.view))) {
+      change = { ...change, tableOffset: 0, tableSearch: '' }
+    }
     write({ ...current.current, ...change }, false, Boolean(window.history.state?.listenome?.parent))
   }
 
@@ -262,15 +279,15 @@ export function useExplorer(data: History, privateData: boolean) {
   }
 
   function drill(period: ChartPeriod, startDate: string, endDate: string) {
-    if (period.scale !== 'week') {
+    if (period.scale !== 'week' && period.scale !== 'quarter') {
       navigate('history', null, { scale: period.scale, key: period.key })
       return
     }
-    const week = periodRange(period)
-    const start = week.startDate < startDate ? startDate : week.startDate
+    const range = periodRange(period)
+    const start = range.startDate < startDate ? startDate : range.startDate
     visit({ area: 'history', entity: null, destination: null, chart: 'activity',
       calendarMonth: start.slice(0, 7), totalsScale: 'month',
-      query: { ...current.current.query, startDate: start, endDate: week.endDate > endDate ? endDate : week.endDate } })
+      query: { ...current.current.query, startDate: start, endDate: range.endDate > endDate ? endDate : range.endDate } })
   }
 
   function back() {

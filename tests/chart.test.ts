@@ -34,7 +34,7 @@ test('listener change clears selection and preserves metric, custom range and at
 
 test('dynamic stacks use period ranks, conserve totals and normalize by the displayed set', () => {
   for (const metric of ['duration', 'count'] as const) {
-    for (const interval of ['week', 'month', 'year'] as const) {
+    for (const interval of ['week', 'month', 'quarter', 'year'] as const) {
       const report = analyze(library, { ...initial, metric }, interval)
       const { columns } = composition(report, 4, false)
       const all = composition(report, 4, true)

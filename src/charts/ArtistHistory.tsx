@@ -100,7 +100,7 @@ export function ArtistHistory({ artist, months, aggregation, metric, color, acti
       <figcaption className="artist-history-heading">
         <h2 id={headingId}>Listening history</h2>
         <span id={contextId}>
-          {{ week: 'Weekly', month: 'Monthly', year: 'Yearly' }[aggregation]} {units} · {dateRange}
+          {{ week: 'Weekly', quarter: 'Quarterly', month: 'Monthly', year: 'Yearly' }[aggregation]} {units} · {dateRange}
         </span>
       </figcaption>
       <ChartHelp title="Listening history" metric={metric}>

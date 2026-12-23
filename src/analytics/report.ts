@@ -10,7 +10,7 @@ import type {
   RankedTrack,
   Report,
 } from '../domain/report.ts'
-import { civilKey, civilTime, DAY_MS, HOUR_MS, mondayIndex, offsetIntervals, parseCivilDate, utcIntervals } from './calendar.ts'
+import { civilKey, civilTime, DAY_MS, HOUR_MS, mondayIndex, offsetIntervals, parseCivilDate, periodOn, utcIntervals } from './calendar.ts'
 import { compareIds, eventsIn, hasDuration } from './events.ts'
 import type { Interval, OffsetInterval } from './calendar.ts'
 
@@ -85,12 +85,14 @@ function buildPeriods(
   const cursor = new Date(startMs)
   if (aggregation === 'week') cursor.setUTCDate(cursor.getUTCDate() - mondayIndex(cursor))
   if (aggregation === 'month') cursor.setUTCDate(1)
+  if (aggregation === 'quarter') cursor.setUTCMonth(Math.floor(cursor.getUTCMonth() / 3) * 3, 1)
   if (aggregation === 'year') cursor.setUTCMonth(0, 1)
   const buckets: PeriodTotals[] = []
   while (cursor.getTime() < endMs) {
-    const key = cursor.toISOString().slice(0, aggregation === 'year' ? 4 : aggregation === 'month' ? 7 : 10)
+    const key = periodOn(civilKey(cursor.getTime()), aggregation).key
     const periodStart = Math.max(cursor.getTime(), startMs)
     if (aggregation === 'year') cursor.setUTCFullYear(cursor.getUTCFullYear() + 1)
+    else if (aggregation === 'quarter') cursor.setUTCMonth(cursor.getUTCMonth() + 3)
     else if (aggregation === 'month') cursor.setUTCMonth(cursor.getUTCMonth() + 1)
     else cursor.setUTCDate(cursor.getUTCDate() + (aggregation === 'week' ? 7 : 1))
     const coverage = coverageStatus(utcIntervals(periodStart, Math.min(cursor.getTime(), endMs), offsets), observed)
@@ -359,7 +361,7 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
       return tracksByRank ??= [...allTracks.values()].filter((profile) => eligibleProfile(profile, query.metric)).sort(byRank)
     },
     days: [],
-    monthly: [],
+    monthly: [], monthlyArtists: [],
     yearly: [],
     rhythm: Array.from({ length: 7 }, () => Array<number | null>(24).fill(null)),
     months: [],
@@ -398,9 +400,11 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
   const monthly = buildPeriods('month', startMs, endMs, offsets, observed)
   const yearly = buildPeriods('year', startMs, endMs, offsets, observed)
   const daily = buildPeriods('day', startMs, endMs, offsets, observed)
-  const weekly = aggregation === 'week' ? buildPeriods('week', startMs, endMs, offsets, observed) : []
-  const buckets = aggregation === 'year' ? yearly : aggregation === 'week' ? weekly : monthly
+  const extra = aggregation === 'week' || aggregation === 'quarter'
+    ? buildPeriods(aggregation, startMs, endMs, offsets, observed) : []
+  const buckets = aggregation === 'year' ? yearly : aggregation === 'month' ? monthly : extra
   result.months = buckets.map((bucket) => bucket.month)
+  result.monthlyArtists = monthly.map(() => new Map())
   result.monthly = monthly.map((bucket) => bucket.month)
   result.yearly = yearly.map((bucket) => bucket.month)
   result.days = daily.map((bucket) => bucket.month)
@@ -442,11 +446,12 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
     const monthIndex = yearIndex * 12 + local.getUTCMonth() - start.getUTCMonth()
     const weekIndex = Math.floor((localMs - weekStartMs) / (7 * DAY_MS))
     const dayIndex = Math.floor((localMs - startMs) / DAY_MS)
-    const periodIndex = aggregation === 'year' ? yearIndex : aggregation === 'week' ? weekIndex : monthIndex
+    const periodIndex = aggregation === 'quarter' ? Math.floor((monthIndex + start.getUTCMonth() % 3) / 3)
+      : aggregation === 'year' ? yearIndex : aggregation === 'week' ? weekIndex : monthIndex
     const hour = rhythm[mondayIndex(local)][local.getUTCHours()]
     const day = daily[dayIndex]
     const eventBuckets = [monthly[monthIndex], yearly[yearIndex], day, hour]
-    if (aggregation === 'week') eventBuckets.push(weekly[weekIndex])
+    if (extra.length) eventBuckets.push(extra[periodIndex])
     for (const bucket of eventBuckets) {
       if (bucket.month.coverage === 'unknown') bucket.month.coverage = 'partial'
     }
@@ -514,6 +519,12 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
     totals.albums.set(track.albumId, rankedAlbum)
     if (value === null) continue
 
+    const evidence = result.monthlyArtists[monthIndex]
+    const localArtist = evidence.get(artist.id)
+    if (localArtist) {
+      localArtist.value += value
+      localArtist.plays++
+    } else evidence.set(artist.id, { value, plays: 1 })
     totals.value += value
     totals.monthlyValues.set(periodIndex, (totals.monthlyValues.get(periodIndex) ?? 0) + value)
     const periodRanks = activeRanks[periodIndex]
@@ -527,7 +538,7 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
       }
     }
   }
-  for (const group of [monthly, yearly, weekly]) {
+  for (const group of [monthly, yearly, extra]) {
     for (const bucket of group) finishBucket(bucket, query.metric, listenerHasDuration)
   }
   for (const { month } of buckets) {

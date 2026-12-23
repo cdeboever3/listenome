@@ -1,6 +1,6 @@
 import type { Category } from './model.ts'
 
-export type Aggregation = 'week' | 'month' | 'year'
+export type Aggregation = 'week' | 'quarter' | 'month' | 'year'
 export type CoverageStatus = 'observed' | 'partial' | 'unknown'
 export interface Month {
   key: string // Local calendar key at the requested resolution
@@ -55,6 +55,7 @@ export interface Report {
   tracks: RankedTrack[]
   days: Month[]
   monthly: Month[]
+  monthlyArtists: Map<string, { value: number; plays: number }>[]
   yearly: Month[]
   rhythm: (number | null)[][] // Monday-first local weekdays by hour
   months: Month[]

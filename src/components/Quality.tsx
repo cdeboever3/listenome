@@ -21,7 +21,7 @@ export function Quality({
   const partial = report.months.filter((m) => m.coverage === 'partial').length
   const estimated = report.estimatedCount
   const shown = profile ?? report
-  const periods = report.aggregation === 'week' ? 'weeks' : report.aggregation === 'year' ? 'years' : 'months'
+  const periods = report.aggregation + 's'
   return (
     <>
       <details className="quality">

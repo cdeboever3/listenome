@@ -35,6 +35,7 @@ export function Rankings({
   metric,
   select,
   featuredOnly,
+  timeline,
   featured,
   directory,
   units,
@@ -42,23 +43,27 @@ export function Rankings({
   openProfile,
 }: Pick<ChartProps, 'report' | 'selected' | 'color' | 'metric' | 'select' | 'featured' | 'units'> & {
   featuredOnly: boolean
+  timeline: ChartProps['membership']
   directory: import('./Directory.tsx').DirectoryState
   kind: EntityKind
   openProfile: (route: EntityRoute, opener?: HTMLElement) => void
 }) {
   const entries: (RankedArtist | RankedAlbum | RankedTrack)[] = kind === 'artist' ? report.artists : kind === 'album' ? report.albums : report.tracks
-  const { page, tools } = useDirectory(entries, kind, 20, directory)
+  const paged = featuredOnly && timeline !== 'fixed' && featured.length > 10
+  const { page, tools } = useDirectory(featuredOnly ? featured : entries,
+    featuredOnly ? 'displayed artist' : kind, featuredOnly ? 10 : 20, directory)
   const ranks = useMemo(() => new Map(entries.map((row, i) => [row.id, i + 1])), [entries])
   return (
     <section className="rankings" id="rankings">
       <div className="section-title">
-        <h2>{featuredOnly ? 'Featured artists' : 'Top ' + kind + 's'}</h2>
+        <h2>{featuredOnly ? timeline === 'fixed' ? 'Featured artists' : 'Displayed artists' : 'Top ' + kind + 's'}</h2>
         <small>{units} · share</small>
       </div>
-      {!featuredOnly && tools}
+      {featuredOnly && timeline !== 'fixed' && <p className="ranking-hint">{featured.length} artists · Rank, {units} and share across the full selected range</p>}
+      {(!featuredOnly || paged) && tools}
       {kind === 'artist' && <p className="ranking-hint">Select a row for the spotlight · ↗ opens the profile</p>}
       {!entries.length && <p className="caption">No ranked {kind}s for these filters.</p>}
-      {(featuredOnly ? featured : page).map((row) => {
+      {(featuredOnly && !paged ? featured : page).map((row) => {
         const artist = 'series' in row ? row : null
         const hue = color('artistId' in row ? row.artistId : row.id)
         const open = (event: React.MouseEvent<HTMLButtonElement>) => openProfile({ kind, id: row.id }, event.currentTarget)

@@ -162,6 +162,25 @@ try {
       if (i) await page.getByLabel('Listener').selectOption({ index: i })
       check((await number()) === totals[i].plays)
       check((await page.locator('footer').innerText()).includes('America/Los_Angeles'))
+      const mode = page.getByRole('combobox', { name: 'Artists', exact: true })
+      for (const value of ['highlights', 'peaks']) {
+        step = 'timeline review ' + i + ' ' + value
+        await mode.selectOption(value)
+        for (const width of [390, 768, 1440]) {
+          await page.setViewportSize({ width, height: 960 })
+          await page.emulateMedia({ colorScheme: width === 768 ? 'dark' : 'light' })
+          check(await page.evaluate(async () => {
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+            const plot = document.querySelector('.artist-stream')!
+            const bounds = plot.getBoundingClientRect()
+            const labels = [...plot.querySelectorAll('.direct')].map(el => el.getBoundingClientRect())
+            return document.documentElement.scrollWidth <= innerWidth && !!plot.querySelector('.ribbon path') &&
+              labels.every((a, j) => a.left >= bounds.left && a.right <= bounds.right &&
+                labels.slice(j + 1).every(b => a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom))
+          }))
+          check(new URL(page.url()).hash === '#/history')
+        }
+      }
     }
     // Return to the primary fixture listener and exercise the same bounded
     // analytics and UI paths a user reaches from the calendar and chart controls.

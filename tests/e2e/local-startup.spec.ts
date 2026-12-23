@@ -137,7 +137,7 @@ test('local startup opens a prepared history and falls back to the demo when nec
     await writeFile(path, 'invalid snapshot')
     await page.goto(origin)
     await expect(demo).toBeVisible()
-    await expect(page.getByRole('status')).toContainText('Could not open the prepared history')
+    await expect(page.locator('.notice[role=status]')).toContainText('Could not open the prepared history')
   } finally {
     await server.close()
   }
