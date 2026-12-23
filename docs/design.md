@@ -8,7 +8,7 @@ Archive is Listenome's design system. Warm paper, Newsreader headings, DM Sans c
 
 Navigation follows intent. History opens on the timeline. Library emphasizes searchable rankings and related profiles. On This Day gives years, release sleeves and artist names more space, shows recorded listening first and makes quiet years optional. Keep copy factual and grounded in recorded history.
 
-The timeline pairs unsmoothed all-listening bars with [Historical highlights](timeline.md). Stable membership and rolling shares let a short-lived favorite rise and return without a new ranking every month. A full-height stack gives names room. The Peak share preview leaves empty space around a centered stack to show the selected share of all listening. A thickness ruler replaces an absolute position axis in centered views.
+The timeline leads with [Historical highlights](timeline.md). A compact unsmoothed area underneath shares period centers and inspection with the ribbons. Preserve a visible zero baseline, absolute scale, blank shaded gaps and a full-height pointer target per period. Stable membership and rolling shares let a short-lived favorite rise and return without a new ranking every month. A full-height stack gives names room. The Peak share preview leaves empty space around a centered stack to show the selected share of all listening. A thickness ruler replaces an absolute position axis in centered views.
 
 Place names in coherent spans, distributing labels over time. Where peaks are narrow, anchor a colored callout at a strong observation. Omit colliding labels. Use the small key and searchable table for other artists. Highlight the whole ribbon temporarily during inspection. Keep rankings and individually scaled sparklines independent of trend smoothing. The manual picker stays with Featured artists, heatmaps and rank panels.
 
@@ -16,13 +16,19 @@ Rank small multiples keep common axes and full-population context while removing
 
 The same square-root teal ramps apply to calendar, rhythm and artist cells. Light paper progresses from pale to deep teal, charcoal from dark to luminous teal. Select text by relative luminance. Keep zero neutral and missing values hatched. Include the numeric domain and identify row normalization explicitly.
 
+## Musical memories
+
+Keep the picker in reach. Use one optional cross-year observation with diary links, followed by dated stories of variable length. Place a related sleeve only where a local asset exists. Keep the exact day’s totals together and give nearby evidence a separate date range. When both refer to the same artist, one headline is enough. Let longer titles wrap and let the dated note move below the main story on narrow screens.
+
+We considered a sleeve gallery, a year-by-year top-three list and a small artist trajectory in every entry. The local imports rarely supplied reliable album names outside the longest history. The gallery would fill with missing art, the list mixed unrelated music and the charts duplicated profile detail. The chosen layout spends that space on linked music, with full evidence behind disclosures. See [review notes](memories.md).
+
 ## Visualization principles
 
 - Favor Tufte-inspired information density. Use restrained rules and ticks, direct labels where space allows, and color that carries meaning. Let the editorial layout give the chart its context.
 - Give standalone analytical charts a visible title, time range, units and readable scale. Hover, touch and keyboard inspection add exact values and context. Compact ranking sparklines can omit axes when their table provides the context. Table sparklines scale to each artist’s own peak.
 - Adapt tick density and temporal resolution to the selected range and available width. Preserve the selected chart resolution across widths and adjust label density to retain readability.
 - Make charts readable at rest. Label units, denominators and scale domains. Align time across panels, retaining absolute totals regardless of membership.
-- Give actions a visible outcome. Hover and arrows inspect, leaving clears transient feedback. Open a full calendar summary from a total bar, a clipped week or quarter in activity, or a diary from a day. Artist bands, heatmap rows and rank panels open profiles. Ranking rows change the adjacent spotlight and have separate profile links.
+- Give actions a visible outcome. Hover and arrows inspect, leaving clears transient feedback. Open a full calendar summary from a total, a clipped week or quarter in activity, or a diary from a day. Artist bands, heatmap rows and rank panels open profiles. Ranking rows change the adjacent spotlight and have separate profile links.
 - Keep technical diagnostics in contextual Data details. Preserve visible gaps, show confirmed inactivity as zero and flag incomplete hours concisely. On profiles, use a zero-based time axis and leave unavailable artist durations as gaps.
 - Use the same typography, muted labels, visible focus and restrained chart furniture across themes. Keep contextual help available without adding paragraphs to the reading path.
 

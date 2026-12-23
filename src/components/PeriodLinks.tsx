@@ -2,11 +2,12 @@ import type { ReactNode } from 'react'
 import type { CalendarPeriod } from '../analytics/calendar.ts'
 import type { Area, EntityRoute, ExplorerNavigation } from '../app/explorer.ts'
 export function ArchiveLink({
-  nav, area, period = null, entity = null, children, className, label, focusKey, tabIndex,
+  nav, area, period = null, entity = null, scope, children, className, label, focusKey, tabIndex,
 }: {
   nav: ExplorerNavigation
   area: Area
   period?: CalendarPeriod | null
+  scope?: { startDate: string; endDate: string }
   entity?: EntityRoute | null
   children: ReactNode
   className?: string
@@ -20,11 +21,11 @@ export function ArchiveLink({
       aria-label={label}
       tabIndex={tabIndex}
       data-nav-focus={focusKey}
-      href={nav.href(area, entity, period)}
+      href={nav.href(area, entity, period, scope)}
       onClick={(event) => {
         if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
-        nav.navigate(area, entity, period, event.currentTarget)
+        nav.navigate(area, entity, period, event.currentTarget, scope)
       }}
     >{children}</a>
   )

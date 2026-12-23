@@ -7,7 +7,7 @@ import { flowShapes } from './flow.ts'
 import { amount, month, periodName, percent, ribbonLabelColor } from '../app/format.ts'
 import type { Query } from '../domain/model.ts'
 import type { Aggregation, RankedArtist, Report } from '../domain/report.ts'
-import { quantityAxis, TimeGrid, useWidth } from './plot.tsx'
+import { area, quantityAxis, TimeGrid, useWidth } from './plot.tsx'
 import type { Slice } from '../analytics/chart.ts'
 import { ChartHelp } from '../components/ChartHelp.tsx'
 import { heat, HeatLegend } from './Heat.tsx'
@@ -131,7 +131,7 @@ export function Timeline({
   const { months, aggregation } = report
   const gutter = width < 520 ? 49 : 61
   const chartWidth = Math.max(1, width - gutter)
-  const totalHeight = width < 520 ? 66 : 84
+  const totalHeight = width < 520 ? 51 : 60
   const totalTop = 8
   const dx = chartWidth / Math.max(months.length, 1)
   const ticks = axis(months, chartWidth, aggregation)
@@ -247,68 +247,6 @@ export function Timeline({
           if (e.key === 'Escape') setInspection(null)
         }}
       >
-        <div className="timeline-heading">
-          <h2>Total listening</h2>
-          <span>{periodNames[aggregation]} {units}</span>
-        </div>
-        <ChartHelp title="Total listening" metric={metric}>
-          <p>Bar heights show absolute {units} from all listening under the current filters. The bars and ribbons share the same calendar scale. Inspect a bar for the top three artists across all eligible listening in that period. Shading marks unavailable periods.</p>
-          <p>Move the pointer or use arrow keys to inspect. Click, tap or press Enter to open the calendar summary. Weeks and quarters open activity for the included days.</p>
-        </ChartHelp>
-        <div className="plot">
-          <svg
-            className="listening-totals"
-            width="100%"
-            height={totalTop + totalHeight + 8}
-            role="group"
-            tabIndex={0}
-            aria-label={`Total listening by ${aggregation}`}
-            aria-describedby={instructionsId}
-            data-nav-focus="timeline-bars"
-            onPointerDown={e => setInspection(inspect(e, 'totals'))}
-            onPointerMove={(e) => setInspection(inspect(e, 'totals'))}
-            onPointerLeave={() => setInspection(null)}
-            onClick={(e) => activate(inspect(e, 'totals'))}
-            onFocus={(e) => {
-              if (e.target.matches(':focus-visible')) setInspection({ panel: 'totals', index: 0 })
-            }}
-            onBlur={() => setInspection(null)}
-            onKeyDown={(e) => keyboardInspect(e, 'totals')}
-          >
-            <g transform={`translate(${gutter}, ${totalTop})`} aria-hidden="true">
-              <TimeGrid months={months} ticks={ticks} dx={dx} height={totalHeight} />
-              {scale.ticks.map(({ value, label }) => {
-                const y = totalHeight * (1 - value / scale.max)
-                return (
-                  <g key={value}>
-                    <line x2={chartWidth} y1={y} y2={y} className="total-guide" />
-                    <text x={-8} y={y} textAnchor="end" dominantBaseline="middle" className="axis total-tick">
-                      {label}
-                    </text>
-                  </g>
-                )
-              })}
-              {months.map(({ value, key }, i) => {
-                if (value === null) return null
-                const barHeight = Math.max(1, (value / scale.max) * totalHeight)
-                const gap = Math.min(4, dx * 0.24)
-                return (
-                  <rect
-                    className="listening-bar"
-                    key={key}
-                    data-month={key}
-                    x={i * dx + gap / 2}
-                    y={totalHeight - barHeight}
-                    width={dx - gap}
-                    height={barHeight}
-                  />
-                )
-              })}
-              {cursor(totalHeight)}
-            </g>
-          </svg>
-          {tooltip('totals')}
-        </div>
         <div className="timeline-heading artist-panel-heading">
           <h2>{title}</h2>
           <span id={scaleId}>{quantity ? 'Absolute ' + units : 'Share of ' + denominator + units}
@@ -371,6 +309,59 @@ export function Timeline({
           </svg>
           {tooltip('artists')}
         </div>
+        <div className="timeline-heading total-heading">
+          <h2>Total listening</h2>
+          <span>{periodNames[aggregation]} {units}</span>
+        </div>
+        <ChartHelp title="Total listening" metric={metric}>
+          <p>Height above zero shows absolute {units} for all listening under the current filters. The line connects unsmoothed period centers on the same calendar scale as the ribbons. Inspect a period for the top three artists across all eligible listening in that period. Shading marks unavailable periods.</p>
+          <p>Move the pointer or use arrow keys to inspect. Click, tap or press Enter to open the calendar summary. Weeks and quarters open activity for the included days.</p>
+        </ChartHelp>
+        <div className="plot">
+          <svg
+            className="listening-totals"
+            width="100%"
+            height={totalTop + totalHeight + 8}
+            role="group"
+            tabIndex={0}
+            aria-label={`Total listening by ${aggregation}`}
+            aria-describedby={instructionsId}
+            data-nav-focus="timeline-totals"
+            onPointerDown={e => setInspection(inspect(e, 'totals'))}
+            onPointerMove={(e) => setInspection(inspect(e, 'totals'))}
+            onPointerLeave={() => setInspection(null)}
+            onClick={(e) => activate(inspect(e, 'totals'))}
+            onFocus={(e) => {
+              if (e.target.matches(':focus-visible')) setInspection({ panel: 'totals', index: 0 })
+            }}
+            onBlur={() => setInspection(null)}
+            onKeyDown={(e) => keyboardInspect(e, 'totals')}
+          >
+            <g transform={`translate(${gutter}, ${totalTop})`} aria-hidden="true">
+              <TimeGrid months={months} ticks={ticks} dx={dx} height={totalHeight} />
+              {scale.ticks.map(({ value, label }) => {
+                const y = totalHeight * (1 - value / scale.max)
+                return (
+                  <g key={value}>
+                    <line x2={chartWidth} y1={y} y2={y} className="total-guide" />
+                    <text x={-8} y={y} textAnchor="end" dominantBaseline="middle" className="axis total-tick">
+                      {label}
+                    </text>
+                  </g>
+                )
+              })}
+              <path className="total-area" d={area(months.map(({ value }) =>
+                value === null ? null : [1 - value / scale.max, 1]), chartWidth, totalHeight)} />
+              {months.map(({ value, key }, i) => value !== null &&
+                <circle className="total-point" key={key} data-month={key} cx={(i + 0.5) * dx}
+                  cy={totalHeight * (1 - value / scale.max)} r={shown?.index === i ? 4 : dx > 12 ? 2 : 1} />
+              )}
+              <line className="total-baseline" x2={chartWidth} y1={totalHeight} y2={totalHeight} />
+              {cursor(totalHeight)}
+            </g>
+          </svg>
+          {tooltip('totals')}
+        </div>
       </div>
       {!!keyArtists.length && <div className="legend" aria-label="Leading artists without direct labels" role="group">
         {keyArtists.map(({ id, name }) => (
@@ -384,7 +375,7 @@ export function Timeline({
       {flow && selectedShare !== null && <p className="caption selection-share">
         {featured.length} {featured.length === 1 ? 'artist' : 'artists'} · {percent(selectedShare)} of all {units} across this range
       </p>}
-      <p id={instructionsId} className="caption">{months.some(m => m.value === null) && 'Shading marks unavailable periods · '}Arrows inspect · Open a bar for its period or a band for its artist{showOther && ' · Other opens the period'}</p>
+      <p id={instructionsId} className="caption">{months.some(m => m.value === null) && 'Shading marks unavailable periods · '}Arrows inspect · Open a total for its period or a band for its artist{showOther && ' · Other opens the period'}</p>
     </section>
   )
 }

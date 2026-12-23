@@ -4,11 +4,11 @@
 
 ## Compare on this Mac
 
-Run `npm run dev`, open [History](http://127.0.0.1:5173/) and use **Timeline → Artists**. The prepared snapshot stays on loopback. For a fair comparison, keep the listener, range, aggregation, metric and smoothing the same. Try the full span and then a year you remember well. Inspect a total bar for the three actual leaders, including those outside the displayed set. Search the table for an artist who returned after a break. Selecting a row opens the spotlight. Selecting the arrow or chart ribbon opens the profile.
+Run `npm run dev`, open [History](http://127.0.0.1:5173/) and use **Timeline → Artists**. The prepared snapshot stays on loopback. For a fair comparison, keep the listener, range, aggregation, metric and smoothing the same. Try the full span and then a year you remember well. Inspect Total listening for the three actual leaders, including those outside the displayed set. Search the table for an artist who returned after a break. Selecting a row opens the spotlight. Selecting the arrow or chart ribbon opens the profile.
 
 ### A · Historical highlights
 
-The full-height stack emphasizes changes within one historically representative set. The default share divides by the displayed artists’ combined listening. The caption gives their share of all listening over the entire range. **Include Other** restores the full denominator in each period and adds the residual, including unidentified listening. Hiding Other gives smaller bands room but can overstate how central these artists were to the listener. A thinly supported month can fill the plot, so check the bars above.
+The full-height stack emphasizes changes within one historically representative set. The default share divides by the displayed artists’ combined listening. The caption gives their share of all listening over the entire range. **Include Other** restores the full denominator in each period and adds the residual, including unidentified listening. Hiding Other gives smaller bands room but can overstate how central these artists were to the listener. A thinly supported month can fill the plot, so check the area below.
 
 ![Fictional monthly totals and Historical highlights with six-month smoothing](highlights.png)
 
@@ -18,7 +18,7 @@ The preview prioritizes each artist’s strongest supported local share. Thickne
 
 ![Fictional monthly totals and Peak share with three-month smoothing](peaks.png)
 
-These screenshots use the same fictional listener. The small fictional catalog makes the envelopes look similar. The difference is much larger in diverse imports. The two captures also illustrate the two smoothing windows.
+These M4.6 screenshots predate the M4.7 layout change and use the same fictional listener. The small fictional catalog makes the envelopes look similar. The difference is much larger in diverse imports. The two captures also illustrate the two smoothing windows.
 
 ### Existing options
 

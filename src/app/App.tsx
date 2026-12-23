@@ -129,9 +129,9 @@ export function App({ data, privateData, status, open, reset }: Props) {
     [temporal, memories, data, listenerId, timeZone, startDate, endDate, metric, view, aggregation],
   )
   const discoveries = useMemo(() => {
-    if (!memories && (!destination || destination.scale === 'day' || entity)) return null
+    if (!destination || destination.scale === 'day' || entity) return null
     return firstObserved(data, { ...query, startDate: limits.from + '-01', endDate: limits.endDate })
-  }, [data, query, destination, entity, limits, memories])
+  }, [data, query, destination, entity, limits])
   const manual = useMemo(
     () => featuredArtists(report.artists, state.featuredCount, state.included, state.excluded),
     [report.artists, state.featuredCount, state.included, state.excluded],
@@ -300,7 +300,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
                 </>
               )}
               <span>{destination ? destination.scale === 'day' ? timeZone : periodDateLabel(destination)
-                : memories ? 'Same date, across your listening history' : rangeLabel}</span>
+                : memories ? 'A day and the music around it' : rangeLabel}</span>
             </div>
           </div>
           <div className="controls">
@@ -358,7 +358,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
           <Temporal key={destination.key} summary={temporal} period={destination} data={data} query={query} nav={explorer}
             discoveries={discoveries} />
         ) : memories ? (
-          <OnThisDay first={discoveries!.artists} showQuiet={state.showQuiet} setQuiet={(showQuiet) => update({ showQuiet })} data={data} query={query} date={state.monthDay ?? today.slice(5)} setDate={(monthDay) => update({ monthDay })} nav={explorer} now={now} />
+          <OnThisDay showQuiet={state.showQuiet} setQuiet={(showQuiet) => update({ showQuiet })} data={data} query={query} date={state.monthDay ?? today.slice(5)} setDate={(monthDay) => update({ monthDay })} nav={explorer} now={now} />
         ) : isArtist ? (
           profileArtist ? (
             <section className="artist-profile" aria-label="Artist listening profile">
@@ -497,7 +497,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
         <footer>
           <div><Disc3 /> {timeZone} · {privateData ? 'Private, on this device' : 'Fictional listening history'}</div>
           <GuidedTour id="temporal-v1" title="Tour temporal exploration" steps={[
-            { title: 'From a chart to a calendar period', text: 'In History, hover or use arrow keys to inspect. Click a total bar, tap or press Enter to open the period. Artist bands open profiles. Select a ranking row to change the spotlight.' },
+            { title: 'From a chart to a calendar period', text: 'In History, hover or use arrow keys to inspect. Click a total, tap or press Enter to open the period. Artist bands open profiles. Select a ranking row to change the spotlight.' },
             { title: 'From a calendar to a diary', text: 'Select a day for its local listening diary. Breadcrumbs lead to larger periods, and Back returns to the chart or calendar you came from.' },
             { title: 'Revisit a date', text: 'On This Day compares a calendar date across the years. Choose a month and day, then open a year’s diary to see the listening in order.' },
           ]} />

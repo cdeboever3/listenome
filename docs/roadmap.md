@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 and M2 are accepted. Archive is implemented through M4.6. Product review is pending.
+M1 and M2 are accepted. Archive is implemented through M4.7. Product review is pending.
 
 ## M1 — Foundation and design exploration
 
@@ -40,9 +40,16 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 
 - [Historical highlights and Peak share](timeline.md) are ready for owner comparison on the six local imports. Review which years feel recognizable, how often labels need inspection and whether the denominator is clear. The recommendation remains provisional.
 - Quarterly aggregation, adaptive trend windows, searchable displayed artists, the fixed centered stream and exact period leaders are available. The study and benchmark use aggregate diagnostics. Only fictional charts appear in the review document.
-- Stop here for product review. [Listening eras](product.md#m46--recognizing-a-year-in-music) remains future analysis. No segmentation or M5 work is included.
+- [Listening eras](product.md#m46--recognizing-a-year-in-music) remains future analysis. No segmentation or M5 work is included.
+
+## M4.7 — Musical memories and listening insights
+
+- Delivered [single-listener insights](memories.md), a local candidate inspector, an editorial On This Day view and a compact total area beneath Historical highlights.
+- Stop for owner review. Evaluate musical recognition, adjacent dates, quiet periods, private coverage caveats and the usefulness of evidence links across all six imports. Review the default ribbons and Peak share alongside the new volume display.
 
 ## M5 — People and discovery
+
+- Future M5/M7 investigation of [cross-listener memories](memories.md#future-work) starts with authorized histories, comparable coverage and stable identities. Shared timing alone cannot establish influence.
 
 - Arbitrary group and pair comparisons; listener-by-artist heatmap with normalized/absolute metrics and shared/unique sorting.
 - Similarity matrix/network, method and uncertainty/coverage context; select friends and update comparisons.

@@ -176,12 +176,12 @@ test('Total listening shares month inspection and filters, independently of arti
   const tooltip = page.getByRole('tooltip')
   const barHeights = () =>
     totals
-      .locator('.listening-bar')
-      .evaluateAll((bars) => bars.map((bar) => Number(bar.getAttribute('height'))))
+      .locator('.total-point')
+      .evaluateAll((bars) => bars.map((bar) => Number(bar.parentElement!.querySelector('.total-baseline')!.getAttribute('y1')) - Number(bar.getAttribute('cy'))))
   const query = initialQuery(library)
   const personal = analyze(library, query)
   await expect(page.locator('.artist-panel-heading')).toContainText('Share of displayed plays')
-  await expect(totals.locator('.listening-bar')).toHaveCount(personal.months.length)
+  await expect(totals.locator('.total-point')).toHaveCount(personal.months.length)
   const heights = await barHeights()
   const first = personal.months[0]
   expect(heights[0] / heights[1]).toBeCloseTo(first.value! / personal.months[1].value!, 8)
@@ -194,7 +194,7 @@ test('Total listening shares month inspection and filters, independently of arti
   await totals.press('Enter')
   await expect(page.locator('h1')).toHaveText(month(first.key))
   await page.goBack()
-  const bar = totals.locator('.listening-bar').nth(1)
+  const bar = totals.locator('.total-point').nth(1)
   await bar.hover()
   await expect(tooltip).toContainText(month(personal.months[1].key))
   await page.locator('h1').hover()
@@ -216,17 +216,17 @@ test('Total listening shares month inspection and filters, independently of arti
   await page.getByLabel('Date range').selectOption('2023-01-01')
   const hours = analyze(library, { ...query, view: 'complete', metric: 'duration', startDate: '2023-01-01' })
   await totals.press('Home')
-  await expect(totals.locator('.listening-bar')).toHaveCount(36)
+  await expect(totals.locator('.total-point')).toHaveCount(36)
   await expect(tooltip).toContainText('Jan 2023')
   await expect(tooltip).toContainText(amount(hours.months[0].value, 'duration') + ' hours')
-  await expect(page.locator('.timeline-heading').first()).toContainText('Monthly hours')
+  await expect(page.locator('.total-heading').first()).toContainText('Monthly hours')
 
   const listener = library.listeners.find((person) => person.id === 'rowan-vale')!
   await page.getByLabel('Date range').selectOption('2015-01-01')
   await page.getByLabel('Listener').selectOption(listener.id)
   const gaps = analyze(library, { ...initialQuery(library, listener), view: 'complete', metric: 'duration' })
   const gap = gaps.months.find((interval) => interval.value === null)!
-  await expect(totals.locator('.listening-bar')).toHaveCount(
+  await expect(totals.locator('.total-point')).toHaveCount(
     gaps.months.filter((interval) => interval.value !== null).length,
   )
   await expect(totals.locator(`[data-month="${gap.key}"]`)).toHaveCount(0)
@@ -267,7 +267,7 @@ test('Dark mode follows the system initially and remembers an explicit choice', 
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
 
   await page.setViewportSize({ width: 1440, height: 960 })
-  await expect(page.locator('.listening-bar').first()).toHaveCSS('fill', 'rgb(166, 161, 149)')
+  await expect(page.locator('.total-point').first()).toHaveCSS('fill', 'rgb(166, 161, 149)')
   await page.screenshot({ path: 'screenshots/overview-dark-desktop.png' })
   await page.getByRole('group', { name: 'Total listening by month' }).press('Home')
   await expect(page.getByRole('tooltip')).toHaveCSS('color', 'rgb(242, 239, 229)')
@@ -384,10 +384,10 @@ test('Featured artists and actual ranks persist across history charts and profil
   const totals = page.getByRole('group', { name: 'Total listening by month' })
   const ribbon = page.locator('.ribbon path').first()
   const normalized = await ribbon.getAttribute('d')
-  const bars = await totals.locator('.listening-bar').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('height')))
+  const bars = await totals.locator('.total-point').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('cy')))
   await page.getByLabel('Scale').selectOption('absolute')
   await expect(ribbon).not.toHaveAttribute('d', normalized!)
-  expect(await totals.locator('.listening-bar').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('height')))).toEqual(bars)
+  expect(await totals.locator('.total-point').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('cy')))).toEqual(bars)
   await totals.press('Home')
   await expect(page.locator('.rank')).toHaveCount(10)
   await expect(page.locator('.rank').nth(9)).toContainText(second.name)
@@ -399,7 +399,7 @@ test('Featured artists and actual ranks persist across history charts and profil
   const aggregation = page.getByLabel('Aggregation')
   await aggregation.selectOption('week')
   const weekly = page.getByRole('group', { name: 'Total listening by week' })
-  await expect(weekly.locator('.listening-bar')).toHaveCount(
+  await expect(weekly.locator('.total-point')).toHaveCount(
     analyze(library, { ...initialQuery(library), startDate: '2023-01-01', metric: 'duration' }, 'week')
       .months.filter((interval) => interval.value !== null).length,
   )

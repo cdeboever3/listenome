@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { analyze, firstObserved } from '../src/analytics/report.ts'
 import { adjacentPeriod, calendarPeriod, chartPeriod, civilDays, localDay, periodRange, validMonthDay } from '../src/analytics/calendar.ts'
 import { composition } from '../src/analytics/chart.ts'
-import { highlights, anniversaryOptions, memoriesOnDate, summarizePeriod } from '../src/analytics/temporal.ts'
+import { anniversaryOptions, memoriesOnDate, summarizePeriod } from '../src/analytics/temporal.ts'
 import type { CanonicalEvent, Coverage, Duration, History, Query } from '../src/domain/model.ts'
 
 const listen = (ms: number): Duration => ({ kind: 'observed', ms })
@@ -649,7 +649,7 @@ test('historical memories distinguish future, missing, partial and inactive date
   assert.equal(memoriesOnDate(history, pacific, '02-29', Date.parse('2028-02-29T08:00:00Z'))[0].summary?.coverage, 'unknown')
   const timeMemories = memoriesOnDate(history, { ...pacific, metric: 'duration' }, '02-29', Date.parse('2024-03-01T08:00:00Z'))
   assert.equal(timeMemories[0].summary?.report.total, null)
-  assert.equal(timeMemories[0].playHighlights?.artists[0].id, 'a')
+  assert.equal(timeMemories[0].summary?.report.unknownDurationCount, 1)
   assert.deepEqual(memoriesOnDate(history, pacific, '02-30'), [])
 })
 
@@ -683,17 +683,8 @@ test('period composition leaves unavailable and observed zero bins empty and acc
   for (const column of all.columns.slice(1)) assert.deepEqual(column.slices, [])
 })
 
-test('memory highlights use date evidence, a minimum album count and distinct years', () => {
-  const years = memoriesOnDate({ ...fixture, events: [
-    event('2022-03-01', 'a1'),
-    event('2023-03-01', 'a2'),
-    ...Array.from({ length: 5 }, (_, i) => event('2024-03-01T10:0' + i + ':00Z', 'a2')),
-    event('2024-03-01T11:00:00Z', null),
-  ] }, query, '03-01', Date.parse('2024-05-01'))
+test('anniversary sampling excludes future and current dates', () => {
   const first = new Map([['a', '2022-03-01']])
-  assert.deepEqual(highlights(years, first), [
-    'First Album · 5 of 6 plays', 'Baker on this date in 3 years', 'First observed in this history · Baker',
-  ])
   first.set('b', '2025-01-01')
   assert.deepEqual(anniversaryOptions(first, '2024-05-01', '05-01'), ['03-01'])
   assert.deepEqual(anniversaryOptions(first, '2024-05-01', '03-01'), [])

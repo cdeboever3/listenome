@@ -188,7 +188,8 @@ function hash(state: Explorer, privateData: boolean): string {
 
 type Entry = { token: string; parent: boolean }
 type Position = { x: number; y: number; key?: string; label?: string }
-type Navigation = Pick<Explorer, 'area' | 'entity' | 'destination'>
+type Scope = Pick<Query, 'startDate' | 'endDate'>
+type Navigation = Pick<Explorer, 'area' | 'entity' | 'destination'> & { query?: Query }
 
 export function useExplorer(data: History, privateData: boolean) {
   const [state, setState] = useState(() => read(data, privateData))
@@ -255,19 +256,23 @@ export function useExplorer(data: History, privateData: boolean) {
     write({ ...current.current, ...change }, false, Boolean(window.history.state?.listenome?.parent))
   }
 
-  function destination(area: Area, entity: EntityRoute | null, period: Destination): Navigation {
-    return { area: entity ? 'library' : area, entity, destination: period }
+  function destination(area: Area, entity: EntityRoute | null, period: Destination, scope?: Scope): Navigation {
+    const target: Navigation = { area: entity ? 'library' : area, entity, destination: period }
+    if (scope && !period) {
+      target.query = { ...current.current.query, startDate: scope.startDate, endDate: scope.endDate, artistId: null }
+    }
+    return target
   }
 
-  function href(area: Area, entity: EntityRoute | null = null, period: Destination = null) {
-    return hash({ ...current.current, ...destination(area, entity, period) }, privateData)
+  function href(area: Area, entity: EntityRoute | null = null, period: Destination = null, scope?: Scope) {
+    return hash({ ...current.current, ...destination(area, entity, period, scope) }, privateData)
   }
 
-  function navigate(area: Area, entity: EntityRoute | null = null, period: Destination = null, opener?: HTMLElement) {
+  function navigate(area: Area, entity: EntityRoute | null = null, period: Destination = null, opener?: HTMLElement, scope?: Scope) {
     const previous = current.current
-    if (previous.area === area && previous.entity?.kind === entity?.kind && previous.entity?.id === entity?.id &&
+    if (!scope && previous.area === area && previous.entity?.kind === entity?.kind && previous.entity?.id === entity?.id &&
       previous.destination?.scale === period?.scale && previous.destination?.key === period?.key) return
-    visit(destination(area, entity, period), opener)
+    visit(destination(area, entity, period, scope), opener)
   }
 
   function visit(changes: Partial<Explorer>, opener?: HTMLElement) {

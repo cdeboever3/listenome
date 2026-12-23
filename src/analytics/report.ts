@@ -573,3 +573,27 @@ export function analyze(history: History, query: Query, aggregation: Aggregation
   result.selected = query.artistId ? rankedArtists.get(query.artistId) ?? null : null
   return result
 }
+
+// Share the canonical event filter, local calendar and coverage union with
+// longitudinal queries that need more than the report's marginal rankings.
+export function listeningDays(history: History, query: Query) {
+  const start = parseCivilDate(query.startDate)
+  const end = parseCivilDate(query.endDate)
+  const offsets = offsetIntervals(start - DAY_MS, end + DAY_MS, query.timeZone)
+  const accounts = history.accounts.filter(a => a.listenerId === query.listenerId)
+  const observed = mergeCoverage(history, new Set(accounts.map(a => a.id)))
+  const days = buildPeriods('day', start, end, offsets, observed).map(({ month }) => ({
+    ...month, plays: 0, tracks: new Map<Track, number>(), artists: new Map<string, number>(),
+  }))
+  const catalog = catalogFor(history)
+  for (const { included, localMs, track } of selection(history, query, start, end, offsets)) {
+    const day = days[Math.floor((localMs - start) / DAY_MS)]
+    if (day.coverage === 'unknown') day.coverage = 'partial'
+    if (!included) continue
+    day.plays++
+    if (!track || !catalog.artists.has(track.artistId)) continue
+    day.tracks.set(track, (day.tracks.get(track) ?? 0) + 1)
+    day.artists.set(track.artistId, (day.artists.get(track.artistId) ?? 0) + 1)
+  }
+  return { days, catalog }
+}

@@ -1141,8 +1141,26 @@ dialog button[type='submit'] {
   letter-spacing: -0.025em;
   color: var(--ink);
 }
-.artist-panel-heading {
-  margin-top: 16px;
+.total-heading {
+  margin: 14px 0 0;
+}
+.total-heading h2 {
+  font: 650 14px/1.4 'DM Sans', sans-serif;
+}
+.total-area {
+  fill: var(--bar);
+  fill-opacity: 0.35;
+  stroke: var(--muted);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.total-baseline {
+  stroke: var(--muted);
+}
+.total-point {
+  fill: var(--bar);
+  stroke: var(--muted);
+  stroke-width: 1px;
 }
 .listening-totals {
   cursor: crosshair;

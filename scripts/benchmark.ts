@@ -242,6 +242,26 @@ try {
     })
     await session.send('HeapProfiler.collectGarbage')
     const temporalEndHeap = await session.send('Runtime.getHeapUsage')
+    step = 'memory navigation and layout across imports'
+    for (let i = 0; i < totals.length; i++) {
+      if (i) await page.getByLabel('Listener').selectOption({ index: i })
+      await page.getByRole('button', { name: 'Surprise me' }).click()
+      const story = page.locator('.story a').first()
+      await story.waitFor()
+      for (const width of [1440, 768, 390]) {
+        await page.setViewportSize({ width, height: 960 })
+        await page.emulateMedia({ colorScheme: width === 768 ? 'dark' : 'light' })
+        check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth &&
+          [...document.querySelectorAll('.story, .recurrence')].every(el => el.scrollWidth <= el.clientWidth + 1) &&
+          !document.querySelector('.memories img')))
+      }
+      check(new URL(page.url()).hash === '#/memories')
+      await story.click()
+      await page.locator('.artist-profile, .entity-profile').waitFor()
+      check(new URL(page.url()).hash === '#/library')
+      await page.goBack()
+      await story.waitFor()
+    }
     await page.getByText('Use demo').click()
     await page.getByLabel('Open local history').waitFor({ state: 'attached' })
     step = 'privacy and console checks'
