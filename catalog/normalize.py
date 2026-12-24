@@ -1,9 +1,10 @@
-"""Deterministic normalization utilities for conservative music entity matching."""
+"""Deterministic normalization utilities matching Listenome and upstream MetaBrainz semantics."""
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from unidecode import unidecode
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 SPOTIFY_TRACK_URI_RE = re.compile(r"^spotify:track:([A-Za-z0-9]{22})$")
@@ -14,7 +15,7 @@ SPOTIFY_URL_ALBUM_RE = re.compile(r"open\.spotify\.com/album/([A-Za-z0-9]{22})")
 _APOSTROPHES_RE = re.compile(r"[\u2018\u2019\u02bc\u2032`]")
 _DASHES_RE = re.compile(r"[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]")
 _WHITESPACE_RE = re.compile(r"\s+")
-_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_NON_WORD_UNICODE_RE = re.compile(r"[^\w]+", re.UNICODE)
 
 # Conservative edition/remaster qualifier patterns (never strip live/remix/acoustic/demo/instrumental!)
 _EDITION_SUFFIX_RE = re.compile(
@@ -76,22 +77,27 @@ def fold_text(text: str | None) -> str:
     return _WHITESPACE_RE.sub(" ", s).strip()
 
 
-def unaccent_alnum(text: str | None) -> str:
-    """Produce MetaBrainz canonical_musicbrainz_data combined_lookup normalization.
+def canonical_token(text: str | None) -> str:
+    """Match upstream MetaBrainz canonical_musicbrainz_data normalization exactly.
 
-    Matches MetaBrainz's `unaccent(lower(regexp_replace(..., '[^[:alnum:]]+', '', 'g')))`
-    behavior: NFKD accent stripping + ASCII lowercase alphanumeric concatenation.
+    Uses Unicode word-character filtering followed by Unidecode transliteration:
+    `unidecode(re.sub(r'[^\\w]+', '', text).lower())`
+    (with whitespace stripped from unidecode's CJK spacing output for consistent field comparison).
     """
     if not text:
         return ""
-    decomposed = unicodedata.normalize("NFKD", text)
-    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return _NON_ALNUM_RE.sub("", stripped.lower())
+    stripped = _NON_WORD_UNICODE_RE.sub("", text).lower()
+    return _WHITESPACE_RE.sub("", unidecode(stripped)).lower()
 
 
 def combined_canonical_lookup(artist_credit_name: str, recording_name: str) -> str:
-    """Build the MetaBrainz canonical_musicbrainz_data combined_lookup key."""
-    return unaccent_alnum(artist_credit_name) + unaccent_alnum(recording_name)
+    """Build exact upstream MetaBrainz `combined_lookup` key.
+
+    Matches `listenbrainz-server/mbid_mapping/mapping/canonical_musicbrainz_data.py`:
+    `unidecode(re.sub(r'[^\\w]+', '', artist_credit_name + recording_name).lower())`
+    """
+    raw = _NON_WORD_UNICODE_RE.sub("", (artist_credit_name or "") + (recording_name or "")).lower()
+    return unidecode(raw)
 
 
 def strip_benign_remaster_suffix(title: str | None) -> str:
@@ -115,3 +121,27 @@ def version_qualifiers(title: str | None) -> frozenset[str]:
     if not title:
         return frozenset()
     return frozenset(m.group(1).lower().replace(" ", "") for m in DISTINCT_VERSION_RE.finditer(title))
+
+
+def script_bucket(text: str | None) -> str:
+    """Classify text script for stratified evaluation ('latin_ascii', 'latin_diacritics', 'non_latin')."""
+    if not text or not text.strip():
+        return "latin_ascii"
+    has_non_latin = False
+    has_diacritics = False
+    for ch in text:
+        if ord(ch) < 128:
+            continue
+        cat = unicodedata.category(ch)
+        if cat.startswith("L"):
+            name = unicodedata.name(ch, "")
+            if "LATIN" in name:
+                has_diacritics = True
+            else:
+                has_non_latin = True
+                break
+    if has_non_latin:
+        return "non_latin"
+    if has_diacritics:
+        return "latin_diacritics"
+    return "latin_ascii"

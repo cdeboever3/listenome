@@ -43,7 +43,7 @@ async function loadHints(path: string): Promise<{ snapshotId?: string; albums: R
   try {
     if (!(await lstat(path)).isFile()) return { albums: Object.create(null) }
     const data = JSON.parse(await readFile(path, 'utf8'))
-    if (data.version !== 1 || !data.albums || typeof data.albums !== 'object' || Array.isArray(data.albums)) {
+    if (data.version !== 2 || !data.albums || typeof data.albums !== 'object' || Array.isArray(data.albums)) {
       throw Error('Invalid local catalog hints manifest')
     }
     return {
@@ -56,8 +56,14 @@ async function loadHints(path: string): Promise<{ snapshotId?: string; albums: R
   }
 }
 
-async function ready(record?: ArtworkRecord) {
+async function ready(record?: ArtworkRecord, activeSnapshotId?: string) {
   if (!record || record.reason === 'provider-error') return false
+  if (record.artworkStatus === 'missing' && record.artworkEvidence === 'local-caa-dump' &&
+      activeSnapshotId && record.artworkCatalogSnapshotId &&
+      record.artworkCatalogSnapshotId !== activeSnapshotId) {
+    // Invalidate snapshot-specific negative evidence when a newer catalog snapshot is loaded.
+    return false
+  }
   if (record.artworkStatus !== 'available') return record.matchStatus !== 'matched' || record.artworkStatus === 'missing'
   if (!record.file || !isArtworkPath(record.file)) return false
   return lstat(join(cacheDir, record.file)).then(info => info.isFile() && info.size > 0 && info.size <= 2_000_000, () => false)
@@ -128,7 +134,7 @@ async function main() {
         candidates.push(album)
         continue
       }
-      if (values.refresh || !await ready(record)) candidates.push(album)
+      if (values.refresh || !await ready(record, hints.snapshotId)) candidates.push(album)
     }
 
     if (values.preview) {
@@ -167,7 +173,7 @@ async function main() {
         }
         if (record.reason === 'provider-error') {
           errors++
-          if (previous && await ready(previous)) {
+          if (previous && await ready(previous, hints.snapshotId)) {
             // Keep the current cover and remember metadata learned before the failure.
             cache[id] = {
               ...previous,
@@ -190,7 +196,7 @@ async function main() {
       }
       const record = cachedRecord(identity, cache[id])
       coverage[record?.matchStatus ?? 'unattempted']++
-      if (record?.artworkStatus === 'available' && await ready(record)) artwork.available++
+      if (record?.artworkStatus === 'available' && await ready(record, hints.snapshotId)) artwork.available++
       else if (record?.artworkStatus === 'missing') artwork.missing++
       else artwork.unchecked++
     }

@@ -415,62 +415,81 @@ def test_full_entity_resolution_evaluation_and_artwork_hints(tmp_path: Path) -> 
 
     # Inspect resolved artists
     art = {r["local_artist_id"]: r for r in pq.read_table(gen_dir / "resolved_artists.parquet").to_pylist()}
+    assert art["a1-rh"]["status"] == "verified"
     assert art["a1-rh"]["match_method"] == "mbid_redirect"
-    assert art["a1-rh"]["source_artist_mbid"] == "99999999-9999-9999-9999-999999999991"
+    assert art["a1-rh"]["editorial_redirect_from_mbid"] == "99999999-9999-9999-9999-999999999991"
     assert art["a1-rh"]["resolved_artist_mbid"] == "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+    assert art["a1-aur"]["status"] == "verified"
     assert art["a1-aur"]["match_method"] == "name_exact_corroborated"
     assert art["a1-aur"]["resolved_artist_mbid"] == "11111111-1111-1111-1111-111111111112"
     assert art["a1-gho"]["status"] == "ambiguous"
+    assert art["a1-ali"]["status"] == "probable"
     assert art["a1-ali"]["match_method"] == "alias_exact_unique"
+    assert art["a1-col"]["status"] == "probable"
     assert art["a1-col"]["match_method"] == "artist_credit_exact"
     assert art["a1-col"]["match_scope"] == "artist_credit"
     assert art["a2-rh"]["resolved_artist_mbid"] == art["a1-rh"]["resolved_artist_mbid"]
 
     # Inspect resolved albums
     alb = {r["local_album_id"]: r for r in pq.read_table(gen_dir / "resolved_albums.parquet").to_pylist()}
+    assert alb["alb1-ir"]["status"] == "verified"
     assert alb["alb1-ir"]["match_scope"] == "exact_release"
     assert alb["alb1-ir"]["canonical_release_mbid"] == "e9b0f69e-ee3d-36ed-8c12-f8ee65f87e45"
+    assert alb["alb1-ir-text"]["status"] == "probable"
     assert alb["alb1-ir-text"]["match_method"] == "artist_and_rg_track_corroborated"
     assert alb["alb1-ir-text"]["resolved_release_group_mbid"] == "6e335887-60ba-38f0-95af-fae7774336bf"
     assert alb["alb2-unk-rh"]["status"] == "missing_source_album"
 
     # Inspect resolved recordings
     rec = {r["local_recording_id"]: r for r in pq.read_table(gen_dir / "resolved_recordings.parquet").to_pylist()}
+    assert rec["r1-15"]["status"] == "verified"
     assert rec["r1-15"]["match_method"] == "mbid_recording_redirect"
+    assert rec["r1-15"]["editorial_redirect_from_mbid"] == "c9999999-0000-0000-0000-000000000001"
+    assert rec["r1-sp"]["status"] == "verified"
     assert rec["r1-sp"]["match_method"] == "spotify_url_crosswalk"
+    assert rec["r1-isrc"]["status"] == "verified"
     assert rec["r1-isrc"]["match_method"] == "isrc_exact"
+    assert rec["r2-15-rem"]["status"] == "probable"
     assert rec["r2-15-rem"]["match_method"] == "canonical_data_unremastered"
     assert rec["r2-15-rem"]["match_scope"] == "canonical_recording"
+    assert rec["r2-15-rem"]["resolved_recording_mbid"] is None
+    assert rec["r2-15-rem"]["canonical_recording_mbid"] == "c0000001-0000-0000-0000-000000000001"
     # Live version MUST NOT silently merge into studio canonical recording!
     assert rec["r2-15-live"]["status"] == "unresolved"
 
     # Inspect missing album multiplicity (never falsely assign played album!)
     trk = {r["local_track_id"]: r for r in pq.read_table(gen_dir / "resolved_tracks.parquet").to_pylist()}
     assert trk["t2-15-rem"]["official_release_group_count"] == 2
-    assert trk["t2-15-rem"]["missing_album_attribution_status"] == "ambiguous_multi_release_group_unassigned"
+    assert trk["t2-15-rem"]["missing_album_attribution_status"] == "ambiguous_or_unverified_release_group_unassigned"
     assert trk["t2-run"]["official_release_group_count"] == 1
-    assert trk["t2-run"]["missing_album_attribution_status"] == "inferred_single_release_group_candidate"
+    assert trk["t2-run"]["missing_album_attribution_status"] == "inferred_single_release_group_hypothesis"
 
     # Inspect evaluation report (aggregate only; no private names leaked!)
     ev = evaluate_enrichment(store, sid, hist_path, res_dir, private_root=private_dir)
     ev_text = json.dumps(ev)
     assert "Synthetic One" not in ev_text
     assert "Radiohead" not in ev_text
-    assert ev["cross_listener_harmonization"]["harmonized_artists"]["shared_by_2plus_listeners"] == 2
-    assert ev["duration_enrichment"]["baseline_unknown_duration_plays"] == 1
-    assert ev["duration_enrichment"]["catalog_estimable_previously_unknown_plays"] == 1
+    assert ev["cross_listener_harmonization"]["harmonized_artists_verified_or_probable"]["shared_by_2plus_listeners"] == 2
+    assert ev["duration_enrichment"]["all_unknown_duration_plays"] == 1
+    assert ev["duration_enrichment"]["catalog_estimable_verified_or_probable_plays"] == 1
     assert ev["enrichment_depth"]["artist_genres_cc_by_nc_sa"]["artists_covered"] >= 2
+    assert ev["masked_identifier_benchmark"]["executed"] is True
 
-    # Export local artwork hints and verify CAA representative + confirmed miss
+    # Export local artwork hints: ONLY verified albums (alb1-ir & alb1-amd; alb1-ir-text is probable -> excluded!)
     hints_path = res_dir / "artwork-hints.json"
     hints_summary = export_artwork_hints(
         store, sid, res_dir, hints_path, history_path=hist_path, private_root=private_dir
     )
-    assert hints_summary["albums_with_local_official_front"] == 2
+    assert hints_summary["albums_with_local_official_front"] == 1
     assert hints_summary["albums_confirmed_no_official_front"] == 1
     hints_data = json.loads(hints_path.read_text(encoding="utf-8"))
+    assert hints_data["version"] == 2
+    assert "alb1-ir-text" not in hints_data["albums"]
     ir_hint = hints_data["albums"]["alb1-ir"]
+    assert ir_hint["resolutionStatus"] == "verified"
     assert ir_hint["caa"]["hasOfficialFront"] is True
+    assert ir_hint["caa"]["approvalVerifiedLocally"] is False
+    assert ir_hint["caa"]["metadataLicenseSpdx"] == "CC-BY-NC-SA-3.0"
     assert ir_hint["caa"]["representativeOfficialReleaseMbid"] == "e9b0f69e-ee3d-36ed-8c12-f8ee65f87e45"
     amd_hint = hints_data["albums"]["alb1-amd"]
     assert amd_hint["caa"]["hasOfficialFront"] is False

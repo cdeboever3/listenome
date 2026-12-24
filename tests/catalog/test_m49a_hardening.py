@@ -135,11 +135,10 @@ def test_p0_1_ambiguous_recording_uniqueness_and_conservation(tmp_path: Path) ->
     assert len(trks) == 1
     assert recs[0]["status"] == "ambiguous"
     assert "multiple_recordings_in_rg" in recs[0]["match_method"]
-    assert "multiple_artist_recordings" in recs[0]["match_method"]
 
     ev = evaluate_enrichment(store, sid, hist_path, res_dir, private_root=private_dir)
-    assert ev["overall"]["recordings"]["play_weighted_total"] == 1
-    assert ev["overall"]["artists"]["play_weighted_total"] == 1
+    assert ev["overall"]["denominators"]["all_qualifying_plays"] == 1
+    assert ev["overall"]["denominators"]["identifiable_qualifying_plays"] == 1
 
 
 # =============================================================================

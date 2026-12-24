@@ -1,8 +1,14 @@
-"""Export local-only artwork resolution hints from DuckDB catalog + resolved albums.
+"""Export local-only artwork resolution hints from DuckDB catalog + verified resolved albums.
 
-Produces `artwork-hints.json` inside `../listenome-private/catalog-resolution/` (mode 0600)
-so `scripts/enrich-artwork.ts` can bypass MusicBrainz API lookups and skip confirmed CAA
-misses locally, drastically reducing external metadata requests during approved batches.
+Safety, provenance, and licensing guarantees:
+- Exports ONLY `status = 'verified'` album matches (strictly excludes `conflicting`, `ambiguous`,
+  `probable`, `unresolved`, and `missing_source_album`).
+- Preserves exact release MBID, release group MBID, resolution status, confidence, match method,
+  snapshot ID, and supplementary CC-BY-NC-SA-3.0 CAA metadata license provenance.
+- Explicitly flags `caaApprovalVerifiedLocally: false` because upstream CAA approval depends on
+  edit closure; online CAA listing approval verification is retained.
+- Tracks `exactReleaseHasOfficialFront` separately so exact verified official releases are never
+  pushed behind other official releases in the fallback order.
 """
 
 from __future__ import annotations
@@ -15,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ARTWORK_HINTS_SCHEMA_VERSION
+from .config import LICENSE_TIERS
 from .duckdb_runtime import DuckDBLimits, open_private_duckdb
 from .generations import load_verified_generation
 from .storage import LocalCatalogStore, atomic_write_json, ensure_not_inside_repo, validate_disjoint_roots
@@ -86,7 +93,8 @@ def export_artwork_hints(
         has_caa = ("ref", "caa_front_covers") in existing
         has_rel_dates = ("ref", "release_first_dates_cc0") in existing
 
-        matched_albums = con.execute(
+        # STRICTLY export verified album matches only (never conflicting, ambiguous, or probable!)
+        verified_albums = con.execute(
             """
             SELECT
                 ralb.local_album_id,
@@ -100,19 +108,31 @@ def export_artwork_hints(
                 ralb.release_status,
                 ralb.match_method,
                 ralb.confidence,
-                ralb.match_scope
+                ralb.match_scope,
+                ralb.status
             FROM ah.resolved_albums ralb
             JOIN ah.resolved_artists ra ON ra.local_artist_id = ralb.local_artist_id
-            WHERE ralb.status = 'matched'
+            WHERE ralb.status = 'verified'
+              AND ralb.conflict_candidate_mbid IS NULL
               AND ralb.resolved_release_group_mbid IS NOT NULL
-              AND ralb.confidence IN ('high', 'medium')
+              AND ralb.confidence = 'high'
             ORDER BY ralb.local_album_id;
             """
         ).fetchall()
 
-        # Fetch local CAA front-cover metadata for all matched release groups!
+        excluded_counts = dict(
+            con.execute(
+                """
+                SELECT status, COUNT(*)
+                FROM ah.resolved_albums
+                WHERE status <> 'verified'
+                GROUP BY status;
+                """
+            ).fetchall()
+        )
+
         rg_caa: dict[int, list[dict[str, Any]]] = {}
-        if has_caa and matched_albums:
+        if has_caa and verified_albums:
             date_join = (
                 "LEFT JOIN ref.release_first_dates_cc0 d ON d.release_id = c.release_id"
                 if has_rel_dates
@@ -128,7 +148,7 @@ def export_artwork_hints(
                 WITH target_rgs AS (
                     SELECT DISTINCT resolved_release_group_id AS rg_id
                     FROM ah.resolved_albums
-                    WHERE status = 'matched' AND resolved_release_group_id IS NOT NULL
+                    WHERE status = 'verified' AND resolved_release_group_id IS NOT NULL
                 )
                 SELECT
                     c.release_group_id,
@@ -172,7 +192,7 @@ def export_artwork_hints(
     with_caa_front = 0
     confirmed_no_caa_front = 0
 
-    for row in matched_albums:
+    for row in verified_albums:
         (
             local_album_id,
             title,
@@ -184,12 +204,18 @@ def export_artwork_hints(
             res_rg_mbid,
             rel_status,
             method,
-            confidence,
+            _confidence,
             match_scope,
+            res_status,
         ) = row
 
         caa_candidates = rg_caa.get(int(res_rg_id), []) if has_caa else []
         rep_rel = next((c["releaseMbid"] for c in caa_candidates if c["isRepresentative"]), None)
+        exact_rel_has_front = bool(
+            res_rel_mbid and any(c["releaseMbid"] == res_rel_mbid for c in caa_candidates)
+        )
+
+        # Preserve full candidate ordering while guaranteeing exact verified official release is retained
         official_rel_mbids: list[str] = []
         seen: set[str] = set()
         for c in caa_candidates:
@@ -200,14 +226,13 @@ def export_artwork_hints(
                 if len(official_rel_mbids) >= 5:
                     break
 
-        has_local_front = len(official_rel_mbids) > 0
+        has_local_front = len(official_rel_mbids) > 0 or exact_rel_has_front
         if has_caa:
             if has_local_front:
                 with_caa_front += 1
             else:
                 confirmed_no_caa_front += 1
 
-        # Map catalog confidence to artwork-enrichment confidence contract
         art_confidence = "canonical-id" if match_scope == "exact_release" else "exact-title-and-credit"
 
         entry: dict[str, Any] = {
@@ -217,6 +242,8 @@ def export_artwork_hints(
                 **({"release": src_alb_mbid} if src_alb_mbid else {}),
                 **({"artistMbid": src_art_mbid} if src_art_mbid else {}),
             },
+            "snapshotId": snapshot_id,
+            "resolutionStatus": res_status,
             "confidence": art_confidence,
             "matchMethod": method,
             "matchScope": match_scope,
@@ -226,8 +253,13 @@ def export_artwork_hints(
         }
         if has_caa:
             entry["caa"] = {
+                "snapshotId": snapshot_id,
                 "checkedAgainstLocalDump": True,
+                "approvalVerifiedLocally": False,
+                "metadataLicenseSpdx": LICENSE_TIERS["supplementary_cc_by_nc_sa"]["spdx"],
+                "metadataLicenseUrl": LICENSE_TIERS["supplementary_cc_by_nc_sa"]["url"],
                 "hasOfficialFront": has_local_front,
+                "exactReleaseHasOfficialFront": exact_rel_has_front,
                 **({"representativeOfficialReleaseMbid": rep_rel} if rep_rel else {}),
                 "officialFrontReleaseMbids": official_rel_mbids,
             }
@@ -240,6 +272,13 @@ def export_artwork_hints(
         "sourceHistorySha256": gen_manifest["source_history_sha256"],
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "caaMetadataIncluded": has_caa,
+        "licensing": {
+            "coreEntityMetadata": LICENSE_TIERS["cc0"]["spdx"],
+            "caaDumpMetadata": LICENSE_TIERS["supplementary_cc_by_nc_sa"]["spdx"] if has_caa else None,
+            "artworkImagesNotice": (
+                "Cover art images are not included and remain copyrighted by their respective rights holders."
+            ),
+        },
         "albums": albums_map,
     }
     out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -250,6 +289,7 @@ def export_artwork_hints(
         "snapshot_id": snapshot_id,
         "output_path": str(out_p),
         "hinted_albums": len(albums_map),
+        "excluded_by_status": excluded_counts,
         "caa_metadata_included": has_caa,
         "albums_with_local_official_front": with_caa_front,
         "albums_confirmed_no_official_front": confirmed_no_caa_front,

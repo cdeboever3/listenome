@@ -331,13 +331,18 @@ test('local catalog hint bypasses MusicBrainz API lookups and fetches CAA direct
     return jpeg()
   }, async () => {}, undefined, {
     identity,
+    snapshotId: 'mb-20261216__canon-20261217',
+    resolutionStatus: 'verified',
     confidence: 'exact-title-and-credit',
     matchMethod: 'artist_and_rg_exact_unique',
     matchScope: 'release_group',
     releaseGroupMbid: group,
     releaseStatus: 'Official',
     caa: {
+      snapshotId: 'mb-20261216__canon-20261217',
       checkedAgainstLocalDump: true,
+      approvalVerifiedLocally: false,
+      metadataLicenseSpdx: 'CC-BY-NC-SA-3.0',
       hasOfficialFront: true,
       representativeOfficialReleaseMbid: official,
       officialFrontReleaseMbids: [official],
@@ -345,25 +350,31 @@ test('local catalog hint bypasses MusicBrainz API lookups and fetches CAA direct
   })
   assert.deepEqual(paths, ['coverartarchive.org/release/' + official, 'coverartarchive.org/local-rep.jpg'])
   assert.equal(result.resolutionSource, 'local-catalog')
+  assert.equal(result.artworkEvidence, 'cover-art-archive-api')
+  assert.equal(result.artworkMetadataLicenseSpdx, 'CC-BY-NC-SA-3.0')
   assert.equal(result.releaseGroupMbid, group)
   assert.equal(result.artworkSelection, 'release-group')
   assert.equal(result.artworkReleaseMbid, official)
   assert.equal(result.artworkStatus, 'available')
 })
 
-test('local catalog hint with confirmed CAA miss performs zero external requests', async () => {
+test('local catalog hint with confirmed CAA miss records snapshot-specific negative evidence with zero network calls', async () => {
   let requests = 0
   const result = await enrichAlbum(identity, async () => {
     requests++
     throw Error('unexpected network call')
   }, noWrite, undefined, {
     identity,
+    snapshotId: 'mb-20261216__canon-20261217',
+    resolutionStatus: 'verified',
     confidence: 'exact-title-and-credit',
     matchMethod: 'artist_and_rg_exact_unique',
     matchScope: 'release_group',
     releaseGroupMbid: group,
     caa: {
+      snapshotId: 'mb-20261216__canon-20261217',
       checkedAgainstLocalDump: true,
+      metadataLicenseSpdx: 'CC-BY-NC-SA-3.0',
       hasOfficialFront: false,
       officialFrontReleaseMbids: [],
     },
@@ -372,9 +383,51 @@ test('local catalog hint with confirmed CAA miss performs zero external requests
   assert.equal(result.matchStatus, 'matched')
   assert.equal(result.resolutionSource, 'local-catalog')
   assert.equal(result.artworkStatus, 'missing')
+  assert.equal(result.artworkEvidence, 'local-caa-dump')
+  assert.equal(result.artworkCatalogSnapshotId, 'mb-20261216__canon-20261217')
+  assert.equal(result.artworkMetadataLicenseSpdx, 'CC-BY-NC-SA-3.0')
 })
 
-test('stale local catalog hint with mismatched identity is ignored', async () => {
+test('local catalog hint preserves representative -> exact official release -> other official releases order', async () => {
+  const rep = '11111111-1111-1111-1111-111111111111'
+  const other1 = '22222222-2222-2222-2222-222222222222'
+  const other2 = '33333333-3333-3333-3333-333333333333'
+  const other3 = '44444444-4444-4444-4444-444444444444'
+  const exactOfficial = release
+  const paths: string[] = []
+  const result = await enrichAlbum({ ...identity, release: exactOfficial }, async url => {
+    paths.push(url.pathname)
+    if (url.pathname === '/release/' + rep) return listing(rep, [])
+    if (url.pathname === '/release/' + exactOfficial) return listing(exactOfficial, [cover('exact-cover')])
+    if (url.pathname === '/exact-cover.jpg') return jpeg()
+    return new Response(null, { status: 404 })
+  }, async () => {}, undefined, {
+    identity: { ...identity, release: exactOfficial },
+    snapshotId: 'mb-20261216__canon-20261217',
+    resolutionStatus: 'verified',
+    confidence: 'canonical-id',
+    matchMethod: 'mbid_release_exact',
+    matchScope: 'exact_release',
+    releaseMbid: exactOfficial,
+    releaseGroupMbid: group,
+    releaseStatus: 'Official',
+    caa: {
+      snapshotId: 'mb-20261216__canon-20261217',
+      checkedAgainstLocalDump: true,
+      hasOfficialFront: true,
+      exactReleaseHasOfficialFront: true,
+      representativeOfficialReleaseMbid: rep,
+      officialFrontReleaseMbids: [rep, other1, other2, other3, exactOfficial],
+    },
+  })
+  // Exact official release MUST be tried right after representative, before other1/other2/other3!
+  assert.deepEqual(paths, ['/release/' + rep, '/release/' + exactOfficial, '/exact-cover.jpg'])
+  assert.equal(result.artworkStatus, 'available')
+  assert.equal(result.artworkReleaseMbid, exactOfficial)
+  assert.equal(result.artworkSelection, 'official-release')
+})
+
+test('stale or non-verified local catalog hint is ignored', async () => {
   const mbPaths: string[] = []
   const result = await enrichAlbum(identity, async url => {
     if (url.hostname === 'musicbrainz.org') {
@@ -385,6 +438,7 @@ test('stale local catalog hint with mismatched identity is ignored', async () =>
     return new Response(null, { status: 404 })
   }, noWrite, undefined, {
     identity: { ...identity, title: 'Different Album' },
+    resolutionStatus: 'verified',
     confidence: 'exact-title-and-credit',
     matchMethod: 'artist_and_rg_exact_unique',
     matchScope: 'release_group',
@@ -392,4 +446,67 @@ test('stale local catalog hint with mismatched identity is ignored', async () =>
   })
   assert.equal(mbPaths[0], '/ws/2/release-group')
   assert.equal(result.resolutionSource, 'musicbrainz-api')
+})
+
+test('newer catalog snapshot invalidates snapshot-specific local-caa-dump negative cache entries', async t => {
+  const { mkdir, mkdtemp, writeFile, rm } = await import('node:fs/promises')
+  const { join, resolve } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const { gzipSync } = await import('node:zlib')
+  const { execFileSync } = await import('node:child_process')
+  const root = await mkdtemp(join(tmpdir(), 'listenome-snap-neg-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const cwd = join(root, 'app')
+  const dir = join(root, 'listenome-private')
+  await mkdir(cwd)
+  await mkdir(join(dir, 'artwork'), { recursive: true })
+  await mkdir(join(dir, 'catalog-resolution'), { recursive: true })
+  await writeFile(join(dir, 'history.listenome.gz'), gzipSync(JSON.stringify({
+    version: 2,
+    listeners: [{ id: 'l1', timeZone: 'UTC' }],
+    accounts: [{ id: 'a1', listenerId: 'l1' }],
+    imports: [{ id: 'import-1', accountId: 'a1' }],
+    artists: [{ id: 'artist', name: identity.artist }],
+    albums: [{ id: 'album', artistId: 'artist', name: identity.title }],
+    tracks: [{ id: 'track', albumId: 'album' }],
+    rows: [[1700000000000, 0, 1000, '', true, 'unknown', ['0:1'], []]],
+  })))
+  // Seed a local-caa-dump miss from snapshot-old
+  await writeFile(join(dir, 'artwork', 'artwork.json'), JSON.stringify({
+    version: 1,
+    albums: {
+      album: {
+        identity,
+        matchStatus: 'matched',
+        artworkStatus: 'missing',
+        artworkEvidence: 'local-caa-dump',
+        artworkCatalogSnapshotId: 'mb-old__canon-old',
+        artworkPolicy: 2,
+        checkedAt: '2026-12-20T00:00:00Z',
+      },
+    },
+  }))
+  const runOffline = (snapshotId: string) => {
+    const hintsPath = join(dir, 'catalog-resolution', 'artwork-hints.json')
+    return writeFile(hintsPath, JSON.stringify({
+      version: 2,
+      snapshotId,
+      albums: {
+        album: {
+          identity,
+          snapshotId,
+          resolutionStatus: 'verified',
+          confidence: 'exact-title-and-credit',
+          matchMethod: 'artist_and_rg_exact_unique',
+          matchScope: 'release_group',
+          releaseGroupMbid: group,
+          caa: { snapshotId, checkedAgainstLocalDump: true, hasOfficialFront: true, officialFrontReleaseMbids: [release] },
+        },
+      },
+    })).then(() => JSON.parse(execFileSync(process.execPath, [resolve('scripts/enrich-artwork.ts')], { cwd, encoding: 'utf8' })))
+  }
+  // Same snapshot -> cached local miss stays ready (planned = 0)
+  assert.equal((await runOffline('mb-old__canon-old')).planned, 0)
+  // Newer snapshot -> stale negative evidence invalidated (planned = 1)!
+  assert.equal((await runOffline('mb-new__canon-new')).planned, 1)
 })

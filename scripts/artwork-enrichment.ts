@@ -9,6 +9,8 @@ const mbid = (value: unknown) => typeof value === 'string' && mbidPattern.test(v
 export type AlbumIdentity = { title: string; artist: string; release?: string; artistMbid?: string }
 export type LocalCatalogHint = {
   identity: AlbumIdentity
+  snapshotId?: string
+  resolutionStatus: 'verified'
   confidence: 'canonical-id' | 'exact-title-and-credit'
   matchMethod: string
   matchScope: 'exact_release' | 'release_group'
@@ -16,8 +18,13 @@ export type LocalCatalogHint = {
   releaseMbid?: string
   releaseStatus?: string | null
   caa?: {
+    snapshotId?: string
     checkedAgainstLocalDump: boolean
+    approvalVerifiedLocally?: boolean
+    metadataLicenseSpdx?: string
+    metadataLicenseUrl?: string
     hasOfficialFront: boolean
+    exactReleaseHasOfficialFront?: boolean
     representativeOfficialReleaseMbid?: string
     officialFrontReleaseMbids: string[]
   }
@@ -28,6 +35,9 @@ export type ArtworkRecord = {
   artworkStatus: 'available' | 'missing' | 'unchecked'
   confidence?: 'canonical-id' | 'exact-title-and-credit'
   resolutionSource?: 'musicbrainz-api' | 'local-catalog'
+  artworkEvidence?: 'cover-art-archive-api' | 'local-caa-dump'
+  artworkCatalogSnapshotId?: string
+  artworkMetadataLicenseSpdx?: string
   reason?: 'missing-identity' | 'no-exact-match' | 'multiple-or-truncated' | 'provider-error'
   releaseGroupMbid?: string
   releaseMbid?: string
@@ -207,6 +217,8 @@ export function cachedRecord(identity: AlbumIdentity, record?: ArtworkRecord) {
 
 export function matchingCatalogHint(identity: AlbumIdentity, hint?: LocalCatalogHint) {
   if (!hint?.identity || !mbid(hint.releaseGroupMbid)) return undefined
+  // Reject any hint that is not explicitly verified (excludes conflicting/ambiguous/probable records).
+  if (hint.resolutionStatus !== 'verified') return undefined
   const prev = hint.identity
   if (identity.title !== prev.title || identity.artist !== prev.artist ||
       identity.release !== prev.release || identity.artistMbid !== prev.artistMbid) return undefined
@@ -310,18 +322,24 @@ async function selectArtwork(record: ArtworkRecord, request: Request, hint?: Loc
     if (listing) return downloadCover(listing, selection, request)
   }
 
-  // When verified local Cover Art Archive dump metadata is available, skip MusicBrainz API
-  // status/browse lookups and avoid querying CAA for groups confirmed to lack official front art.
+  // When verified local Cover Art Archive dump metadata is available:
+  // 1) Representative official release -> 2) Exact verified official release -> 3) Up to 3 other official releases.
+  // Online CAA listing approval verification is always retained.
   if (hint?.caa?.checkedAgainstLocalDump && group && hint.releaseGroupMbid === group) {
-    if (!hint.caa.hasOfficialFront) return undefined
+    if (!hint.caa.hasOfficialFront) return { localMiss: true as const }
     const rep = mbid(hint.caa.representativeOfficialReleaseMbid)
     if (rep) {
       const image = await fromRelease(rep, 'release-group')
       if (image) return image
     }
+    if (release && record.releaseStatus === 'Official' && release !== rep &&
+        (hint.caa.exactReleaseHasOfficialFront !== false)) {
+      const image = await fromRelease(release, 'official-release')
+      if (image) return image
+    }
     const localOfficial = (hint.caa.officialFrontReleaseMbids ?? [])
       .map(mbid)
-      .filter((id): id is string => !!id && id !== rep)
+      .filter((id): id is string => !!id && id !== rep && id !== release)
     for (const id of [...new Set(localOfficial)].slice(0, 3)) {
       const image = await fromRelease(id, 'official-release')
       if (image) return image
@@ -402,15 +420,36 @@ export async function enrichAlbum(
       record.resolutionSource = 'musicbrainz-api'
       record.matchCheckedAt = checkedAt
     }
-    const image = await selectArtwork(record, request, hint)
-    if (!image) return { ...record, artworkStatus: 'missing', artworkPolicy: representativeArtworkPolicy }
+    const result = await selectArtwork(record, request, hint)
+    if (!result || 'localMiss' in result) {
+      const isLocalMiss = !!(result && 'localMiss' in result)
+      return {
+        ...record,
+        artworkStatus: 'missing',
+        artworkPolicy: representativeArtworkPolicy,
+        artworkEvidence: isLocalMiss ? 'local-caa-dump' : 'cover-art-archive-api',
+        ...(isLocalMiss && (hint?.caa?.snapshotId ?? hint?.snapshotId)
+          ? { artworkCatalogSnapshotId: hint?.caa?.snapshotId ?? hint?.snapshotId }
+          : {}),
+        ...(isLocalMiss && hint?.caa?.metadataLicenseSpdx
+          ? { artworkMetadataLicenseSpdx: hint.caa.metadataLicenseSpdx }
+          : {}),
+      }
+    }
     writing = true
-    await store(image.file, image.bytes)
+    await store(result.file, result.bytes)
     return {
-      ...record, artworkStatus: 'available', artworkPolicy: representativeArtworkPolicy,
-      artworkSelection: image.selection, artworkReleaseMbid: image.source, file: image.file,
-      approvedFront: true, thumbnailUrl: image.thumb,
-      attributionUrl: 'https://musicbrainz.org/release/' + image.source + '/cover-art',
+      ...record,
+      artworkStatus: 'available',
+      artworkPolicy: representativeArtworkPolicy,
+      artworkEvidence: 'cover-art-archive-api',
+      ...(hint?.caa?.metadataLicenseSpdx ? { artworkMetadataLicenseSpdx: hint.caa.metadataLicenseSpdx } : {}),
+      artworkSelection: result.selection,
+      artworkReleaseMbid: result.source,
+      file: result.file,
+      approvedFront: true,
+      thumbnailUrl: result.thumb,
+      attributionUrl: 'https://musicbrainz.org/release/' + result.source + '/cover-art',
     }
   } catch (error) {
     if (writing || error instanceof ProviderCooldown) throw error
