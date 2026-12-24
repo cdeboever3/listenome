@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 and M2 are accepted. Archive is implemented through M4.8. Product review is pending.
+M1 through M4.8 are accepted and consolidated on `main` at the annotated `m4.8-complete` checkpoint. M4.9 has yet to start and requires owner direction on scope.
 
 ## M1 — Foundation and design exploration
 
@@ -34,23 +34,24 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - History combines the former Overview and History. Library owns searchable rankings and profiles. On This Day leads with music and keeps inactive years optional.
 - Direct calendar drill-down, temporary inspection, fixed featured selection and contextual Data details replace chart pins and routine diagnostics. Period leaders, normalized and absolute compositions, common-axis rank panels and quantitative heatmap legends are available.
 - Local-only cover interface and synthetic fixtures are implemented. M4.8 adds optional local enrichment. See [architecture](architecture.md#artwork-boundary).
-- Verification uses the [project checks](../README.md#verify), synthetic visual review and the private [benchmark](imports.md#m45-performance-sample). Stop for owner review before M5.
+- Verification uses the [project checks](../README.md#verify), synthetic visual review and the private [benchmark](imports.md#m45-performance-sample).
 
 ## M4.6 — Signature listening history visualization
 
-- [Historical highlights and Peak share](timeline.md) are ready for owner comparison on the six local imports. Review which years feel recognizable, how often labels need inspection and whether the denominator is clear. The recommendation remains provisional.
+- Delivered [Historical highlights and Peak share](timeline.md) for comparison on the six local imports. The comparative design recommendation remains provisional.
 - Quarterly aggregation, adaptive trend windows, searchable displayed artists, the fixed centered stream and exact period leaders are available. The study and benchmark use aggregate diagnostics. Only fictional charts appear in the review document.
 - [Listening eras](product.md#m46--recognizing-a-year-in-music) remains future analysis. No segmentation or M5 work is included.
 
 ## M4.7 — Musical memories and listening insights
 
 - Delivered [single-listener insights](memories.md), a local candidate inspector, an editorial On This Day view and a compact total area beneath Historical highlights.
-- Stop for owner review. Evaluate musical recognition, adjacent dates, quiet periods, private coverage caveats and the usefulness of evidence links across all six imports. Review the default ribbons and Peak share alongside the new volume display.
+- The [local review guide](memories.md#local-review) covers musical recognition, adjacent dates, quiet periods, coverage and evidence links across all six imports.
 
 ## M4.8 — Exploring the archive
 
-- Delivered [full-screen Historical highlights](timeline.md#m48--full-screen-exploration) and [opt-in local artwork](artwork.md). Compare recognition, label density, zoom and search across long and short histories. Review the offline identity and cover counts separately from [album-story eligibility](memories.md#why-album-memories-are-missing).
-- [Five visualization ideas](visual-explorations.md) remain proposals. Stop for product-owner review. No online private batch, sharing, deployment or M5 work is included.
+- Delivered [full-screen Historical highlights](timeline.md#m48--full-screen-exploration), [representative artwork with official-release fallback](artwork.md#representative-cover-selection) and one On This Day disclosure for date coverage and story evidence. Artwork coverage is independent of [album-story eligibility](memories.md#why-album-memories-are-missing).
+- The approved artwork refresh left 41 provider failures eligible for an explicitly authorized retry. The cache held 96 displayable covers at consolidation. See the [refresh evaluation](artwork.md#evaluation-on-the-original-150-albums).
+- [Five visualization ideas](visual-explorations.md) remain proposals. Broader browser and assistive technology verification, sharing and deployment remain future work.
 
 ## M5 — People and discovery
 
