@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { civilKey, DAY_MS } from '../src/analytics/calendar.ts'
 import { listeningInsights, selectedInsight } from '../src/analytics/insights.ts'
 import { listeningIndex } from '../src/analytics/listeningIndex.ts'
-import { insightText } from '../src/app/insightText.ts'
+import { evidenceText, insightText } from '../src/app/insightText.ts'
 import type { CanonicalEvent, History, Query } from '../src/domain/model.ts'
 
 const query: Query = {
@@ -55,17 +55,20 @@ test('Pacific DST, attribution and first records use all dates through today, re
   assert.equal(selectedInsight(listeningInsights(complete, [anchor]).years[0].exact)?.type, 'artist')
 })
 
-test('returns report elapsed days and gaps without claiming absence', () => {
+test('return stories report elapsed days and retain gap counts in the evidence', () => {
   const events = [...plays(offset(-180)), ...plays(anchor, 2)]
   const back = selectedInsight(run(events).years[0].exact)!
   assert.equal(back.type, 'return')
   assert.equal(back.baseline?.startDate, offset(-180))
-  assert.match(insightText(back), /180 days earlier.*incomplete/)
+  assert.equal(insightText(back), 'The previous recorded listen was 180 days earlier.')
+  assert.match(evidenceText(back.baseline!), /179 missing days/)
   assert.equal(selectedInsight(run([...events, ...plays(offset(-179))]).years[0].exact)?.type, 'artist')
   const index = listeningIndex({ ...history(events), coverage: [{
     accountId: 'account', status: 'observed', startMs: Date.parse(offset(-180)), endMs: Date.parse(offset(2)),
   }] }, query, offset(1))
-  assert.doesNotMatch(insightText(selectedInsight(listeningInsights(index, [anchor]).years[0].exact)!), /incomplete/)
+  const covered = selectedInsight(listeningInsights(index, [anchor]).years[0].exact)!
+  assert.equal(insightText(covered), insightText(back))
+  assert.match(evidenceText(covered.baseline!), /full coverage/)
 })
 
 test('broad albums compete with unusual single-track repeats and sustained first listens', () => {

@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import { createHash } from 'node:crypto'
 import type { History } from '../src/domain/model.ts'
+import { artworkImageName } from '../src/data/local-history.ts'
 
 const mbidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const mbid = (value: unknown) => typeof value === 'string' && mbidPattern.test(value) ? value.toLowerCase() : undefined
@@ -13,12 +15,19 @@ export type ArtworkRecord = {
   reason?: 'missing-identity' | 'no-exact-match' | 'multiple-or-truncated' | 'provider-error'
   releaseGroupMbid?: string
   releaseMbid?: string
+  releaseStatus?: string | null
+  matchCheckedAt?: string
+  artworkPolicy?: number
+  artworkSelection?: 'release-group' | 'official-release'
+  artworkReleaseMbid?: string
   attributionUrl?: string
   file?: string
   approvedFront?: boolean
   thumbnailUrl?: string
   checkedAt: string
 }
+
+export const representativeArtworkPolicy = 2
 
 type AlbumActivity = Pick<History, 'albums' | 'artists'> & {
   tracks: readonly Pick<History['tracks'][number], 'id' | 'albumId'>[]
@@ -118,6 +127,10 @@ const normalize = (text: string) => text.normalize('NFC').trim().replace(/\s+/g,
 const phrase = (text: string) => '"' + text.replace(/[\\"]/g, '\\$&') + '"'
 type Credit = { name?: string; artist?: { name?: string; id?: string } }
 type Group = { id?: string; title?: string; score?: number | string; 'artist-credit'?: Credit[] }
+type Release = Group & {
+  status?: string; date?: string; 'release-group'?: { id?: string }
+  'cover-art-archive'?: { front?: boolean }
+}
 
 type Request = ReturnType<typeof artworkFetcher>
 export function hasAlbumIdentity(identity: AlbumIdentity) {
@@ -140,15 +153,12 @@ async function resolveAlbum(identity: AlbumIdentity, request: Request): Promise<
   if (identity.release) {
     // A Last.fm tag can point to the wrong edition or a different artist.
     // Check the public ID without transmitting its local title or credit.
-    const url = new URL('https://musicbrainz.org/ws/2/release/' + identity.release + '?inc=artist-credits&fmt=json')
-    const response = await request(url, 'application/json')
-    if (response.status === 404) {
-      await response.body?.cancel()
-      return { reason: 'no-exact-match' }
+    const release = await releaseDetails(identity.release, request, true)
+    if (!release || !sameRelease(identity, release)) return { reason: 'no-exact-match' }
+    return {
+      matchStatus: 'matched', confidence: 'canonical-id', releaseMbid: identity.release,
+      releaseGroupMbid: mbid(release['release-group']?.id), releaseStatus: release.status ?? null,
     }
-    const release = JSON.parse((await boundedBody(response, 2_000_000)).toString()) as Group
-    if (mbid(release.id) !== identity.release || !sameRelease(identity, release)) return { reason: 'no-exact-match' }
-    return { matchStatus: 'matched', confidence: 'canonical-id', releaseMbid: identity.release }
   }
   if (!hasAlbumIdentity(identity)) {
     return { reason: 'missing-identity' }
@@ -179,7 +189,125 @@ export function cachedRecord(identity: AlbumIdentity, record?: ArtworkRecord) {
       identity.release === previous.release && identity.artistMbid === previous.artistMbid) return record
 }
 
-export const imagePath = /^images\/[a-f0-9-]{36}\.(?:jpg|png|webp)$/
+export function isArtworkPath(file: string) {
+  const filename = file.startsWith('images/') ? file.slice('images/'.length) : ''
+  return artworkImageName.exec(filename)?.[0] === filename
+}
+
+async function optionalJson<T>(url: URL, request: Request): Promise<T | undefined> {
+  const response = await request(url, 'application/json')
+  if (response.status === 404) {
+    await response.body?.cancel()
+    return
+  }
+  return JSON.parse((await boundedBody(response, 2_000_000)).toString()) as T
+}
+
+async function releaseDetails(id: string, request: Request, checkCredit = false) {
+  const includes = checkCredit ? 'artist-credits+release-groups' : 'release-groups'
+  const row = await optionalJson<Release>(new URL(
+    'https://musicbrainz.org/ws/2/release/' + id + '?inc=' + includes + '&fmt=json',
+  ), request)
+  if (row && mbid(row.id) !== id) throw Error('Unexpected MusicBrainz release')
+  return row
+}
+
+type ArchiveImage = {
+  front?: boolean; back?: boolean; approved?: boolean; types?: string[];
+  comment?: string; thumbnails?: Record<string, string>
+}
+
+function frontCover(image: ArchiveImage) {
+  if (image.approved !== true || image.back === true || !image.thumbnails?.['250']) return false
+  const types = image.types?.map(type => type.toLowerCase()) ?? []
+  if (types.some(type => type !== 'front') || (!image.front && !types.includes('front'))) return false
+  // Type tags are the primary signal. Use explicit descriptions of other
+  // objects as an extra guard for mislabeled photos and scans.
+  return !/\b(?:promotional|promo|booklet|liner notes|back cover|disc face|disc label|uncropped|(?:photo|photograph|scan) of (?:the )?(?:cd|disc|vinyl|record|cassette)\b)\b/i
+    .test(image.comment ?? '')
+}
+
+async function archiveListing(resource: 'release-group' | 'release', id: string, request: Request) {
+  const data = await optionalJson<{ release: string; images: ArchiveImage[] }>(
+    new URL('https://coverartarchive.org/' + resource + '/' + id), request,
+  )
+  if (!data) return
+  if (!Array.isArray(data.images) || typeof data.release !== 'string') throw Error('Invalid archive listing')
+  const release = new URL(data.release)
+  const source = release.hostname === 'musicbrainz.org' && release.pathname.startsWith('/release/')
+    ? mbid(release.pathname.slice('/release/'.length)) : undefined
+  if (!source || (resource === 'release' && source !== id)) throw Error('Unexpected archive release')
+  const covers = data.images.filter(frontCover).sort((a, b) => Number(b.front === true) - Number(a.front === true))
+  return { source, covers }
+}
+
+async function officialReleases(group: string, request: Request) {
+  const url = new URL('https://musicbrainz.org/ws/2/release')
+  url.search = new URLSearchParams({ 'release-group': group, status: 'official', limit: '25', fmt: 'json' }).toString()
+  const data = await optionalJson<{ releases: Release[] }>(url, request)
+  if (!data) return []
+  if (!Array.isArray(data.releases)) throw Error('Invalid release browse results')
+  return data.releases.filter(row => mbid(row.id) && row.status === 'Official' && row['cover-art-archive']?.front !== false)
+    .sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.id!.localeCompare(b.id!))
+    .map(row => mbid(row.id)!)
+}
+
+async function downloadCover(
+  listing: NonNullable<Awaited<ReturnType<typeof archiveListing>>>,
+  selection: NonNullable<ArtworkRecord['artworkSelection']>,
+  request: Request,
+) {
+  for (const cover of listing.covers.slice(0, 2)) {
+    const thumb = cover.thumbnails!['250']
+    const image = await request(new URL(thumb), 'image/jpeg,image/png,image/webp')
+    if (image.status === 404) {
+      await image.body?.cancel()
+      continue
+    }
+    const bytes = await boundedBody(image, 2_000_000)
+    const mime = image.headers.get('Content-Type')?.split(';')[0]
+    const extension =
+      mime === 'image/jpeg' && bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])) ? 'jpg' :
+      mime === 'image/png' && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png' :
+      mime === 'image/webp' && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' ? 'webp' : undefined
+    if (!extension) throw Error('Invalid artwork image')
+    const contentId = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+    const file = 'images/' + listing.source + '-' + contentId + '.' + extension
+    return { source: listing.source, selection, thumb, bytes, file }
+  }
+}
+
+async function selectArtwork(record: ArtworkRecord, request: Request) {
+  const { releaseGroupMbid: group, releaseMbid: release } = record
+  if (group) {
+    const representative = await archiveListing('release-group', group, request)
+    if (representative?.covers.length) {
+      const source = representative.source === release
+        ? { status: record.releaseStatus, 'release-group': { id: group } }
+        : await releaseDetails(representative.source, request)
+      if (source?.status === 'Official' && mbid(source['release-group']?.id) === group) {
+        const image = await downloadCover(representative, 'release-group', request)
+        if (image) return image
+      }
+    }
+  }
+
+  async function fromRelease(id: string) {
+    const listing = await archiveListing('release', id, request)
+    if (listing) return downloadCover(listing, 'official-release', request)
+  }
+
+  if (release && record.releaseStatus === 'Official') {
+    const image = await fromRelease(release)
+    if (image) return image
+  }
+  if (!group) return
+  const releases = await officialReleases(group, request)
+  for (const id of [...new Set(releases)].filter(id => id !== release).slice(0, 3)) {
+    const image = await fromRelease(id)
+    if (image) return image
+  }
+}
 
 export async function enrichAlbum(
   identity: AlbumIdentity,
@@ -191,43 +319,31 @@ export async function enrichAlbum(
   let record: ArtworkRecord = { identity, matchStatus: 'unresolved', artworkStatus: 'unchecked', checkedAt }
   let writing = false
   try {
-    const match = previous?.matchStatus === 'matched' ? previous : await resolveAlbum(identity, request)
-    record = { ...record, ...match, identity, artworkStatus: 'unchecked', reason: match.reason, checkedAt }
-    if (record.matchStatus !== 'matched') return record
-    const resource = record.releaseGroupMbid ? 'release-group/' + mbid(record.releaseGroupMbid) : 'release/' + mbid(record.releaseMbid)
-    const response = await request(new URL('https://coverartarchive.org/' + resource), 'application/json')
-    if (response.status === 404) {
-      await response.body?.cancel()
-      return { ...record, artworkStatus: 'missing', reason: undefined }
+    if (previous?.matchStatus === 'matched') {
+      const { confidence, releaseGroupMbid, releaseStatus, matchCheckedAt } = previous
+      // Legacy group-search records used releaseMbid for the image source.
+      const releaseMbid = confidence === 'canonical-id' ? mbid(previous.releaseMbid ?? identity.release) : undefined
+      record = { ...record, matchStatus: 'matched', confidence, releaseMbid, releaseGroupMbid, releaseStatus,
+        matchCheckedAt: matchCheckedAt ?? previous.checkedAt }
+      if (releaseMbid && (releaseStatus === undefined || !releaseGroupMbid)) {
+        const details = await releaseDetails(releaseMbid, request)
+        record.releaseGroupMbid ??= mbid(details?.['release-group']?.id)
+        record.releaseStatus = details?.status ?? null
+      }
+    } else {
+      record = { ...record, ...await resolveAlbum(identity, request) }
+      if (record.matchStatus !== 'matched') return record
+      record.matchCheckedAt = checkedAt
     }
-    const data = JSON.parse((await boundedBody(response, 2_000_000)).toString()) as {
-      release: string; images: { front: boolean; approved: boolean; thumbnails?: Record<string, string> }[]
-    }
-    if (!Array.isArray(data.images) || typeof data.release !== 'string') throw Error('Invalid archive listing')
-    const release = new URL(data.release)
-    const releaseMbid = release.hostname === 'musicbrainz.org' && release.pathname.startsWith('/release/')
-      ? mbid(release.pathname.slice('/release/'.length)) : undefined
-    const thumb = data.images.find(image => image.front === true && image.approved === true && image.thumbnails?.['250'])?.thumbnails?.['250']
-    if (!thumb) return { ...record, artworkStatus: 'missing', reason: undefined }
-    if (!releaseMbid || (!record.releaseGroupMbid && releaseMbid !== record.releaseMbid)) throw Error('Unexpected archive release')
-    const image = await request(new URL(thumb), 'image/jpeg,image/png,image/webp')
-    if (image.status === 404) {
-      await image.body?.cancel()
-      return { ...record, artworkStatus: 'missing', reason: undefined }
-    }
-    const bytes = await boundedBody(image, 2_000_000)
-    const mime = image.headers.get('Content-Type')?.split(';')[0]
-    const extension =
-      mime === 'image/jpeg' && bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])) ? 'jpg' :
-      mime === 'image/png' && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png' :
-      mime === 'image/webp' && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' ? 'webp' : undefined
-    if (!extension) throw Error('Invalid artwork image')
-    const file = 'images/' + releaseMbid + '.' + extension
+    const image = await selectArtwork(record, request)
+    if (!image) return { ...record, artworkStatus: 'missing', artworkPolicy: representativeArtworkPolicy }
     writing = true
-    await store(file, bytes)
+    await store(image.file, image.bytes)
     return {
-      ...record, artworkStatus: 'available', reason: undefined, releaseMbid, file, approvedFront: true, thumbnailUrl: thumb,
-      attributionUrl: 'https://musicbrainz.org/release/' + releaseMbid + '/cover-art',
+      ...record, artworkStatus: 'available', artworkPolicy: representativeArtworkPolicy,
+      artworkSelection: image.selection, artworkReleaseMbid: image.source, file: image.file,
+      approvedFront: true, thumbnailUrl: image.thumb,
+      attributionUrl: 'https://musicbrainz.org/release/' + image.source + '/cover-art',
     }
   } catch (error) {
     if (writing || error instanceof ProviderCooldown) throw error

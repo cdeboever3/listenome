@@ -39,7 +39,8 @@ export function cachedArtwork(manifest: unknown, albums: readonly { id: string }
       typeof entry.file !== 'string' || !entry.file.startsWith('images/')) continue
     const filename = entry.file.slice('images/'.length)
     const image = artworkImageName.exec(filename)
-    if (!image || image[0] !== filename || entry.releaseMbid !== image[1]) continue
+    const source = entry.artworkReleaseMbid ?? entry.releaseMbid
+    if (!image || image[0] !== filename || source !== image[1]) continue
     const attributionUrl = 'https://musicbrainz.org/release/' + image[1] + '/cover-art'
     if (entry.attributionUrl !== attributionUrl) continue
     cache.set(id, {

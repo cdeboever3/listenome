@@ -5,7 +5,8 @@ import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { restore } from '../src/data/snapshot.ts'
 import {
-  artworkFetcher, cachedRecord, enrichAlbum, hasAlbumIdentity, imagePath, priorityAlbums, ProviderCooldown,
+  artworkFetcher, cachedRecord, enrichAlbum, hasAlbumIdentity, isArtworkPath, priorityAlbums, ProviderCooldown,
+  representativeArtworkPolicy,
 } from './artwork-enrichment.ts'
 import type { ArtworkRecord } from './artwork-enrichment.ts'
 import { output } from './files.ts'
@@ -40,7 +41,7 @@ async function loadCache(): Promise<Record<string, ArtworkRecord>> {
 async function ready(record?: ArtworkRecord) {
   if (!record || record.reason === 'provider-error') return false
   if (record.artworkStatus !== 'available') return record.matchStatus !== 'matched' || record.artworkStatus === 'missing'
-  if (!record.file || !imagePath.test(record.file)) return false
+  if (!record.file || !isArtworkPath(record.file)) return false
   return lstat(join(cacheDir, record.file)).then(info => info.isFile() && info.size > 0 && info.size <= 2_000_000, () => false)
 }
 
@@ -48,18 +49,27 @@ async function main() {
   const { values } = parseArgs({ options: {
     online: { type: 'boolean' }, limit: { type: 'string', default: '25' },
     preview: { type: 'boolean' }, refresh: { type: 'boolean' }, help: { type: 'boolean' },
+    'refresh-artwork': { type: 'boolean' },
+    listener: { type: 'string' }, 'release-ids-only': { type: 'boolean' },
   } })
   if (values.help) {
-    console.log('npm run artwork -- [--preview | --online] [--limit 25] [--refresh]')
+    console.log('npm run artwork -- [--preview | --online] [--limit 25] [--listener 1] [--release-ids-only] [--refresh-artwork] [--refresh]')
     return
   }
   const limit = Number(values.limit)
+  const refreshArtwork = values['refresh-artwork']
   if (!/^\d+$/.test(values.limit) || limit < 1 || limit > 1000) throw Error('Choose a limit from 1 to 1000')
   if (values.online && values.preview) throw Error('Choose preview or online')
   if ((values.online || values.preview) && await realpath(output) !== output) throw Error('Use a physical private sibling directory')
 
   const history = restore(JSON.parse(gunzipSync(await readFile(join(output, 'history.listenome.gz'))).toString()))
-  const albums = priorityAlbums(history)
+  const listener = values.listener === undefined ? undefined : history.listeners[Number(values.listener) - 1]
+  if (values.listener !== undefined && (!/^\d+$/.test(values.listener) || !listener)) {
+    throw Error('Choose a listener by its position in the prepared history')
+  }
+  const albums = priorityAlbums(listener
+    ? { ...history, events: history.events.filter(event => event.listenerId === listener.id) }
+    : history)
   const lock = join(cacheDir, '.enrichment.lock')
   if (values.online) {
     await mkdir(cacheDir, { mode: 0o700, recursive: true })
@@ -75,14 +85,21 @@ async function main() {
     for (const album of albums) {
       if (candidates.length >= limit) break
       if (!hasAlbumIdentity(album.identity)) continue
+      if (values['release-ids-only'] && !album.identity.release) continue
       const record = cachedRecord(album.identity, cache[album.id])
+      if (refreshArtwork && record?.matchStatus !== 'matched') continue
+      if (refreshArtwork && record?.artworkPolicy !== representativeArtworkPolicy) {
+        candidates.push(album)
+        continue
+      }
       if (values.refresh || !await ready(record)) candidates.push(album)
     }
 
     if (values.preview) {
       // Let the owner review the exact proposed scope without logging names.
       const identities = candidates.map(({ identity }) => identity)
-      await atomicWrite(join(output, 'artwork-preview.json'), JSON.stringify(identities, null, 2) + '\n')
+      const file = refreshArtwork ? 'artwork-refresh-preview.json' : 'artwork-preview.json'
+      await atomicWrite(join(output, file), JSON.stringify(identities, null, 2) + '\n')
     }
     let errors = 0
     let deferred = false
@@ -103,7 +120,7 @@ async function main() {
           await mkdir(directory, { recursive: true, mode: 0o700 })
           if (await realpath(directory) !== directory) throw Error('Unsafe images directory')
           await atomicWrite(path, bytes)
-        }, values.refresh ? undefined : previous).catch(error => {
+        }, values.refresh && !refreshArtwork ? undefined : previous).catch(error => {
           if (error instanceof ProviderCooldown) return undefined
           throw error
         })
@@ -113,7 +130,16 @@ async function main() {
         }
         if (record.reason === 'provider-error') {
           errors++
-          if (previous && await ready(previous)) continue
+          if (previous && await ready(previous)) {
+            // Keep the current cover and remember metadata learned before the failure.
+            cache[id] = {
+              ...previous,
+              releaseGroupMbid: record.releaseGroupMbid ?? previous.releaseGroupMbid,
+              releaseStatus: record.releaseStatus ?? previous.releaseStatus,
+            }
+            await atomicWrite(manifest, JSON.stringify({ version: 1, albums: cache }) + '\n')
+            continue
+          }
         }
         cache[id] = record
         await atomicWrite(manifest, JSON.stringify({ version: 1, albums: cache }) + '\n')

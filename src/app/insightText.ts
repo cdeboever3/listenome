@@ -30,8 +30,7 @@ export function insightText(insight: Insight) {
         ? 'First recorded listen. Another ' + count(followUp.plays) + ' plays followed over the next ' + followUp.days + ' days.'
         : 'First recorded listen in this history.'
     case 'return':
-      return 'The previous recorded listen was ' + count(insight.elapsedDays!) + ' days earlier.' +
-        (baseline!.observedDays < baseline!.days ? ' Coverage between listens is incomplete.' : '')
+      return 'The previous recorded listen was ' + count(insight.elapsedDays!) + ' days earlier.'
     case 'album':
       if (w.plays === w.total) return 'All ' + count(w.plays) + ' plays came from ' + distinctTracks + ' tracks on this album.'
       if (w.plays === distinctTracks) return 'You explored ' + distinctTracks + ' different tracks from this album.'

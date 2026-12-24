@@ -30,7 +30,7 @@ Shares below are fractions from zero to one. Scores are ordering heuristics with
 | Album | Named release with six distinct tracks, four distinct tracks and 18% share, or two distinct tracks with five plays and at least half the day | 58 plus distinct tracks capped at 18 and 12 times album share |
 | Repeated track | Five plays of a release track with at least 15% share | 49 plus plays capped at 20 and eight times track share |
 
-Returns compare consecutive recorded artist days. Show elapsed time and flag incomplete intervening coverage. A first record cannot establish real discovery. Subsequent plays are retrospective. Release tracks count by canonical ID. Skips or partial events can qualify, so breadth cannot establish order, completion or sessions.
+Returns compare consecutive recorded artist days and show elapsed time. A single **Data details** disclosure lists missing or partial coverage for the chosen date across years and retains coverage for the story evidence windows. First records and follow-up plays describe the available listening history. Release tracks count by canonical ID. Skips or partial events can qualify, so breadth cannot establish order, completion or sessions.
 
 ### Context and recurrence
 

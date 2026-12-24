@@ -17,6 +17,9 @@ endsong*.json
 StreamingHistory*.json
 Streaming_History*.json
 listenome-private/
+/artwork/
+artwork-preview.json
+artwork-refresh-preview.json
 *.listenome.gz
 *.ndjson.gz
 accounts.json

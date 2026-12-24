@@ -340,11 +340,6 @@ button.track:hover {
 
 .calendar-reading { min-height: 24px; }
 
-.duration-limit {
-  margin: -10px 0 18px;
-  font-size: 13px;
-  color: var(--muted);
-}
 @media (max-width: 970px) {
   .app[data-area="library"] .details .spotlight { grid-row: auto; }
 }

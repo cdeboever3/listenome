@@ -7,7 +7,7 @@ import type { History, Query } from '../domain/model.ts'
 import type { ExplorerNavigation } from '../app/explorer.ts'
 import { amount, count, day } from '../app/format.ts'
 import { ArchiveLink } from './PeriodLinks.tsx'
-import { coverageLabel } from './Temporal.tsx'
+import { coverageLabel, DataDetails } from './Quality.tsx'
 import { listeningIndex } from '../analytics/listeningIndex.ts'
 import { listeningInsights, selectedInsight } from '../analytics/insights.ts'
 import { evidenceText, insightText, windowLabel } from '../app/insightText.ts'
@@ -61,13 +61,51 @@ function Recurrence({ insight, nav }: StoryProps) {
           period={{ scale: 'day', key: exampleDate }} focusKey={'recurring:' + exampleDate}
           label={'Open listening diary · ' + day(exampleDate)}>{insight.type === 'seasonal' ? day(exampleDate) : exampleDate.slice(0, 4)}</ArchiveLink>)}
       </div>
-      <details><summary>Data details</summary>
-        <p>Links open one recorded day per matching window. Shares use all recorded plays, including unidentified music.</p>
-        {windows.map(w => <p key={w.startDate}>{evidenceText(w)}</p>)}
-        {insight.baseline && <p>Full history · {evidenceText(insight.baseline)}</p>}
-      </details>
     </div>
   </aside>
+}
+
+type MemoryEntry = ReturnType<typeof memoriesOnDate>[number] & { lead?: Insight; extra?: Insight }
+
+function MemoryDetails({ entries, recurrence }: { entries: MemoryEntry[]; recurrence?: Insight }) {
+  return (
+    <DataDetails>
+      <section>
+        <h4>Coverage for this date</h4>
+        <p>Missing coverage means the history has no evidence for that day. Partial coverage means only part of the day can be verified. First and previous listens refer to the available history.</p>
+        <ul className="coverage-list" aria-label="Coverage by date" tabIndex={0}>
+          {entries.map(({ period, summary }) => (
+            <li key={period.key}>{day(period.key)} · {summary
+              ? coverageLabel(summary.coverage, summary.report.count) : 'Future date'}</li>
+          ))}
+        </ul>
+      </section>
+      <section>
+        <h4>Story evidence</h4>
+        <p>Shares use all recorded plays, including unidentified music.</p>
+        <ul className="coverage-list" aria-label="Evidence by story" tabIndex={0}>
+          {recurrence && <li>
+            <p><strong>Across the years · {recurrence.subject.name}</strong></p>
+            {recurrence.windows.map(w => <p key={w.startDate}>{evidenceText(w)}</p>)}
+            {recurrence.baseline && <p>Full history · {evidenceText(recurrence.baseline)}</p>}
+          </li>}
+          {entries.flatMap(({ period, summary, lead, extra }) => {
+            if (!summary || (!summary.report.count && !extra)) return []
+            const { report } = summary
+            return <li key={period.key}>
+              <p><strong>{day(period.key)}</strong> · {amount(report.observedMs, 'duration')} h measured · {amount(report.estimatedMs, 'duration')} h estimated · {count(report.unknownDurationCount)} plays without duration</p>
+              {[lead, extra].map(item => item && <div key={item.type}>
+                <p>{item.subject.name} · {evidenceText(item.windows[0])}</p>
+                {item.followUp && <p>Following days · {evidenceText(item.followUp)}</p>}
+                {item.baseline && <p>{item.type === 'return' ? 'Since previous play' :
+                  item.type === 'rise' ? 'Preceding period' : 'Full history'} · {evidenceText(item.baseline)}</p>}
+              </div>)}
+            </li>
+          })}
+        </ul>
+      </section>
+    </DataDetails>
+  )
 }
 
 export function OnThisDay({ data, query, date, setDate, nav, now, showQuiet, setQuiet }: {
@@ -97,6 +135,7 @@ export function OnThisDay({ data, query, date, setDate, nav, now, showQuiet, set
   const active = entries.filter(entry => entry.summary?.report.count || entry.extra)
   return (
     <section className="memories" aria-label="Historical listening memories">
+      <MemoryDetails entries={entries} recurrence={recurrence} />
       <div className="memory-picker">
         <h2 aria-live="polite">{memoryDateName(date)} <em>through the years</em></h2>
         <div className="memory-fields">
@@ -127,8 +166,8 @@ export function OnThisDay({ data, query, date, setDate, nav, now, showQuiet, set
       {date === '02-29' && <p className="caption">February 29 comparisons include leap years only.</p>}
       <div className="memory-options">
         <details><summary>How memories are chosen</summary>
-          <p>We look for first recorded plays, returns, albums and repeats on the day. Dated notes show nearby listening, including days that followed. A first play here may come long after you first heard an artist.</p>
-          <p>Stories use qualifying plays under your attribution filter, even in Hours. Gaps can hide earlier or intervening listens. A phase requires at least six listening days and twice the artist’s share across your history. Around this date compares seven-day windows, clipped at the edges.</p>
+          <p>We look for first recorded plays, returns, albums and repeats on the day. Dated notes show nearby listening, including days that followed.</p>
+          <p>Stories use qualifying plays under your attribution filter, even in Hours. A phase requires at least six listening days and twice the artist’s share across your history. Around this date compares seven-day windows, clipped at the edges.</p>
         </details>
         {entries.length > active.length && <label className="quiet-toggle">
           <input type="checkbox" checked={showQuiet} onChange={e => setQuiet(e.target.checked)} />
@@ -157,24 +196,13 @@ export function OnThisDay({ data, query, date, setDate, nav, now, showQuiet, set
                 <p className="day-caption">{memoryDateName(date.slice(5))} · {report?.count ? <>
                   <span className={query.metric === 'count' ? 'chosen-unit' : undefined}>{count(report.count)} {report.count === 1 ? 'play' : 'plays'}</span>
                   {report.count > report.unknownDurationCount && <> · <span className={query.metric === 'duration' ? 'chosen-unit' : undefined}>{amount(report.observedMs + report.estimatedMs, 'duration')} h</span></>}
-                  {!!report.unknownDurationCount && (report.count === report.unknownDurationCount ? ' · Time unavailable' : ' · Some time unavailable')}
+                  {query.metric === 'duration' && report.count === report.unknownDurationCount && ' · Time unavailable'}
                   {!lead && ' · Unidentified listening'}
-                </> : summary ? coverageLabel(summary.coverage, 0) : 'Future date'}</p>
+                </> : summary ? 'No plays recorded' : 'Future date'}</p>
                 <div className="story-flow">
                   {lead && <Story insight={lead} nav={nav} />}
                   {extra && <Story insight={extra} nav={nav} context related={lead?.artist.id === extra.artist.id} />}
                 </div>
-                {report && summary && (!!report.count || extra) && <details>
-                  <summary>Data details</summary>
-                  <p>{day(date)} · {coverageLabel(summary.coverage, report.count)}
-                    {!!report.count && <> · {amount(report.observedMs, 'duration')} h measured · {amount(report.estimatedMs, 'duration')} h estimated · {report.unknownDurationCount} plays without duration</>}
-                  </p>
-                  {[lead, extra].map(item => item && <div key={item.type}>
-                    <p>{item.subject.name} · {evidenceText(item.windows[0])}</p>
-                    {item.followUp && <p>Following days · {evidenceText(item.followUp)}</p>}
-                    {item.baseline && <p>{item.type === 'return' ? 'Since previous play' : item.type === 'rise' ? 'Preceding period' : 'Full history'} · {evidenceText(item.baseline)}</p>}
-                  </div>)}
-                </details>}
               </div>
             </article>
           )

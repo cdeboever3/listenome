@@ -1029,12 +1029,13 @@ dialog button[type='submit'] {
 }
 .quality > div {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 28px;
   padding: 22px 0 0;
 }
 .quality p {
   margin: 6px 0;
+  overflow-wrap: anywhere;
 }
 .directory,
 .directory label {

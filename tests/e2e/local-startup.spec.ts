@@ -121,12 +121,19 @@ test('local startup opens a prepared history and falls back to the demo when nec
     await expect(memories.getByRole('link', { name: 'Fixture Artist' })).toBeVisible()
     await expect(memories.locator('.cover img')).toHaveCount(0)
     await memories.getByLabel('Show years without recorded plays').check()
-    await expect(memories.getByRole('article').filter({ has: page.getByRole('heading', { name: '2020', exact: true }) }))
-      .toContainText('Confirmed inactivity')
-    await expect(memories.getByRole('article').filter({ has: page.getByRole('heading', { name: '2021', exact: true }) }))
-      .toContainText('Missing coverage')
-    await expect(memories.getByRole('article').filter({ has: page.getByRole('heading', { name: '2024', exact: true }) }))
-      .toContainText('Partial coverage')
+    for (const year of ['2020', '2021']) {
+      await expect(memories.getByRole('article').filter({ has: page.getByRole('heading', { name: year, exact: true }) }))
+        .toContainText('No plays recorded')
+    }
+    await expect(memories.getByRole('article').filter({ hasText: /missing coverage|partial coverage|confirmed inactivity/i })).toHaveCount(0)
+    const diagnostics = memories.locator('.quality')
+    await expect(memories.getByText('Data details', { exact: true })).toHaveCount(1)
+    await expect(diagnostics.getByText('Coverage for this date')).toBeHidden()
+    await diagnostics.locator('summary').click()
+    const coverage = diagnostics.getByRole('list', { name: 'Coverage by date' })
+    await expect(coverage.getByText('Jan 1, 2020 · Confirmed inactivity')).toBeVisible()
+    await expect(coverage.getByText('Jan 1, 2021 · Missing coverage')).toBeVisible()
+    await expect(coverage.getByText('Jan 1, 2024 · Partial coverage')).toBeVisible()
 
     await page.getByRole('button', { name: 'Use demo' }).click()
     await expect(page.locator('footer')).toContainText('Fictional listening history')
@@ -136,7 +143,7 @@ test('local startup opens a prepared history and falls back to the demo when nec
     await expect(demo).toBeVisible()
 
     const mbid = '12345678-1234-1234-1234-123456789abc'
-    const filename = mbid + '.png'
+    const filename = mbid + '-0123456789abcdef.png'
     const cache = join(dirname(path), 'artwork')
     await mkdir(join(cache, 'images'), { recursive: true })
     const imagePath = join(cache, 'images', filename)
@@ -153,7 +160,8 @@ test('local startup opens a prepared history and falls back to the demo when nec
           approvedFront: true,
           confidence: 'canonical-id',
           file: 'images/' + filename,
-          releaseMbid: mbid,
+          releaseMbid: 'eee74123-4321-4321-4321-abcd01234567',
+          artworkReleaseMbid: mbid,
           attributionUrl: 'https://musicbrainz.org/release/' + mbid + '/cover-art',
         },
       },

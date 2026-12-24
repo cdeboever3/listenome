@@ -485,7 +485,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
               <p className="empty">{report.total === null
                 ? report.count && metric === 'duration'
                   ? 'No reliable listening time for this period. Select Plays to explore it.'
-                  : 'No coverage for this period.'
+                  : 'Listening unavailable for this period.'
                 : report.artists.length ? 'Choose featured artists to populate this chart.' : 'No identified artists in this view.'}
               </p>
             ) : showChart ? <Timeline {...shared} key={filterKey + membership} />

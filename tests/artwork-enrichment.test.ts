@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { ArtworkRecord } from '../scripts/artwork-enrichment.ts'
 import { artworkFetcher, cachedRecord, enrichAlbum, priorityAlbums, ProviderCooldown } from '../scripts/artwork-enrichment.ts'
 
 const release = 'e95dfc91-ed85-47b3-a870-6844dbdc39fa'
 const group = '75d59708-347a-4129-8e9b-c60cccd61621'
 const identity = { title: 'A "Sonic" Album', artist: 'The Fixture Band' }
 const exact = { id: group, title: identity.title, score: 100, 'artist-credit': [{ artist: { name: identity.artist } }] }
+const releaseRow = { ...exact, id: release, status: 'Official' }
+const jpeg = () => new Response(Buffer.from([255, 216, 255, 217]), { headers: { 'Content-Type': 'image/jpeg' } })
+const cover = (name: string, fields: object = {}) => ({
+  approved: true, front: true, types: ['Front'], thumbnails: { '250': 'https://coverartarchive.org/' + name + '.jpg' },
+  ...fields,
+})
+const listing = (source: string, images: ReturnType<typeof cover>[]) =>
+  Response.json({ release: 'https://musicbrainz.org/release/' + source, images })
 const noWrite = async () => { throw Error('unexpected image write') }
 
 test('ranks unique canonical albums by qualifying event count', () => {
@@ -32,7 +41,7 @@ test('known release bypasses text search and caches the provenance of approved t
   const urls: string[] = []
   const request = async (url: URL) => {
     urls.push(url.href)
-    if (urls.length === 1) return Response.json({ ...exact, id: release })
+    if (urls.length === 1) return Response.json(releaseRow)
     if (urls.length === 2) return Response.json({
       release: 'https://musicbrainz.org/release/' + release,
       images: [
@@ -45,12 +54,14 @@ test('known release bypasses text search and caches the provenance of approved t
   const files: string[] = []
   const confirmed = { ...identity, release }
   const result = await enrichAlbum(confirmed, request, async file => { files.push(file) })
-  assert.deepEqual(urls, ['https://musicbrainz.org/ws/2/release/' + release + '?inc=artist-credits&fmt=json',
+  assert.deepEqual(urls, ['https://musicbrainz.org/ws/2/release/' + release + '?inc=artist-credits+release-groups&fmt=json',
     'https://coverartarchive.org/release/' + release, 'https://coverartarchive.org/approved.jpg'])
   assert.equal(result.confidence, 'canonical-id')
   assert.equal(result.artworkStatus, 'available')
   assert.equal(result.attributionUrl, 'https://musicbrainz.org/release/' + release + '/cover-art')
-  assert.deepEqual(files, ['images/' + release + '.jpg'])
+  assert.equal(files.length, 1)
+  assert.match(files[0], new RegExp('^images/' + release + '-[0-9a-f]{16}\\.jpg$'))
+  assert.equal(result.artworkReleaseMbid, release)
   assert.equal(cachedRecord(confirmed, result), result)
   assert.equal(cachedRecord({ ...confirmed, title: 'Changed' }, result), undefined)
 })
@@ -107,7 +118,7 @@ test('retries rate limiting, waits for retry-after, and rejects unrelated redire
 
 test('transient cover fetch failure preserves the established match', async () => {
   const result = await enrichAlbum({ ...identity, release }, async url => {
-    if (url.hostname === 'musicbrainz.org') return Response.json({ ...exact, id: release })
+    if (url.hostname === 'musicbrainz.org') return Response.json(releaseRow)
     throw Error('provider unavailable')
   }, noWrite)
   assert.equal(result.matchStatus, 'matched')
@@ -150,6 +161,9 @@ test('even a canonical release must agree with the title and artist before reque
 test('artist MBID replaces the credit in a text search and archive provenance reaches the browser', async () => {
   const { cachedArtwork } = await import('../src/data/artwork.ts')
   const result = await enrichAlbum({ ...identity, artistMbid: release }, async url => {
+    if (url.pathname === '/ws/2/release/' + release) {
+      return Response.json({ ...releaseRow, 'release-group': { id: group } })
+    }
     if (url.hostname === 'musicbrainz.org') {
       const query = url.searchParams.get('query')!
       assert.ok(query.includes('arid:' + release) && !query.includes(identity.artist))
@@ -166,6 +180,9 @@ test('artist MBID replaces the credit in a text search and archive provenance re
   const art = cachedArtwork({ version: 1, albums: { fixture: result } }, [{ id: 'fixture' }]).lookup('fixture')
   assert.equal(art?.confidence, 'exact-title-and-credit')
   assert.equal(art?.releaseId, release)
+  assert.equal(result.releaseMbid, undefined)
+  assert.equal(result.artworkReleaseMbid, release)
+  assert.equal(result.releaseGroupMbid, group)
 })
 
 test('offline plan, explicit mock run and repeat use only a private sibling cache', async t => {
@@ -181,25 +198,33 @@ test('offline plan, explicit mock run and repeat use only a private sibling cach
   await mkdir(cwd)
   await mkdir(dir)
   await writeFile(join(dir, 'history.listenome.gz'), gzipSync(JSON.stringify({
-    version: 2, listeners: [{ id: 'private-listener', timeZone: 'UTC' }],
-    accounts: [{ id: 'private-account', listenerId: 'private-listener' }],
-    imports: [{ id: 'import-fiction', accountId: 'private-account' }],
+    version: 2, listeners: [{ id: 'private-listener', timeZone: 'UTC' }, { id: 'another-listener', timeZone: 'UTC' }],
+    accounts: [{ id: 'private-account', listenerId: 'private-listener' }, { id: 'another-account', listenerId: 'another-listener' }],
+    imports: [{ id: 'import-fiction', accountId: 'private-account' }, { id: 'import-another', accountId: 'another-account' }],
     artists: [{ id: 'artist', name: identity.artist }],
-    albums: [{ id: 'album', artistId: 'artist', name: identity.title, identifiers: { musicbrainz: release } }],
-    tracks: [{ id: 'track', albumId: 'album' }],
-    rows: [[1700000000000, 0, 1000, '', true, 'unknown', ['0:1'], []]],
+    albums: [
+      { id: 'album', artistId: 'artist', name: identity.title, identifiers: { musicbrainz: release } },
+      { id: 'text-only', artistId: 'artist', name: 'Text match' },
+      { id: 'another-album', artistId: 'artist', name: 'Another album', identifiers: { musicbrainz: group } },
+    ],
+    tracks: [{ id: 'track', albumId: 'album' }, { id: 'text', albumId: 'text-only' }, { id: 'another', albumId: 'another-album' }],
+    rows: [
+      [1700000000000, 0, 1000, '', true, 'unknown', ['0:1'], []],
+      [1700000001000, 1, 1000, '', true, 'unknown', ['0:2'], []],
+      [1700000002000, 2, 1000, '', true, 'unknown', ['1:1'], []],
+    ],
   })))
   const mock = join(cwd, 'mock.mjs')
   await writeFile(mock, `
     const urls = []
     globalThis.fetch = async url => {
       urls.push(url.href)
-      if (urls.length === 1) return Response.json(${JSON.stringify({ ...exact, id: release })})
+      if (urls.length === 1) return Response.json(${JSON.stringify(releaseRow)})
       return new Response(null, {status: 404})
     }
     process.on('exit', () => {
       const expected = process.argv.includes('--online') && process.env.FIRST === 'yes'
-        ? ['https://musicbrainz.org/ws/2/release/${release}?inc=artist-credits&fmt=json', 'https://coverartarchive.org/release/${release}']
+        ? ['https://musicbrainz.org/ws/2/release/${release}?inc=artist-credits+release-groups&fmt=json', 'https://coverartarchive.org/release/${release}']
         : []
       if (JSON.stringify(urls) !== JSON.stringify(expected)) process.exitCode = 10
     })
@@ -210,13 +235,87 @@ test('offline plan, explicit mock run and repeat use only a private sibling cach
     assert.ok(!stdout.includes(identity.artist) && !stdout.includes(release))
     return JSON.parse(stdout)
   }
-  assert.equal(run([]).planned, 1)
+  const scope = ['--listener', '1', '--release-ids-only']
+  assert.equal(run([]).planned, 3)
+  assert.equal(run(['--listener', '1']).planned, 2)
+  assert.equal(run(scope).planned, 1)
   assert.deepEqual(await readdir(dir), ['history.listenome.gz'])
-  assert.equal(run(['--preview']).planned, 1)
+  assert.equal(run([...scope, '--preview']).planned, 1)
   assert.deepEqual(JSON.parse(await readFile(join(dir, 'artwork-preview.json'), 'utf8')), [{ ...identity, release }])
-  const batch = run(['--online'], true)
+  const batch = run([...scope, '--online'], true)
   assert.equal(batch.coverage.matched, 1)
   assert.equal(batch.artwork.missing, 1)
-  assert.equal(run(['--online']).planned, 0)
-  assert.equal(run(['--refresh']).planned, 1)
+  assert.equal(run([...scope, '--online']).planned, 0)
+  assert.equal(run([...scope, '--refresh']).planned, 1)
+  assert.equal(run([...scope, '--refresh-artwork']).planned, 0)
+  assert.equal(run([...scope, '--refresh-artwork', '--refresh']).planned, 1)
+})
+
+
+test('In Rainbows refresh preserves the promo edition identity and chooses the representative album cover', async () => {
+  const album = { title: 'In Rainbows', artist: 'Radiohead', release }
+  const inRainbowsGroup = '6e335887-60ba-38f0-95af-fae7774336bf'
+  const official = 'e9b0f69e-ee3d-36ed-8c12-f8ee65f87e45'
+  const legacy: ArtworkRecord = {
+    identity: album, matchStatus: 'matched', confidence: 'canonical-id', releaseMbid: release,
+    artworkStatus: 'available', file: 'images/' + release + '.jpg', checkedAt: '2026-12-23T12:00:00Z',
+  }
+  const paths: string[] = []
+  const refreshed = await enrichAlbum(album, async url => {
+    paths.push(url.hostname + url.pathname)
+    assert.equal(url.searchParams.has('query'), false)
+    assert.equal(url.searchParams.get('inc') === 'artist-credits+release-groups', false)
+    if (url.pathname === '/ws/2/release/' + release) {
+      return Response.json({ id: release, status: 'Promotion', 'release-group': { id: inRainbowsGroup } })
+    }
+    if (url.pathname === '/release-group/' + inRainbowsGroup) return listing(official, [
+      cover('promo-disc', { types: ['Front', 'Medium'] }),
+      cover('back', { types: ['Front', 'Back'] }),
+      cover('media-photo', { comment: 'Photograph of the CD' }),
+      cover('cover', { front: true }),
+    ])
+    if (url.pathname === '/ws/2/release/' + official) {
+      return Response.json({ id: official, status: 'Official', 'release-group': { id: inRainbowsGroup } })
+    }
+    assert.equal(url.pathname, '/cover.jpg')
+    return jpeg()
+  }, async () => {}, legacy)
+  assert.deepEqual(paths, [
+    'musicbrainz.org/ws/2/release/' + release, 'coverartarchive.org/release-group/' + inRainbowsGroup,
+    'musicbrainz.org/ws/2/release/' + official, 'coverartarchive.org/cover.jpg',
+  ])
+  assert.equal(refreshed.matchCheckedAt, legacy.checkedAt)
+  assert.equal(refreshed.confidence, legacy.confidence)
+  assert.equal(refreshed.releaseMbid, release)
+  assert.equal(refreshed.releaseGroupMbid, inRainbowsGroup)
+  assert.equal(refreshed.artworkReleaseMbid, official)
+  assert.equal(refreshed.artworkSelection, 'release-group')
+  assert.equal(refreshed.artworkStatus, 'available')
+})
+
+test('a promotional representative and a booklet are skipped in favor of an approved official fallback', async () => {
+  const official = 'd4e08a8b-375d-474d-b960-9aaad7c04d30'
+  const matched: ArtworkRecord = {
+    identity: { ...identity, release }, matchStatus: 'matched', confidence: 'canonical-id',
+    releaseMbid: release, releaseStatus: 'Promotion', releaseGroupMbid: group,
+    artworkStatus: 'unchecked', checkedAt: '2026-12-23T12:00:00Z',
+  }
+  const result = await enrichAlbum(matched.identity, async url => {
+    if (url.pathname === '/release-group/' + group) return listing(release, [cover('group-promo')])
+    if (url.pathname === '/ws/2/release') {
+      assert.equal(url.searchParams.get('status'), 'official')
+      assert.equal(url.searchParams.get('release-group'), group)
+      return Response.json({ releases: [{ id: release, status: 'Promotion' }, { id: official, status: 'Official' }] })
+    }
+    if (url.pathname === '/release/' + official) return listing(official, [
+      cover('booklet', { types: ['Front', 'Booklet'] }),
+      cover('unapproved', { approved: false }),
+      cover('official', { front: false }),
+    ])
+    assert.equal(url.pathname, '/official.jpg')
+    return jpeg()
+  }, async () => {}, matched)
+  assert.equal(result.artworkSelection, 'official-release')
+  assert.equal(result.artworkReleaseMbid, official)
+  assert.equal(result.releaseMbid, release)
 })

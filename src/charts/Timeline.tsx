@@ -300,7 +300,7 @@ function Panels({
             {' '}Other includes remaining and unidentified listening. Empty stacks have no displayed listening.</p>
           <p>{size > 1 ? 'Curves show trends. Bands use centered rolling quantities, shortened at gaps and edges. Inspection shows the recorded period amount and rolling share. A trend can persist through a zero for an individual artist.'
             : fixed && centered ? 'Curves connect period values. Inspect a period for exact amounts.' : 'Values are unsmoothed.'}
-            {' '}Shading marks unavailable totals. Partial periods reflect recorded listening only.</p>
+            {' '}Shading marks unavailable totals.</p>
           {lens && <p>Use + and − to zoom. Drag the chart or use the chevrons to pan. Zoom keeps the full range’s smoothing, artist selection and total scale. A taller view can include more historical leaders. Search highlights an artist, temporarily adding them to displayed listening if needed. Zoom in centers on the highlighted artist’s strongest recorded period in view. Clear the highlight to restore the set. Escape exits.</p>}
           <p>Move left or right by period and up or down by band. Click, tap or press Enter to open an artist profile or the period for Other.</p>
         </ChartHelp>

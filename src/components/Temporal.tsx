@@ -4,7 +4,7 @@ import { adjacentPeriod, civilKey, DAY_MS, parseCivilDate, periodRange } from '.
 import type { CalendarPeriod } from '../analytics/calendar.ts'
 import type { DiaryDetails, DiaryEntry } from '../analytics/report.ts'
 import type { summarizePeriod } from '../analytics/temporal.ts'
-import type { CoverageStatus, Report } from '../domain/report.ts'
+import type { Report } from '../domain/report.ts'
 import type { History, Query } from '../domain/model.ts'
 import type { EntityKind, ExplorerNavigation } from '../app/explorer.ts'
 import { amount, count, day, periodName, unit } from '../app/format.ts'
@@ -12,12 +12,6 @@ import { CalendarGrid, CalendarHelp, VolumeChart } from './Activity.tsx'
 import { ArchiveLink } from './PeriodLinks.tsx'
 
 export type PeriodSummary = ReturnType<typeof summarizePeriod>
-
-export function coverageLabel(coverage: CoverageStatus, plays: number) {
-  if (coverage === 'unknown') return 'Missing coverage'
-  if (coverage === 'partial') return 'Partial coverage'
-  return plays ? 'Observed coverage' : 'Confirmed inactivity'
-}
 
 function ListeningTotals({ summary }: { summary: PeriodSummary }) {
   const { report, coverage, hasTimedListening } = summary
@@ -119,7 +113,7 @@ function FirstObserved({ data, period, discoveries, nav }: {
   return (
     <section className="first-observed">
       <h2>First observed</h2>
-      <p className="caption">First qualifying plays in the available history under this attribution filter. Earlier listening may be missing.</p>
+      <p className="caption">First recorded plays under the current attribution filter.</p>
       <div className="first-observed-lists">
         {lists.map(([kind, label, items]) => {
           const sorted = items.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
