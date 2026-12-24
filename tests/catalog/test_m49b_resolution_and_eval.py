@@ -178,7 +178,7 @@ def test_p1_2_compilation_artist_credit_check_and_exact_release_priority(tmp_pat
         inv,
     )
     atomic_write_json(store.manifest_path(sid, "table_inventory.json"), {"snapshot_id": sid, "tables": inv})
-    build_duckdb_catalog(store, sid, materialize_indexes=False)
+    build_duckdb_catalog(store, sid, materialize_indexes=False, allow_incomplete=True)
 
     private_dir = tmp_path / "private"
     hist_path = private_dir / "history.listenome.gz"
@@ -287,7 +287,7 @@ def test_p1_4_single_partial_playback_cannot_disambiguate_recordings(tmp_path: P
     )
     _write_mb_table(store, sid, "recording_gid_redirect", [], inv)
     atomic_write_json(store.manifest_path(sid, "table_inventory.json"), {"snapshot_id": sid, "tables": inv})
-    build_duckdb_catalog(store, sid, materialize_indexes=False)
+    build_duckdb_catalog(store, sid, materialize_indexes=False, allow_incomplete=True)
 
     private_dir = tmp_path / "private"
     hist_path = private_dir / "history.listenome.gz"
@@ -311,10 +311,10 @@ def test_p1_4_single_partial_playback_cannot_disambiguate_recordings(tmp_path: P
             "rows": [
                 # Single 65s playback -> MUST NOT select 65s recording!
                 [1700000000000, 0, 65000, "", True, "unknown", ["0:1"], []],
-                # Three 290s playbacks (strict majority >= 3) -> CAN disambiguate as probable & flagged used_duration_for_matching!
-                [1700000001000, 1, 290000, "", True, "unknown", ["0:2"], []],
-                [1700000002000, 1, 290000, "", True, "unknown", ["0:3"], []],
-                [1700000003000, 1, 290000, "", True, "unknown", ["0:4"], []],
+                # Three 290s likely-complete playbacks (strict majority >= 3 + full-play evidence) -> CAN disambiguate as probable & flagged used_duration_for_matching!
+                [1700000001000, 1, 290000, "", True, "likely", ["0:2"], []],
+                [1700000002000, 1, 290000, "", True, "likely", ["0:3"], []],
+                [1700000003000, 1, 290000, "", True, "likely", ["0:4"], []],
             ],
         },
     )
@@ -330,9 +330,10 @@ def test_p1_4_single_partial_playback_cannot_disambiguate_recordings(tmp_path: P
     assert rec["r-supported-mode"]["resolved_recording_mbid"] == "d0000001-0000-0000-0000-000000001003"
     assert rec["r-supported-mode"]["used_duration_for_matching"] is True
 
-    # Held-out duration validation must EXCLUDE r-supported-mode because duration was used for matching!
+    # Ungated duration concordance must EXCLUDE r-supported-mode because duration was used for matching!
     ev = evaluate_enrichment(store, sid, hist_path, res_dir, private_root=private_dir, run_masked_benchmark=False)
-    assert ev["duration_enrichment"]["held_out_validation_against_supported_observed_lengths"]["held_out_recordings"] == 0
+    assert ev["duration_enrichment"]["ungated_concordance_against_supported_observed_lengths"]["sample_recordings"] == 0
+    assert ev["duration_enrichment"]["duration_gated_conditional_concordance"]["sample_recordings"] == 1
 
 
 # =============================================================================
@@ -390,7 +391,7 @@ def test_p1_5_p2_4_p2_5_denominators_null_status_and_canonical_separation(tmp_pa
         inv,
     )
     atomic_write_json(store.manifest_path(sid, "table_inventory.json"), {"snapshot_id": sid, "tables": inv})
-    build_duckdb_catalog(store, sid, materialize_indexes=False)
+    build_duckdb_catalog(store, sid, materialize_indexes=False, allow_incomplete=True)
 
     private_dir = tmp_path / "private"
     hist_path = private_dir / "history.listenome.gz"
@@ -511,7 +512,7 @@ def test_p2_4_multi_isrc_canonical_and_p2_5_missing_status_table(tmp_path: Path)
         inv,
     )
     atomic_write_json(store.manifest_path(sid, "table_inventory.json"), {"snapshot_id": sid, "tables": inv})
-    build_duckdb_catalog(store, sid, materialize_indexes=False)
+    build_duckdb_catalog(store, sid, materialize_indexes=False, allow_incomplete=True)
 
     private_dir = tmp_path / "private"
     hist_path = private_dir / "history.listenome.gz"

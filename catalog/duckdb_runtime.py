@@ -13,7 +13,12 @@ from typing import Iterator
 
 import duckdb
 
-from .storage import ensure_not_inside_repo, validate_disjoint_roots
+from .storage import (
+    ensure_not_inside_repo,
+    ensure_safe_contained_path,
+    reject_symlinks_to_boundary,
+    validate_disjoint_roots,
+)
 
 DEFAULT_MEMORY_LIMIT = "4GB"
 DEFAULT_MAX_TEMP_SIZE = "8GB"
@@ -34,6 +39,8 @@ def _sql_str(val: str) -> str:
 
 def cleanup_stale_temp_dirs(root: Path, *, max_age_seconds: float = 0.0) -> int:
     """Remove leftover DuckDB temporary run directories under `<root>/.duckdb-tmp/`."""
+    if root.is_symlink():
+        return 0
     tmp_parent = root / ".duckdb-tmp"
     if not tmp_parent.exists() or tmp_parent.is_symlink():
         return 0
@@ -42,7 +49,7 @@ def cleanup_stale_temp_dirs(root: Path, *, max_age_seconds: float = 0.0) -> int:
     now = time.time()
     removed = 0
     for child in list(tmp_parent.iterdir()):
-        if not child.name.startswith("run-"):
+        if not child.name.startswith("run-") or child.is_symlink():
             continue
         try:
             age = now - child.stat().st_mtime
@@ -66,15 +73,15 @@ def open_private_duckdb(
     """Open an in-memory DuckDB connection with public catalog attached READ_ONLY and
     spill files strictly confined to an owner-only (0700) directory inside `private_root`.
     """
-    validate_disjoint_roots(catalog_root, private_root)
-    ensure_not_inside_repo(private_root)
+    cat_real, priv_real = validate_disjoint_roots(catalog_root, private_root)
+    ensure_not_inside_repo(priv_real)
+    ensure_safe_contained_path(cat_real, catalog_db_path, label="catalog DuckDB file")
 
     cfg = limits or DuckDBLimits()
-    tmp_base = private_root / ".duckdb-tmp"
+    tmp_base = ensure_safe_contained_path(priv_real, priv_real / ".duckdb-tmp", label="private DuckDB temp dir")
     tmp_base.mkdir(parents=True, exist_ok=True)
     os.chmod(tmp_base, 0o700)
-    if tmp_base.is_symlink():
-        raise ValueError(f"Refusing symlinked DuckDB temp base: {tmp_base}")
+    reject_symlinks_to_boundary(tmp_base, priv_real, label="private DuckDB temp dir")
 
     run_tmp = tmp_base / f"run-{uuid.uuid4().hex[:12]}"
     run_tmp.mkdir(mode=0o700, parents=False, exist_ok=False)
@@ -89,7 +96,7 @@ def open_private_duckdb(
         con.execute(f"SET max_temp_directory_size = {_sql_str(cfg.max_temp_directory_size)};")
         if cfg.threads is not None and cfg.threads > 0:
             con.execute(f"SET threads = {int(cfg.threads)};")
-        con.execute(f"ATTACH {_sql_str(str(catalog_db_path))} AS cat (READ_ONLY);")
+        con.execute(f"ATTACH {_sql_str(str(catalog_db_path.resolve()))} AS cat (READ_ONLY);")
         yield con, run_tmp
     finally:
         os.umask(old_umask)
@@ -110,14 +117,21 @@ def open_public_duckdb_builder(
     limits: DuckDBLimits | None = None,
 ) -> Iterator[tuple[duckdb.DuckDBPyConnection, Path]]:
     """Open a temporary DuckDB file inside `catalog_root` with bounded spill directory."""
+    if catalog_root.is_symlink():
+        raise ValueError(f"Catalog root must not be a symlink: {catalog_root}")
+    cat_real = catalog_root.resolve()
+    ensure_not_inside_repo(cat_real)
+    safe_db = ensure_safe_contained_path(cat_real, target_db_path, label="catalog DuckDB target")
+
     cfg = limits or DuckDBLimits()
-    tmp_base = catalog_root / ".duckdb-tmp"
+    tmp_base = ensure_safe_contained_path(cat_real, cat_real / ".duckdb-tmp", label="public DuckDB temp dir")
     tmp_base.mkdir(parents=True, exist_ok=True)
     run_tmp = tmp_base / f"build-{uuid.uuid4().hex[:12]}"
     run_tmp.mkdir(mode=0o700, parents=False, exist_ok=False)
 
-    target_db_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".catalog.", suffix=".duckdb", dir=target_db_path.parent)
+    safe_db.parent.mkdir(parents=True, exist_ok=True)
+    reject_symlinks_to_boundary(safe_db, cat_real, label="catalog DuckDB target")
+    fd, tmp_name = tempfile.mkstemp(prefix=".catalog.", suffix=".duckdb", dir=safe_db.parent)
     os.close(fd)
     tmp_db = Path(tmp_name)
     tmp_db.unlink(missing_ok=True)

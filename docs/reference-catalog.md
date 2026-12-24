@@ -1,0 +1,110 @@
+# Listenome Reference Music Catalog & M4.9C Execution Plan
+
+This document specifies the local-first MusicBrainz reference catalog lifecycle, safety boundaries,
+explicitly deferred capabilities, and the operational runbook for **M4.9C** real-data processing.
+
+---
+
+## 1. Selected Snapshot & Verified Acquisition State
+
+- **Snapshot ID**: `mb-20261216-002810__canon-20261217-080002`
+- **State**: `acquired` (recorded in `manifests/latest-acquired.json`; `manifests/latest.json` is strictly reserved for fully extracted and DuckDB-validated catalogs)
+- **Inclusion profile**: `core: true`, `derived: true`, `caa: true`, `canonical: true`
+- **Public catalog root**: `../listenome-catalog/` (physically disjoint from `../listenome-private/` and outside Git)
+
+| Source Archive | License Tier | Compressed Size | SHA-256 Verified | Schema / Replication Seq |
+| --- | --- | ---: | :---: | --- |
+| `mbdump.tar.bz2` | `cc0` (CC0-1.0) | 7,858,252,559 B (7.32 GiB) | Yes | `SCHEMA_SEQUENCE=31`, `REPLICATION_SEQUENCE=191282` |
+| `mbdump-derived.tar.bz2` | `supplementary_cc_by_nc_sa` (CC-BY-NC-SA-3.0) | 538,114,798 B (0.50 GiB) | Yes | `SCHEMA_SEQUENCE=31`, `REPLICATION_SEQUENCE=191282` |
+| `mbdump-cover-art-archive.tar.bz2` | `supplementary_cc_by_nc_sa` (CC-BY-NC-SA-3.0) | 173,892,516 B (0.16 GiB) | Yes | `SCHEMA_SEQUENCE=31`, `REPLICATION_SEQUENCE=191282` |
+| `musicbrainz-canonical-dump-20261217-080002.tar.zst` | `cc0` (CC0-1.0) | 2,444,061,073 B (2.28 GiB) | Yes | Canonical CSV bundle |
+| **Total** | Separated by prefix & DuckDB schema | **11,014,320,946 B (10.26 GiB)** | **4 / 4** | Compatible |
+
+---
+
+## 2. M4.9C Execution Plan (Deferred Until Review Sign-Off)
+
+Do not execute full extraction or six-history resolution until independent review approves the remediation checkpoint.
+
+### Pre-flight Requirements
+
+- **Disk headroom**: Maintain at least **30 GiB** free disk space throughout every step (`MIN_FREE_DISK_GIB = 30.0`, enforced automatically before download and extraction). Current available space: ~285 GiB.
+  - Expected footprint during M4.9C: ~10.3 GiB compressed snapshots + ~12–18 GiB ZSTD Parquet tables + ~0.5–1.5 GiB `catalog.duckdb` + up to 8 GiB bounded transient DuckDB spill = ~30–38 GiB peak total (~247+ GiB remaining headroom).
+- **Resource caps**: Pass explicit DuckDB limits on every command:
+  - `--memory-limit 4GB` (adjust to `6GB` only if host RAM permits)
+  - `--max-temp-size 8GB` (bounds spill inside `../listenome-catalog/.duckdb-tmp/` for build and owner-only `0700` `../listenome-private/.duckdb-tmp/` for private queries)
+  - `--threads 4` (prevents excessive per-thread hash-table memory amplification)
+- **Private spill hygiene**: Run `python3 -m catalog cleanup-tmp` before and after runs if any previous run terminated abnormally.
+
+### Ordered Execution Steps
+
+1. **Re-verify snapshot archives & headers (read-only, ~10s)**:
+   ```bash
+   python3 -m catalog verify \
+     --snapshot-id mb-20261216-002810__canon-20261217-080002 \
+     --check-headers
+   ```
+2. **Stream verified archives to license-separated ZSTD Parquet (resumable, ~15–35 min)**:
+   ```bash
+   python3 -m catalog extract \
+     --snapshot-id mb-20261216-002810__canon-20261217-080002
+   ```
+   - **Monitoring**: Watch per-table progress lines and verify `df -h /` stays well above 30 GiB free.
+   - **Restart behavior**: Each table is written via atomic temp-file rename and recorded with its `parquet_sha256`, `source_archive_sha256`, and `extraction_schema_version` in `table_inventory.json`. An interrupted run leaves `extraction_complete: false` (`state: extracted_partial`) and re-running the exact same `extract` command safely skips already-verified tables without re-extracting them.
+3. **Build & validate DuckDB catalog (~2–5 min)**:
+   ```bash
+   python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 build-db \
+     --snapshot-id mb-20261216-002810__canon-20261217-080002
+   ```
+   - Verifies `extraction_complete == true`, complete table inventory for `inclusion_profile`, and every Parquet SHA-256 digest.
+   - Computes deterministic `catalog_fingerprint`, stores it in `ref.catalog_info`, `snapshot_manifest.json`, and advances `manifests/latest.json` (`state: validated`) strictly after `CHECKPOINT` + atomic rename succeed.
+4. **Resolve the six local listening histories (atomic generation, ~1–5 min)**:
+   ```bash
+   python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 resolve \
+     --snapshot-id mb-20261216-002810__canon-20261217-080002
+   ```
+   - Writes exclusively into an owner-only (`0700`/`0600`) staging directory under `../listenome-private/catalog-resolution/generations/`.
+   - Verifies strict 1-to-1 entity cardinality and exact analytical conservation before atomically publishing `current-generation.json` bound to `catalog_fingerprint`, `source_history_sha256`, and all Parquet output digests.
+   - Records `peak_rss_mib` and stage timings in `resolution-manifest.json`.
+5. **Run independent evaluation & generate private stratified manual audit sample**:
+   ```bash
+   python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 evaluate \
+     --snapshot-id mb-20261216-002810__canon-20261217-080002
+   ```
+   - Verifies `catalog_fingerprint` and generation output digests before reading.
+   - Outputs strictly aggregate, anonymized metrics to `evaluation-report.json` and writes the private `0600` stratified audit sample (`artists`, `albums`, `recordings`) to `manual-validation-sample.json`.
+6. **Inspect status and storage footprint**:
+   ```bash
+   python3 -m catalog status --snapshot-id mb-20261216-002810__canon-20261217-080002
+   ```
+
+### Actionable Failure Diagnostics
+
+| Failure Symptom | Likely Cause | Recovery Action |
+| --- | --- | --- |
+| `Insufficient free disk space` | Available disk fell below `30.0 GiB` | Free space or remove older unused snapshot directories; never delete active verified archives. |
+| `Out of Memory Error` / `max_temp_directory_size` exceeded | Large join spilled past DuckDB cap | Run `python3 -m catalog cleanup-tmp`, reduce `--threads 2`, or increase `--max-temp-size 12GB` while confirming >= 30 GiB free headroom. |
+| `Missing required SCHEMA_SEQUENCE` or `Unsupported MusicBrainz SCHEMA_SEQUENCE` | Upstream schema changed or archive corrupted | Inspect archive headers via `verify --check-headers`; update `catalog/schema.py` and `SUPPORTED_MB_SCHEMA_SEQUENCES` before extracting. |
+| `Refusing to validate incomplete or partial extraction` | `extract` was interrupted or invoked with `--tables` | Re-run full `python3 -m catalog extract --snapshot-id <id>` (resumes automatically) before `build-db`. |
+| `Catalog fingerprint mismatch` during `evaluate` | Manifest, inventory, or Parquet changed after `resolve` | Re-run `python3 -m catalog resolve --snapshot-id <id>` to publish a fresh generation bound to the current catalog. |
+| `Unsafe symlink ... rejected` | Symlink present in target or ancestor path | Remove the symlink and use physical disjoint paths under `../listenome-catalog/` and `../listenome-private/`. |
+
+---
+
+## 3. Explicitly Disabled or Deferred Functionality
+
+The following capabilities remain intentionally disabled or deferred beyond M4.9C:
+
+1. **S3 synchronization and remote catalog access (`sync-s3`, `build-db --s3-bucket`)**:
+   - Explicitly disabled (`S3_SYNC_ENABLED = False`; CLI and `S3CatalogStore.plan_sync` / `execute_sync` raise clear errors).
+   - **Outstanding findings to address before enabling post-M4.9C**: enforce strict `snapshots/` prefix containment for all manifest-declared archive entries in `plan_sync`, validate IAM least-privilege policies, verify remote manifest integrity, and test against provisioned AWS credentials.
+2. **Live artwork provider requests & direct thumbnail retrieval optimization**:
+   - No live MusicBrainz or Cover Art Archive requests are triggered by M4.9.
+   - `scripts/enrich-artwork.ts` does **not** auto-load `artwork-hints.json` by default (explicit `--catalog-hints <path>` opt-in required), preventing unsafe hints from activating while artwork cache/refresh items remain deferred.
+   - **Outstanding artwork cache/refresh issues documented from audit (`art-check.mjs`)**:
+     - During `--refresh-artwork`, an existing `previous.releaseGroupMbid` takes precedence over an updated `hint.releaseGroupMbid`, causing `hint.releaseGroupMbid === group` to fail and fall back to live MusicBrainz API lookup instead of refreshing from the local hint.
+     - On transient HTTP `503` failures during Cover Art Archive fetch under a local hint, `enrichAlbum` returns `reason: 'provider-error'` without recording the local hint's snapshot/evidence provenance.
+3. **Production canonical identity migration**:
+   - Existing Listenome canonical histories (`history.listenome.gz`), entity IDs, play totals, and M2 duration semantics are preserved completely unchanged.
+4. **Additional databases, distributed infrastructure, user-facing UI features, and M5**:
+   - Deferred to future milestones per `docs/product.md` and `docs/roadmap.md`.

@@ -308,7 +308,7 @@ def _build_fixture_catalog(tmp_path: Path) -> tuple[LocalCatalogStore, str]:
 
     atomic_write_json(store.manifest_path(sid, "table_inventory.json"), {"snapshot_id": sid, "tables": inv_tables})
     store.write_latest_snapshot_id(sid)
-    build_duckdb_catalog(store, sid, materialize_indexes=True)
+    build_duckdb_catalog(store, sid, materialize_indexes=True, allow_incomplete=True)
     return store, sid
 
 

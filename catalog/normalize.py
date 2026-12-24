@@ -120,7 +120,7 @@ def version_qualifiers(title: str | None) -> frozenset[str]:
     """Return distinct musical version qualifiers present in a title (live, remix, acoustic, etc.)."""
     if not title:
         return frozenset()
-    return frozenset(m.group(1).lower().replace(" ", "") for m in DISTINCT_VERSION_RE.finditer(title))
+    return frozenset(_WHITESPACE_RE.sub("", m.group(1).lower()) for m in DISTINCT_VERSION_RE.finditer(title))
 
 
 def script_bucket(text: str | None) -> str:

@@ -1,22 +1,90 @@
-"""Build DuckDB analytical and entity-resolution catalog interfaces over Parquet tables."""
+"""Build DuckDB analytical and entity-resolution catalog interfaces over validated Parquet tables."""
 
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .config import LICENSE_TIERS
+from .download import infer_inclusion_profile
 from .duckdb_runtime import DuckDBLimits, open_public_duckdb_builder
-from .storage import CatalogStore, LocalCatalogStore, atomic_write_json, directory_size_bytes, ensure_safe_subpath
+from .extract import expected_tables_for_profile
+from .storage import (
+    CatalogStore,
+    LocalCatalogStore,
+    S3CatalogStore,
+    atomic_write_json,
+    compute_catalog_fingerprint,
+    directory_size_bytes,
+    ensure_safe_subpath,
+)
 
 
 def _sql_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+def _validate_catalog_inventory_completeness(
+    local_store: LocalCatalogStore,
+    snapshot_id: str,
+    inventory: dict[str, Any],
+    *,
+    allow_incomplete: bool,
+) -> tuple[bool, dict[str, Any] | None]:
+    """Validate that table inventory represents a complete extraction before promoting to `validated`.
+
+    Returns `(is_complete, manifest_data_or_None)`.
+    Raises ValueError if the inventory is incomplete/interrupted/partial and `allow_incomplete=False`.
+    """
+    tables = inventory.get("tables", {})
+    if not tables:
+        raise ValueError(f"No extracted tables registered for snapshot {snapshot_id}")
+
+    manifest_path = local_store.manifest_path(snapshot_id, "snapshot_manifest.json")
+    manifest_data: dict[str, Any] | None = None
+    if manifest_path.is_file():
+        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest_data.get("snapshot_id") != snapshot_id:
+            raise ValueError(f"Snapshot manifest ID mismatch for {snapshot_id}")
+
+    if inventory.get("extraction_complete") is False:
+        if not allow_incomplete:
+            raise ValueError(
+                f"Refusing to validate incomplete or partial extraction for {snapshot_id} "
+                "(extraction_complete=False). Re-run complete `extract` before `build-db`."
+            )
+        return False, manifest_data
+
+    if manifest_data is not None:
+        profile = infer_inclusion_profile(manifest_data)
+        expected_tables = expected_tables_for_profile(profile)
+        missing_tables = sorted(expected_tables - set(tables.keys()))
+        if missing_tables:
+            if not allow_incomplete:
+                raise ValueError(
+                    f"Refusing to validate incomplete catalog {snapshot_id}: missing {len(missing_tables)} "
+                    f"expected table(s) for inclusion_profile={profile} (e.g. {missing_tables[:10]})."
+                )
+            return False, manifest_data
+        if inventory.get("extraction_complete") is not True:
+            if not allow_incomplete:
+                raise ValueError(
+                    f"Refusing to validate catalog {snapshot_id}: table_inventory.json does not certify "
+                    "extraction_complete=True."
+                )
+            return False, manifest_data
+        return True, manifest_data
+
+    # No snapshot_manifest.json present (synthetic/unit-test fixture only)
+    if not allow_incomplete:
+        raise ValueError(
+            f"Refusing to validate catalog {snapshot_id} without a verified snapshot_manifest.json "
+            "and complete extraction inventory."
+        )
+    return False, None
 
 
 def build_duckdb_catalog(
@@ -27,21 +95,39 @@ def build_duckdb_catalog(
     materialize_indexes: bool = True,
     limits: DuckDBLimits | None = None,
     promote_latest: bool = True,
+    allow_incomplete: bool = False,
 ) -> dict[str, Any]:
     """Create or replace catalog.duckdb for a snapshot with license-separated schemas & views.
 
-    Passing an S3CatalogStore as `parquet_store` builds the exact same views pointing to s3:// URIs
-    without any architectural change. Advances `manifests/latest.json` only after DB build succeeds.
+    Validation guarantees:
+    - Refuses remote S3 parquet stores (disabled/deferred for M4.9C).
+    - Refuses incomplete, interrupted, or selective extractions unless `allow_incomplete=True`
+      (reserved for minimal synthetic unit tests).
+    - Computes a verified `catalog_fingerprint` binding source hashes, extraction version,
+      and all registered Parquet SHA-256 digests.
+    - Reserves `state='validated'` and `manifests/latest.json` STRICTLY for complete validated catalogs.
     """
+    if isinstance(parquet_store, S3CatalogStore):
+        raise RuntimeError(
+            "Remote S3 DuckDB catalog construction is disabled and deferred for M4.9C."
+        )
+
     t0 = time.monotonic()
     read_store: CatalogStore = parquet_store or local_store
     inv_path = local_store.manifest_path(snapshot_id, "table_inventory.json")
     inventory = json.loads(inv_path.read_text(encoding="utf-8"))
     if inventory.get("snapshot_id") != snapshot_id:
         raise ValueError(f"Table inventory snapshot mismatch for {snapshot_id}")
-    tables: dict[str, dict[str, Any]] = inventory.get("tables", {})
-    if not tables:
-        raise ValueError(f"No extracted tables registered in {inv_path}")
+
+    is_complete, manifest_data = _validate_catalog_inventory_completeness(
+        local_store, snapshot_id, inventory, allow_incomplete=allow_incomplete
+    )
+    tables: dict[str, dict[str, Any]] = inventory["tables"]
+
+    # Verify every Parquet digest and compute catalog fingerprint BEFORE building DuckDB
+    catalog_fingerprint = compute_catalog_fingerprint(
+        local_store, snapshot_id, verify_parquet_digests=(parquet_store is None)
+    )
 
     db_path = ensure_safe_subpath(local_store.root, Path("duckdb") / snapshot_id / "catalog.duckdb")
 
@@ -86,7 +172,24 @@ def build_duckdb_catalog(
             present[schema_name].add(p_name)
             views_created += 1
 
-        # --- Metadata table ---
+        # --- Metadata & Catalog Fingerprint tables ---
+        con.execute(
+            """
+            CREATE TABLE ref.catalog_info (
+                snapshot_id VARCHAR,
+                catalog_fingerprint VARCHAR,
+                extraction_complete BOOLEAN,
+                built_at_utc VARCHAR
+            );
+            """
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        con.execute(
+            "INSERT INTO ref.catalog_info VALUES (?, ?, ?, ?)",
+            [snapshot_id, catalog_fingerprint, is_complete, now],
+        )
+        materialized_tables.append("ref.catalog_info")
+
         con.execute(
             """
             CREATE TABLE ref.manifest_metadata (
@@ -372,8 +475,6 @@ def build_duckdb_catalog(
             views_created += 1
 
         # --- Cover Art Archive Front Cover Local Metadata View ---
-        # Note: upstream CAA index view derives `approved` from edit closure; edits_pending = 0
-        # alone does not certify approval, so online CAA listing verification is retained.
         if (
             {"cover_art", "cover_art_type", "art_type", "release_group_cover_art"} <= present["mb_caa"]
             and {"release", "release_group", "release_status"} <= present["mb_core"]
@@ -417,35 +518,43 @@ def build_duckdb_catalog(
             )
             views_created += 1
 
-        # --- Materialized Compact Crosswalks & Lookup Indexes (fast entity resolution) ---
+        # --- Deduplicated Materialized External URL Crosswalks (Spotify) ---
+        # Deduplicates (entity_type, entity_id, entity_mbid, spotify_id) pairs so multiple
+        # l_*_url link rows pointing to the same Spotify ID never inflate cardinality.
         if materialize_indexes and {"url", "l_artist_url", "l_recording_url", "l_release_url", "l_release_group_url"} <= present["mb_core"]:
-            print("[duckdb] Materializing verified external URL crosswalks (Spotify)...", flush=True)
+            print("[duckdb] Materializing deduplicated verified external URL crosswalks (Spotify)...", flush=True)
             con.execute(
                 """
                 CREATE TABLE ref.spotify_crosswalks AS
-                SELECT 'artist' AS entity_type, l.entity0 AS entity_id, a.gid AS entity_mbid,
-                       regexp_extract(u.url, 'open\\.spotify\\.com/artist/([A-Za-z0-9]{22})', 1) AS spotify_id,
-                       u.url
-                FROM mb_core.l_artist_url l
-                JOIN mb_core.url u ON u.id = l.entity1
-                JOIN mb_core.artist a ON a.id = l.entity0
-                WHERE u.url LIKE '%open.spotify.com/artist/%'
-                UNION ALL
-                SELECT 'recording' AS entity_type, l.entity0 AS entity_id, r.gid AS entity_mbid,
-                       regexp_extract(u.url, 'open\\.spotify\\.com/track/([A-Za-z0-9]{22})', 1) AS spotify_id,
-                       u.url
-                FROM mb_core.l_recording_url l
-                JOIN mb_core.url u ON u.id = l.entity1
-                JOIN mb_core.recording r ON r.id = l.entity0
-                WHERE u.url LIKE '%open.spotify.com/track/%'
-                UNION ALL
-                SELECT 'release' AS entity_type, l.entity0 AS entity_id, rel.gid AS entity_mbid,
-                       regexp_extract(u.url, 'open\\.spotify\\.com/album/([A-Za-z0-9]{22})', 1) AS spotify_id,
-                       u.url
-                FROM mb_core.l_release_url l
-                JOIN mb_core.url u ON u.id = l.entity1
-                JOIN mb_core.release rel ON rel.id = l.entity0
-                WHERE u.url LIKE '%open.spotify.com/album/%';
+                WITH raw_links AS (
+                    SELECT 'artist' AS entity_type, l.entity0 AS entity_id, a.gid AS entity_mbid,
+                           regexp_extract(u.url, 'open\\.spotify\\.com/artist/([A-Za-z0-9]{22})', 1) AS spotify_id,
+                           u.url
+                    FROM mb_core.l_artist_url l
+                    JOIN mb_core.url u ON u.id = l.entity1
+                    JOIN mb_core.artist a ON a.id = l.entity0
+                    WHERE u.url LIKE '%open.spotify.com/artist/%'
+                    UNION ALL
+                    SELECT 'recording' AS entity_type, l.entity0 AS entity_id, r.gid AS entity_mbid,
+                           regexp_extract(u.url, 'open\\.spotify\\.com/track/([A-Za-z0-9]{22})', 1) AS spotify_id,
+                           u.url
+                    FROM mb_core.l_recording_url l
+                    JOIN mb_core.url u ON u.id = l.entity1
+                    JOIN mb_core.recording r ON r.id = l.entity0
+                    WHERE u.url LIKE '%open.spotify.com/track/%'
+                    UNION ALL
+                    SELECT 'release' AS entity_type, l.entity0 AS entity_id, rel.gid AS entity_mbid,
+                           regexp_extract(u.url, 'open\\.spotify\\.com/album/([A-Za-z0-9]{22})', 1) AS spotify_id,
+                           u.url
+                    FROM mb_core.l_release_url l
+                    JOIN mb_core.url u ON u.id = l.entity1
+                    JOIN mb_core.release rel ON rel.id = l.entity0
+                    WHERE u.url LIKE '%open.spotify.com/album/%'
+                )
+                SELECT entity_type, entity_id, entity_mbid, spotify_id, MIN(url) AS url
+                FROM raw_links
+                WHERE spotify_id IS NOT NULL AND spotify_id <> ''
+                GROUP BY entity_type, entity_id, entity_mbid, spotify_id;
                 """
             )
             materialized_tables.append("ref.spotify_crosswalks")
@@ -454,20 +563,32 @@ def build_duckdb_catalog(
         con.close()
         tmp_db.replace(db_path)
 
-    # Mark snapshot validated and advance manifests/latest.json only after DB build succeeds
-    now = datetime.now(timezone.utc).isoformat()
+    # Mark snapshot validated and advance manifests/latest.json ONLY when complete!
+    final_state = "validated" if is_complete else "validated_partial"
     manifest_path = local_store.manifest_path(snapshot_id, "snapshot_manifest.json")
-    if manifest_path.exists():
-        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        manifest_data["state"] = "validated"
+    if manifest_data is not None and manifest_path.is_file():
+        manifest_data["state"] = final_state
         manifest_data["validated_at_utc"] = now
+        manifest_data["catalog_fingerprint"] = catalog_fingerprint
         atomic_write_json(manifest_path, manifest_data)
-    if promote_latest and parquet_store is None:
-        local_store.write_latest_snapshot_id(snapshot_id, {"validated_at_utc": now})
+        # Recompute fingerprint after state transition so stored fingerprint matches current manifest on disk
+        catalog_fingerprint = compute_catalog_fingerprint(
+            local_store, snapshot_id, verify_parquet_digests=False
+        )
+        manifest_data["catalog_fingerprint"] = catalog_fingerprint
+        atomic_write_json(manifest_path, manifest_data)
+
+    if is_complete and promote_latest and parquet_store is None:
+        local_store.write_latest_snapshot_id(
+            snapshot_id,
+            {"validated_at_utc": now, "catalog_fingerprint": catalog_fingerprint},
+        )
 
     return {
         "snapshot_id": snapshot_id,
-        "state": "validated",
+        "state": final_state,
+        "extraction_complete": is_complete,
+        "catalog_fingerprint": catalog_fingerprint,
         "duckdb_path": str(db_path),
         "duckdb_bytes": directory_size_bytes(db_path),
         "views_created": views_created,

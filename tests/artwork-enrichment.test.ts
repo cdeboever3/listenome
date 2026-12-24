@@ -486,8 +486,11 @@ test('newer catalog snapshot invalidates snapshot-specific local-caa-dump negati
       },
     },
   }))
-  const runOffline = (snapshotId: string) => {
+  const runOffline = (snapshotId: string, passHints = true) => {
     const hintsPath = join(dir, 'catalog-resolution', 'artwork-hints.json')
+    const cliArgs = passHints
+      ? [resolve('scripts/enrich-artwork.ts'), '--catalog-hints', hintsPath]
+      : [resolve('scripts/enrich-artwork.ts')]
     return writeFile(hintsPath, JSON.stringify({
       version: 2,
       snapshotId,
@@ -503,10 +506,14 @@ test('newer catalog snapshot invalidates snapshot-specific local-caa-dump negati
           caa: { snapshotId, checkedAgainstLocalDump: true, hasOfficialFront: true, officialFrontReleaseMbids: [release] },
         },
       },
-    })).then(() => JSON.parse(execFileSync(process.execPath, [resolve('scripts/enrich-artwork.ts')], { cwd, encoding: 'utf8' })))
+    })).then(() => JSON.parse(execFileSync(process.execPath, cliArgs, { cwd, encoding: 'utf8' })))
   }
-  // Same snapshot -> cached local miss stays ready (planned = 0)
-  assert.equal((await runOffline('mb-old__canon-old')).planned, 0)
-  // Newer snapshot -> stale negative evidence invalidated (planned = 1)!
-  assert.equal((await runOffline('mb-new__canon-new')).planned, 1)
+  // Without explicit --catalog-hints, exported hints are NOT auto-loaded!
+  const defaultRun = await runOffline('mb-new__canon-new', false)
+  assert.equal(defaultRun.localCatalog.snapshotId, null)
+  assert.equal(defaultRun.localCatalog.matchedInScope, 0)
+  // Same snapshot with explicit --catalog-hints -> cached local miss stays ready (planned = 0)
+  assert.equal((await runOffline('mb-old__canon-old', true)).planned, 0)
+  // Newer snapshot with explicit --catalog-hints -> stale negative evidence invalidated (planned = 1)!
+  assert.equal((await runOffline('mb-new__canon-new', true)).planned, 1)
 })

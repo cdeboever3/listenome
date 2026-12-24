@@ -1,15 +1,23 @@
 """Local, provider-independent entity resolution against the MusicBrainz reference catalog.
 
 Architecture:
-- Stage separation: candidate generation -> evidence evaluation -> final assignment.
+- Stage separation: candidate generation -> unified evidence evaluation -> final assignment.
 - Explicit states: `verified`, `probable`, `ambiguous`, `conflicting`, `unresolved`
   (plus `missing_source_album` for unnamed placeholder albums without an album MBID).
 - Separate identity layers: exact entity MBID, editorial GID redirect provenance,
   canonical representative MBID (strictly from `mb_canonical`), and non-destructive
   inferred missing-album release-group hypothesis.
-- Contradictory evidence blocks automatic promotion to `verified` or `probable`.
+- Strong-identifier reconciliation: collects ALL applicable strong identifiers (MBID,
+  Spotify crosswalk, ISRC) before assigning verified confidence and abstains (`conflicting`)
+  whenever independently supported identifiers disagree.
+- Conservative artist/credit & version handling: never lets homonym name equality override a
+  contradictory artist identity, keeps solo artists separate from multi-artist collaborations,
+  enforces artist-confidence ceilings on child entities, requires recording AND track version
+  agreement, requires complete canonical-family agreement across competing candidates, and
+  requires >=3 strict-majority full-play observations before duration disambiguation.
 - Enforces strict 1-to-1 entity uniqueness, exact analytical conservation invariants,
-  owner-only private DuckDB spill containment, and atomic digest-bound generations.
+  owner-only private DuckDB spill containment, physical private-root containment, and
+  atomic catalog-fingerprint-bound generations.
 """
 
 from __future__ import annotations
@@ -26,7 +34,6 @@ from typing import Any
 import duckdb
 import pyarrow as pa
 
-from . import RESOLUTION_SCHEMA_VERSION
 from .duckdb_runtime import DuckDBLimits, open_private_duckdb
 from .generations import abort_staging_generation, begin_staging_generation, finalize_generation
 from .normalize import (
@@ -39,7 +46,14 @@ from .normalize import (
     valid_mbid,
     version_qualifiers,
 )
-from .storage import LocalCatalogStore, ensure_not_inside_repo, sha256_file, validate_disjoint_roots
+from .storage import (
+    LocalCatalogStore,
+    compute_catalog_fingerprint,
+    ensure_not_inside_repo,
+    ensure_safe_contained_path,
+    sha256_file,
+    validate_disjoint_roots,
+)
 
 # Secondary release-group types that are NOT primary studio albums/EPs (resolved by name from MB tables)
 _NON_STUDIO_SECONDARY_TYPES = (
@@ -65,22 +79,33 @@ def _load_history_json(history_path: Path) -> dict[str, Any]:
     return json.loads(history_path.read_text(encoding="utf-8"))
 
 
-def _supported_observed_length(durations_ms: list[int]) -> tuple[int, int | None, int | None]:
-    """Compute conservative supported observed length mirroring Listenome M2 policy.
+def _supported_observed_length(
+    observations: list[tuple[int, str]],
+) -> tuple[int, int | None, int | None, bool]:
+    """Compute conservative supported observed length mirroring Listenome M2 `reconcile.ts` policy.
 
-    Requires at least 3 eligible observations in [30s, 1h] and a strict majority (> 50%)
-    for an exact millisecond mode. Never treats a single partial playback as authoritative.
-    Returns (eligible_count, supported_mode_ms_or_None, max_observed_ms_or_None).
+    Requirements:
+    - Excludes plays marked `partial` and durations outside [30s, 1h].
+    - Requires at least 3 observations matching the exact mode itself (`top_cnt >= 3`) AND
+      a strict majority (`top_cnt * 2 > n`), AND mode not contradicted by a longer play
+      (`top_ms >= 0.95 * max_ms`).
+    - `has_full_play_evidence` is True ONLY when at least 3 observations matching the mode
+      carry `completion == 'likely'` (verified full-play evidence). Where reliable full-play
+      evidence is unavailable, ambiguous playback durations cannot establish exact recording identity.
+
+    Returns `(eligible_count, supported_mode_ms_or_None, max_observed_ms_or_None, has_full_play_evidence)`.
     """
-    eligible = [ms for ms in durations_ms if 30_000 <= ms <= 3_600_000]
+    eligible = [(ms, comp) for ms, comp in observations if comp != "partial" and 30_000 <= ms <= 3_600_000]
     if not eligible:
-        return 0, None, None
+        return 0, None, None, False
     n = len(eligible)
-    max_ms = max(eligible)
-    counts = Counter(eligible)
+    max_ms = max(ms for ms, _ in eligible)
+    counts = Counter(ms for ms, _ in eligible)
     top_ms, top_cnt = counts.most_common(1)[0]
-    supported_mode = top_ms if (n >= 3 and top_cnt * 2 > n) else None
-    return n, supported_mode, max_ms
+    if top_cnt >= 3 and top_cnt * 2 > n and top_ms >= 0.95 * max_ms:
+        likely_mode_cnt = sum(1 for ms, comp in eligible if ms == top_ms and comp == "likely")
+        return n, top_ms, max_ms, (likely_mode_cnt >= 3)
+    return n, None, max_ms, False
 
 
 def _qualifier_bucket(title: str, folded: str, unrem: str, vquals: frozenset[str]) -> str:
@@ -118,7 +143,7 @@ def _extract_source_tables(history: dict[str, Any]) -> tuple[dict[str, pa.Table]
     track_obs_ms_total: Counter[str] = Counter()
     track_est_ms_total: Counter[str] = Counter()
     track_unk_dur_plays: Counter[str] = Counter()
-    rec_obs_durations: dict[str, list[int]] = defaultdict(list)
+    rec_obs_durations: dict[str, list[tuple[int, str]]] = defaultdict(list)
     artist_owner_fallback: dict[str, str] = {}
     track_providers: dict[str, set[str]] = defaultdict(set)
     artist_providers: dict[str, set[str]] = defaultdict(set)
@@ -208,13 +233,11 @@ def _extract_source_tables(history: dict[str, Any]) -> tuple[dict[str, pa.Table]
         else:
             ms_int = int(ms)
             track_obs_ms_total[tid] += ms_int
-            # Exclude plays explicitly marked partial when collecting length support
-            if completion != "partial":
-                rec_obs_durations[rid].append(ms_int)
+            rec_obs_durations[rid].append((ms_int, str(completion or "unknown")))
 
     # Conservative supported duration summary per recording
-    rec_dur_summary: dict[str, tuple[int, int | None, int | None]] = {
-        rid: _supported_observed_length(durs) for rid, durs in rec_obs_durations.items()
+    rec_dur_summary: dict[str, tuple[int, int | None, int | None, bool]] = {
+        rid: _supported_observed_length(obs) for rid, obs in rec_obs_durations.items()
     }
 
     # Build artists table
@@ -285,7 +308,7 @@ def _extract_source_tables(history: dict[str, Any]) -> tuple[dict[str, pa.Table]
         unrem = strip_benign_remaster_suffix(title)
         vquals = version_qualifiers(title)
         a_name = a_info.get("artist_name", "")
-        n_obs, supported_ms, max_ms = rec_dur_summary.get(r["id"], (0, None, None))
+        n_obs, supported_ms, max_ms, has_full_play = rec_dur_summary.get(r["id"], (0, None, None, False))
         linked_albums = rec_to_albums.get(r["id"], [])
         named_albums = [aid for aid in linked_albums if not album_map.get(aid, {}).get("is_placeholder", True)]
         primary_album_id = (
@@ -319,6 +342,7 @@ def _extract_source_tables(history: dict[str, Any]) -> tuple[dict[str, pa.Table]
                 "observed_dur_count": n_obs,
                 "supported_observed_length_ms": supported_ms,
                 "observed_max_ms": max_ms,
+                "has_full_play_evidence": has_full_play,
                 "qualifying_plays": rec_plays[r["id"]],
             }
         )
@@ -406,6 +430,7 @@ def _extract_source_tables(history: dict[str, Any]) -> tuple[dict[str, pa.Table]
         ("observed_dur_count", pa.int32()),
         ("supported_observed_length_ms", pa.int64()),
         ("observed_max_ms", pa.int64()),
+        ("has_full_play_evidence", pa.bool_()),
         ("qualifying_plays", pa.int64()),
     ])
     track_schema = pa.schema([
@@ -472,17 +497,24 @@ def _sql_fold(col: str) -> str:
 
 
 def _sql_version_qualifiers(col: str) -> str:
-    """Extract sorted pipe-delimited distinct musical version qualifiers in SQL."""
+    """Extract sorted pipe-delimited distinct musical version qualifiers in SQL.
+
+    Strips internal whitespace (e.g. 'radio edit' -> 'radioedit', 'a cappella' -> 'acappella')
+    to match Python `normalize.version_qualifiers()` identically.
+    """
     return (
-        f"array_to_string(list_sort(list_distinct("
+        f"array_to_string(list_sort(list_distinct(list_transform("
         f"regexp_extract_all(lower(COALESCE({col}, '')), "
-        f"'\\b(live|remix|acoustic|unplugged|demo|instrumental|karaoke|a\\s*cappella|acapella|radio\\s+edit|dub|extended\\s+mix|club\\s+mix|reprise|commentary)\\b')"
-        f")), '|')"
+        f"'\\b(live|remix|acoustic|unplugged|demo|instrumental|karaoke|a\\s*cappella|acapella|radio\\s+edit|dub|extended\\s+mix|club\\s+mix|reprise|commentary)\\b'), "
+        f"lambda x: regexp_replace(x, '\\s+', '', 'g')"
+        f"))), '|')"
     )
 
 
 def _copy_table_to_parquet(con: duckdb.DuckDBPyConnection, sql_table: str, dest: Path) -> int:
     """Stream DuckDB table directly to ZSTD Parquet without materializing in Python memory."""
+    if dest.is_symlink() or dest.parent.is_symlink():
+        raise ValueError(f"Refusing symlinked Parquet output destination: {dest}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     quoted = str(dest).replace("'", "''")
     con.execute(f"COPY (SELECT * FROM {sql_table}) TO '{quoted}' (FORMAT PARQUET, COMPRESSION ZSTD);")
@@ -560,7 +592,7 @@ def _run_resolution_pipeline(
     src_tables: dict[str, pa.Table],
     source_totals: dict[str, int],
 ) -> tuple[dict[str, float], dict[str, Any]]:
-    """Execute staged candidate generation -> evidence evaluation -> assignment inside `work`."""
+    """Execute staged candidate generation -> unified evidence evaluation -> assignment inside `work`."""
     con.execute("ATTACH ':memory:' AS work;")
     con.execute("USE cat;")
 
@@ -606,7 +638,7 @@ def _run_resolution_pipeline(
 
     # =========================================================================
     # STAGE 1: ARTIST RESOLUTION
-    # Candidate generation -> Evidence evaluation -> Final assignment
+    # Unified strong-identifier evaluation (MBID + Spotify crosswalk + homonym entity cross-check)
     # =========================================================================
     t_art = time.monotonic()
     alias_check_sql = (
@@ -621,9 +653,68 @@ def _run_resolution_pipeline(
         else ""
     )
 
-    # 1a. Evaluate direct artist MBID (exact & editorial GID redirect) WITH name/alias agreement!
+    # 1a. Evaluate direct artist MBID (exact & editorial GID redirect) WITH name/alias check
+    # AND homonym cross-check against title-consistent child album/recording MBIDs!
     con.execute(
         f"""
+        CREATE TABLE work.artist_child_homonym_mbids AS
+        WITH child_rel AS (
+            SELECT
+                alb.local_artist_id,
+                sa.artist_folded,
+                acn.artist AS child_artist_id,
+                a.gid AS child_artist_mbid,
+                a.name AS child_artist_name
+            FROM work.src_albums alb
+            JOIN work.src_artists sa ON sa.local_artist_id = alb.local_artist_id
+            LEFT JOIN mb_core.release rel_dir ON alb.source_album_mbid = rel_dir.gid
+            LEFT JOIN mb_core.release_gid_redirect rgr ON rel_dir.id IS NULL AND alb.source_album_mbid = rgr.gid
+            LEFT JOIN mb_core.release rel_red ON rel_red.id = rgr.new_id
+            JOIN mb_core.release_group rg ON rg.id = COALESCE(rel_dir.release_group, rel_red.release_group)
+            JOIN mb_core.artist_credit ac ON ac.id = COALESCE(rel_dir.artist_credit, rel_red.artist_credit)
+            JOIN mb_core.artist_credit_name acn ON acn.artist_credit = ac.id
+            JOIN mb_core.artist a ON a.id = acn.artist
+            WHERE alb.source_album_mbid IS NOT NULL
+              AND (rel_dir.id IS NOT NULL OR rel_red.id IS NOT NULL)
+              AND NOT alb.is_placeholder
+              AND (
+                  alb.album_folded = {_sql_fold('COALESCE(rel_dir.name, rel_red.name)')}
+                  OR alb.album_folded = {_sql_fold('rg.name')}
+              )
+              AND sa.artist_folded <> ''
+              AND sa.artist_folded = {_sql_fold('ac.name')}
+        ),
+        child_rec AS (
+            SELECT
+                sr.local_artist_id,
+                sa.artist_folded,
+                acn.artist AS child_artist_id,
+                a.gid AS child_artist_mbid,
+                a.name AS child_artist_name
+            FROM work.src_recordings sr
+            JOIN work.src_artists sa ON sa.local_artist_id = sr.local_artist_id
+            LEFT JOIN mb_core.recording r_dir ON sr.source_recording_mbid = r_dir.gid
+            LEFT JOIN mb_core.recording_gid_redirect rgr ON r_dir.id IS NULL AND sr.source_recording_mbid = rgr.gid
+            LEFT JOIN mb_core.recording r_red ON r_red.id = rgr.new_id
+            JOIN mb_core.artist_credit ac ON ac.id = COALESCE(r_dir.artist_credit, r_red.artist_credit)
+            JOIN mb_core.artist_credit_name acn ON acn.artist_credit = ac.id
+            JOIN mb_core.artist a ON a.id = acn.artist
+            WHERE sr.source_recording_mbid IS NOT NULL
+              AND (r_dir.id IS NOT NULL OR r_red.id IS NOT NULL)
+              AND (
+                  sr.recording_folded = {_sql_fold('COALESCE(r_dir.name, r_red.name)')}
+                  OR (
+                      sr.recording_unremastered_folded <> ''
+                      AND sr.recording_unremastered_folded = {_sql_fold('COALESCE(r_dir.name, r_red.name)')}
+                  )
+              )
+              AND sr.version_qualifiers = {_sql_version_qualifiers('COALESCE(r_dir.name, r_red.name)')}
+              AND sa.artist_folded <> ''
+              AND sa.artist_folded = {_sql_fold('ac.name')}
+        )
+        SELECT DISTINCT local_artist_id, child_artist_id, child_artist_mbid, child_artist_name
+        FROM (SELECT * FROM child_rel UNION ALL SELECT * FROM child_rec);
+
         CREATE TABLE work.artist_mbid_eval AS
         SELECT
             sa.local_artist_id,
@@ -640,33 +731,23 @@ def _run_resolution_pipeline(
                 OR sa.artist_folded = {_sql_fold('COALESCE(a_dir.name, a_red.name)')}
                 OR sa.artist_folded = {_sql_fold('COALESCE(a_dir.sort_name, a_red.sort_name)')}
                 {alias_check_sql}
-            ) AS name_agrees
+            ) AS name_agrees,
+            EXISTS (
+                SELECT 1
+                FROM work.artist_child_homonym_mbids ch
+                WHERE ch.local_artist_id = sa.local_artist_id
+                  AND ch.child_artist_id <> COALESCE(a_dir.id, a_red.id)
+            ) AS homonym_child_conflict
         FROM work.src_artists sa
         LEFT JOIN mb_core.artist a_dir ON sa.source_artist_mbid = a_dir.gid
         LEFT JOIN mb_core.artist_gid_redirect agr ON a_dir.id IS NULL AND sa.source_artist_mbid = agr.gid
         LEFT JOIN mb_core.artist a_red ON a_red.id = agr.new_id
         WHERE a_dir.id IS NOT NULL OR a_red.id IS NOT NULL;
-
-        CREATE TABLE work.artist_direct_verified AS
-        SELECT
-            local_artist_id, artist_id, artist_mbid, editorial_redirect_from_mbid,
-            mb_artist_name, raw_method AS match_method, 'verified' AS status,
-            'high' AS confidence, 'exact_artist' AS match_scope, 'mbid_name_verified' AS evidence_note
-        FROM work.artist_mbid_eval
-        WHERE name_agrees;
-
-        CREATE TABLE work.artist_direct_conflict AS
-        SELECT
-            local_artist_id,
-            artist_mbid AS conflict_candidate_mbid,
-            mb_artist_name AS conflict_candidate_name,
-            'artist_mbid_name_conflict' AS conflict_reason
-        FROM work.artist_mbid_eval
-        WHERE NOT name_agrees;
         """
     )
 
-    # 1b. Provider crosswalk (Spotify artist ID or single-artist Spotify track crosswalk) WITH name/alias check!
+    # 1b. Provider crosswalk (Spotify artist ID or title/version-consistent single-artist Spotify track crosswalk)
+    # Evaluated INDEPENDENTLY of artist_mbid_eval so conflicting MBID vs Spotify ID is caught!
     if has_spotify_xwalk:
         alias_xwalk_sql = (
             f"""
@@ -688,12 +769,12 @@ def _run_resolution_pipeline(
                     a.gid AS artist_mbid,
                     a.name AS mb_artist_name,
                     a.sort_name AS mb_sort_name,
-                    'spotify_artist_crosswalk' AS method_kind
+                    'spotify_artist_crosswalk' AS method_kind,
+                    TRUE AS track_meta_ok
                 FROM work.src_artists sa
                 JOIN ref.spotify_crosswalks sx
                     ON sx.entity_type = 'artist' AND sa.source_artist_spotify_id = sx.spotify_id
                 JOIN mb_core.artist a ON a.id = sx.entity_id
-                WHERE sa.local_artist_id NOT IN (SELECT local_artist_id FROM work.artist_mbid_eval)
                 UNION ALL
                 SELECT DISTINCT
                     sr.local_artist_id,
@@ -701,7 +782,17 @@ def _run_resolution_pipeline(
                     a.gid AS artist_mbid,
                     a.name AS mb_artist_name,
                     a.sort_name AS mb_sort_name,
-                    'spotify_track_artist_crosswalk' AS method_kind
+                    'spotify_track_artist_crosswalk' AS method_kind,
+                    (
+                        (
+                            sr.recording_folded = {_sql_fold('rec.name')}
+                            OR (
+                                sr.recording_unremastered_folded <> ''
+                                AND sr.recording_unremastered_folded = {_sql_fold('rec.name')}
+                            )
+                        )
+                        AND sr.version_qualifiers = {_sql_version_qualifiers('rec.name')}
+                    ) AS track_meta_ok
                 FROM work.src_recordings sr
                 JOIN ref.spotify_crosswalks sx
                     ON sx.entity_type = 'recording' AND sr.source_spotify_track_id = sx.spotify_id
@@ -709,7 +800,6 @@ def _run_resolution_pipeline(
                 JOIN mb_core.artist_credit ac ON ac.id = rec.artist_credit AND ac.artist_count = 1
                 JOIN mb_core.artist_credit_name acn ON acn.artist_credit = ac.id
                 JOIN mb_core.artist a ON a.id = acn.artist
-                WHERE sr.local_artist_id NOT IN (SELECT local_artist_id FROM work.artist_mbid_eval)
             )
             SELECT
                 r.local_artist_id,
@@ -717,6 +807,7 @@ def _run_resolution_pipeline(
                 r.artist_mbid,
                 r.mb_artist_name,
                 r.method_kind,
+                r.track_meta_ok,
                 (
                     sa.artist_folded = {_sql_fold('r.mb_artist_name')}
                     OR sa.artist_folded = {_sql_fold('r.mb_sort_name')}
@@ -725,70 +816,146 @@ def _run_resolution_pipeline(
             FROM raw_x r
             JOIN work.src_artists sa ON sa.local_artist_id = r.local_artist_id
             JOIN mb_core.artist a ON a.id = r.artist_id;
-
-            CREATE TABLE work.artist_xwalk_verified AS
-            WITH grouped AS (
-                SELECT
-                    local_artist_id,
-                    COUNT(DISTINCT artist_id) AS total_cnt,
-                    COUNT(DISTINCT CASE WHEN name_agrees THEN artist_id END) AS agreed_cnt,
-                    ANY_VALUE(artist_id) FILTER (WHERE name_agrees) AS artist_id,
-                    ANY_VALUE(artist_mbid) FILTER (WHERE name_agrees) AS artist_mbid,
-                    ANY_VALUE(mb_artist_name) FILTER (WHERE name_agrees) AS mb_artist_name,
-                    MIN(method_kind) FILTER (WHERE name_agrees) AS match_method
-                FROM work.artist_xwalk_eval
-                GROUP BY local_artist_id
-            )
-            SELECT local_artist_id, artist_id, artist_mbid, CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid,
-                   mb_artist_name, match_method, 'verified' AS status, 'high' AS confidence,
-                   'exact_artist' AS match_scope, 'crosswalk_name_verified' AS evidence_note
-            FROM grouped
-            WHERE total_cnt = 1 AND agreed_cnt = 1;
-
-            CREATE TABLE work.artist_xwalk_conflict AS
-            SELECT
-                local_artist_id,
-                MIN(artist_mbid) AS conflict_candidate_mbid,
-                MIN(mb_artist_name) AS conflict_candidate_name,
-                'spotify_crosswalk_artist_conflict' AS conflict_reason
-            FROM work.artist_xwalk_eval
-            WHERE local_artist_id NOT IN (SELECT local_artist_id FROM work.artist_xwalk_verified)
-              AND NOT name_agrees
-            GROUP BY local_artist_id;
             """
         )
     else:
         con.execute(
             """
-            CREATE TABLE work.artist_xwalk_verified (
+            CREATE TABLE work.artist_xwalk_eval (
                 local_artist_id VARCHAR, artist_id INTEGER, artist_mbid VARCHAR,
-                editorial_redirect_from_mbid VARCHAR, mb_artist_name VARCHAR,
-                match_method VARCHAR, status VARCHAR, confidence VARCHAR,
-                match_scope VARCHAR, evidence_note VARCHAR
-            );
-            CREATE TABLE work.artist_xwalk_conflict (
-                local_artist_id VARCHAR, conflict_candidate_mbid VARCHAR,
-                conflict_candidate_name VARCHAR, conflict_reason VARCHAR
+                mb_artist_name VARCHAR, method_kind VARCHAR, track_meta_ok BOOLEAN, name_agrees BOOLEAN
             );
             """
         )
 
-    # 1c. Exact folded primary artist name candidates (EXCLUDING direct/crosswalk conflicts!)
+    # Reconcile all artist strong-identifier evidence (MBID + Spotify crosswalks)
+    con.execute(
+        """
+        CREATE TABLE work.artist_strong_all AS
+        SELECT
+            local_artist_id,
+            'mbid' AS id_source,
+            artist_id,
+            artist_mbid,
+            editorial_redirect_from_mbid,
+            mb_artist_name,
+            raw_method AS match_method,
+            (name_agrees AND NOT homonym_child_conflict) AS meta_ok,
+            CASE
+                WHEN NOT name_agrees THEN 'artist_mbid_name_conflict'
+                WHEN homonym_child_conflict THEN 'artist_mbid_entity_credit_conflict'
+                ELSE NULL
+            END AS conflict_reason
+        FROM work.artist_mbid_eval
+        UNION ALL
+        -- Explicit Spotify artist ID always participates; track-derived crosswalk participates when
+        -- track title/version agrees OR artist name disagrees (to catch spoofed track artist!).
+        SELECT
+            local_artist_id,
+            method_kind AS id_source,
+            artist_id,
+            artist_mbid,
+            CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid,
+            mb_artist_name,
+            method_kind AS match_method,
+            (name_agrees AND track_meta_ok) AS meta_ok,
+            CASE
+                WHEN NOT name_agrees THEN 'spotify_crosswalk_artist_conflict'
+                WHEN NOT track_meta_ok THEN 'spotify_track_title_mismatch'
+                ELSE NULL
+            END AS conflict_reason
+        FROM work.artist_xwalk_eval
+        WHERE method_kind = 'spotify_artist_crosswalk'
+           OR track_meta_ok
+           OR NOT name_agrees;
+
+        CREATE TABLE work.artist_strong_grouped AS
+        SELECT
+            local_artist_id,
+            COUNT(DISTINCT artist_id) AS distinct_artists,
+            COUNT(DISTINCT id_source) AS distinct_sources,
+            BOOL_OR(NOT meta_ok) AS has_meta_conflict,
+            BOOL_OR(id_source = 'mbid') AS has_mbid,
+            BOOL_OR(id_source = 'spotify_artist_crosswalk') AS has_sp_artist
+        FROM work.artist_strong_all
+        GROUP BY local_artist_id;
+
+        CREATE TABLE work.artist_strong_verified AS
+        WITH ranked AS (
+            SELECT
+                s.*,
+                ROW_NUMBER() OVER (
+                    PARTITION BY s.local_artist_id
+                    ORDER BY
+                        CASE s.id_source
+                            WHEN 'mbid' THEN 0
+                            WHEN 'spotify_artist_crosswalk' THEN 1
+                            ELSE 2
+                        END,
+                        s.artist_mbid ASC
+                ) AS rn
+            FROM work.artist_strong_all s
+            JOIN work.artist_strong_grouped g ON g.local_artist_id = s.local_artist_id
+            WHERE g.distinct_artists = 1 AND NOT g.has_meta_conflict
+        )
+        SELECT
+            local_artist_id,
+            artist_id,
+            artist_mbid,
+            editorial_redirect_from_mbid,
+            mb_artist_name,
+            match_method,
+            'verified' AS status,
+            'high' AS confidence,
+            'exact_artist' AS match_scope,
+            CASE WHEN id_source = 'mbid' THEN 'mbid_name_verified' ELSE 'crosswalk_name_verified' END AS evidence_note
+        FROM ranked
+        WHERE rn = 1;
+
+        -- Only treat true conflicts (never a mere title-mismatched track URI when artist itself has valid name & no artist ID conflict)
+        CREATE TABLE work.artist_conflicts_all AS
+        WITH conf_rows AS (
+            SELECT
+                s.local_artist_id,
+                s.artist_mbid AS conflict_candidate_mbid,
+                s.mb_artist_name AS conflict_candidate_name,
+                CASE
+                    WHEN g.distinct_artists > 1 AND (g.has_mbid OR g.has_sp_artist) THEN 'artist_strong_identifier_conflict'
+                    WHEN g.distinct_artists > 1 THEN 'spotify_crosswalk_artist_conflict'
+                    ELSE s.conflict_reason
+                END AS conflict_reason,
+                ROW_NUMBER() OVER (
+                    PARTITION BY s.local_artist_id
+                    ORDER BY
+                        CASE WHEN s.id_source = 'mbid' THEN 0 ELSE 1 END,
+                        CASE WHEN NOT s.meta_ok THEN 0 ELSE 1 END,
+                        s.artist_mbid ASC
+                ) AS rn
+            FROM work.artist_strong_all s
+            JOIN work.artist_strong_grouped g ON g.local_artist_id = s.local_artist_id
+            WHERE s.local_artist_id NOT IN (SELECT local_artist_id FROM work.artist_strong_verified)
+              AND (
+                  g.distinct_artists > 1
+                  OR s.conflict_reason IN (
+                      'artist_mbid_name_conflict',
+                      'artist_mbid_entity_credit_conflict',
+                      'spotify_crosswalk_artist_conflict'
+                  )
+              )
+        )
+        SELECT local_artist_id, conflict_candidate_mbid, conflict_candidate_name, conflict_reason
+        FROM conf_rows
+        WHERE rn = 1;
+        """
+    )
+
+    # 1c. Exact folded primary artist name candidates (EXCLUDING strong-ID verified & conflicts!)
     con.execute(
         f"""
-        CREATE TABLE work.artist_conflicts_all AS
-        SELECT local_artist_id, conflict_candidate_mbid, conflict_candidate_name, conflict_reason
-        FROM work.artist_direct_conflict
-        UNION ALL
-        SELECT local_artist_id, conflict_candidate_mbid, conflict_candidate_name, conflict_reason
-        FROM work.artist_xwalk_conflict
-        WHERE local_artist_id NOT IN (SELECT local_artist_id FROM work.artist_direct_conflict);
-
         CREATE TABLE work.unresolved_artists_1 AS
         SELECT sa.*
         FROM work.src_artists sa
-        WHERE sa.local_artist_id NOT IN (SELECT local_artist_id FROM work.artist_direct_verified)
-          AND sa.local_artist_id NOT IN (SELECT local_artist_id FROM work.artist_xwalk_verified)
+        WHERE sa.local_artist_id NOT IN (SELECT local_artist_id FROM work.artist_strong_verified)
           AND sa.local_artist_id NOT IN (SELECT local_artist_id FROM work.artist_conflicts_all)
           AND sa.artist_folded <> '';
 
@@ -823,7 +990,7 @@ def _run_resolution_pipeline(
         """
     )
 
-    # 1d. Homonym corroboration via listener's own recordings & named albums
+    # 1d. Homonym corroboration via listener's own recordings & named albums (single-artist credits!)
     con.execute(
         f"""
         CREATE TABLE work.artist_homonym_cands AS
@@ -834,7 +1001,9 @@ def _run_resolution_pipeline(
         cand_credits AS (
             SELECT DISTINCT acn.artist AS artist_id, acn.artist_credit
             FROM mb_core.artist_credit_name acn
+            JOIN mb_core.artist_credit ac ON ac.id = acn.artist_credit
             WHERE acn.artist IN (SELECT artist_id FROM cand_ids)
+              AND ac.artist_count = 1
         )
         SELECT DISTINCT cc.artist_id, {_sql_fold('r.name')} AS title_folded, 'recording' AS kind
         FROM cand_credits cc
@@ -1025,12 +1194,7 @@ def _run_resolution_pipeline(
             SELECT local_artist_id, artist_id, artist_mbid, editorial_redirect_from_mbid,
                    CAST(NULL AS INTEGER) AS artist_credit_id, artist_mbid AS member_artist_mbids,
                    mb_artist_name, match_method, status, confidence, match_scope, evidence_note
-            FROM work.artist_direct_verified
-            UNION ALL
-            SELECT local_artist_id, artist_id, artist_mbid, editorial_redirect_from_mbid,
-                   CAST(NULL AS INTEGER), artist_mbid, mb_artist_name, match_method, status,
-                   confidence, match_scope, evidence_note
-            FROM work.artist_xwalk_verified
+            FROM work.artist_strong_verified
             UNION ALL
             SELECT local_artist_id, artist_id, artist_mbid, editorial_redirect_from_mbid,
                    CAST(NULL AS INTEGER), artist_mbid, mb_artist_name, match_method, status,
@@ -1113,6 +1277,9 @@ def _run_resolution_pipeline(
 
     # =========================================================================
     # STAGE 2: NAMED ALBUM / RELEASE & RELEASE-GROUP RESOLUTION
+    # Never lets name equality override a disagreeing resolved_artist_id,
+    # never assigns solo artists to multi-artist collaboration credits as verified,
+    # and enforces parent artist confidence ceiling.
     # =========================================================================
     t_alb = time.monotonic()
     canon_rel_join = (
@@ -1120,7 +1287,6 @@ def _run_resolution_pipeline(
         if has_canon_rel_redir
         else ""
     )
-    # Never fabricate canonical_release_mbid when mb_canonical is absent!
     canon_rel_expr = "crr.canonical_release_mbid" if has_canon_rel_redir else "CAST(NULL AS VARCHAR)"
     canon_rel_rg_expr = (
         "crr.release_group_mbid" if (has_canon_rel_redir and has_canon_rel_rg_col) else "CAST(NULL AS VARCHAR)"
@@ -1146,8 +1312,9 @@ def _run_resolution_pipeline(
                 alb.is_placeholder,
                 alb.source_album_mbid,
                 ra.resolved_artist_id,
+                ra.resolved_artist_credit_id,
                 ra.status AS artist_status,
-                ra.source_artist_name,
+                sa.artist_folded AS source_artist_folded,
                 COALESCE(rel_dir.id, rel_red.id) AS release_id,
                 COALESCE(rel_dir.gid, rel_red.gid) AS release_mbid,
                 CASE WHEN rel_red.id IS NOT NULL THEN alb.source_album_mbid ELSE NULL END AS editorial_redirect_from_mbid,
@@ -1163,6 +1330,7 @@ def _run_resolution_pipeline(
                 END AS raw_method
             FROM work.src_albums alb
             JOIN work.resolved_artists ra ON ra.local_artist_id = alb.local_artist_id
+            JOIN work.src_artists sa ON sa.local_artist_id = alb.local_artist_id
             LEFT JOIN mb_core.release rel_dir ON alb.source_album_mbid = rel_dir.gid
             LEFT JOIN mb_core.release_gid_redirect rgr ON rel_dir.id IS NULL AND alb.source_album_mbid = rgr.gid
             LEFT JOIN mb_core.release rel_red ON rel_red.id = rgr.new_id
@@ -1204,12 +1372,19 @@ def _run_resolution_pipeline(
                     )
                 )
             ) AS title_agrees,
-            (
-                (rl.resolved_artist_id IS NOT NULL AND EXISTS (
-                    SELECT 1 FROM rel_credits rc WHERE rc.local_album_id = rl.local_album_id AND rc.artist = rl.resolved_artist_id
-                ))
-                OR {_sql_fold('rl.source_artist_name')} = {_sql_fold('ac.name')}
-            ) AS artist_agrees
+            -- Strict artist & collaboration credit check: NEVER let name equality override a disagreeing artist ID!
+            CASE
+                WHEN rl.artist_status = 'conflicting' THEN FALSE
+                WHEN rl.resolved_artist_credit_id IS NOT NULL THEN (rl.mb_artist_credit = rl.resolved_artist_credit_id)
+                WHEN rl.resolved_artist_id IS NOT NULL THEN (
+                    EXISTS (
+                        SELECT 1 FROM rel_credits rc
+                        WHERE rc.local_album_id = rl.local_album_id AND rc.artist = rl.resolved_artist_id
+                    )
+                    AND (ac.artist_count = 1 OR rl.source_artist_folded = {_sql_fold('ac.name')})
+                )
+                ELSE (rl.source_artist_folded = {_sql_fold('ac.name')})
+            END AS artist_agrees
         FROM rel_lookup rl
         JOIN mb_core.release_group rg ON rg.id = rl.release_group_id
         JOIN mb_core.artist_credit ac ON ac.id = rl.mb_artist_credit;
@@ -1239,38 +1414,67 @@ def _run_resolution_pipeline(
         """
     )
 
-    # 2b. Artist + Release-Group / Release title matching (EXCLUDING conflicting MBIDs!)
+    # 2b. Artist + Release-Group / Release title matching (single-artist credits for solo artists,
+    # exact credit match for multi-artist credits; parent artist confidence ceiling enforced!)
     con.execute(
         f"""
         CREATE TABLE work.unresolved_albums_1 AS
-        SELECT alb.*, ra.resolved_artist_id
+        SELECT
+            alb.*,
+            ra.resolved_artist_id,
+            ra.resolved_artist_credit_id,
+            ra.status AS artist_status
         FROM work.src_albums alb
         JOIN work.resolved_artists ra ON ra.local_artist_id = alb.local_artist_id
         WHERE NOT alb.is_placeholder
           AND alb.local_album_id NOT IN (SELECT local_album_id FROM work.album_mbid_eval)
-          AND ra.resolved_artist_id IS NOT NULL
+          AND (ra.resolved_artist_id IS NOT NULL OR ra.resolved_artist_credit_id IS NOT NULL)
           AND ra.status IN ('verified', 'probable');
 
         CREATE TABLE work.cand_artist_rgs AS
-        WITH needed_artists AS (SELECT DISTINCT resolved_artist_id AS artist_id FROM work.unresolved_albums_1),
-        artist_credits AS (
+        WITH solo_artists AS (
+            SELECT DISTINCT resolved_artist_id AS artist_id
+            FROM work.unresolved_albums_1
+            WHERE resolved_artist_id IS NOT NULL
+        ),
+        solo_credits AS (
             SELECT DISTINCT acn.artist AS artist_id, acn.artist_credit
             FROM mb_core.artist_credit_name acn
-            WHERE acn.artist IN (SELECT artist_id FROM needed_artists)
+            JOIN mb_core.artist_credit ac ON ac.id = acn.artist_credit
+            WHERE acn.artist IN (SELECT artist_id FROM solo_artists)
+              AND ac.artist_count = 1
+        ),
+        collab_credits AS (
+            SELECT DISTINCT resolved_artist_credit_id AS artist_credit
+            FROM work.unresolved_albums_1
+            WHERE resolved_artist_credit_id IS NOT NULL
         )
         SELECT DISTINCT
-            ac.artist_id,
+            sc.artist_id,
+            CAST(NULL AS INTEGER) AS match_artist_credit_id,
             rg.id AS release_group_id,
             rg.gid AS release_group_mbid,
             rg.name AS rg_name,
             {_sql_fold('rg.name')} AS rg_folded,
             rg.type AS primary_type_id
-        FROM artist_credits ac
-        JOIN mb_core.release_group rg ON rg.artist_credit = ac.artist_credit;
+        FROM solo_credits sc
+        JOIN mb_core.release_group rg ON rg.artist_credit = sc.artist_credit
+        UNION ALL
+        SELECT DISTINCT
+            CAST(NULL AS INTEGER) AS artist_id,
+            cc.artist_credit AS match_artist_credit_id,
+            rg.id AS release_group_id,
+            rg.gid AS release_group_mbid,
+            rg.name AS rg_name,
+            {_sql_fold('rg.name')} AS rg_folded,
+            rg.type AS primary_type_id
+        FROM collab_credits cc
+        JOIN mb_core.release_group rg ON rg.artist_credit = cc.artist_credit;
 
         CREATE TABLE work.album_rg_exact_cands AS
         SELECT
             ua.local_album_id,
+            ua.artist_status,
             c.release_group_id,
             c.release_group_mbid,
             c.rg_name,
@@ -1278,7 +1482,11 @@ def _run_resolution_pipeline(
             COUNT(*) OVER (PARTITION BY ua.local_album_id) AS cand_count
         FROM work.unresolved_albums_1 ua
         JOIN work.cand_artist_rgs c
-            ON c.artist_id = ua.resolved_artist_id AND c.rg_folded = ua.album_folded;
+            ON c.rg_folded = ua.album_folded
+           AND (
+               (ua.resolved_artist_id IS NOT NULL AND c.artist_id = ua.resolved_artist_id)
+               OR (ua.resolved_artist_credit_id IS NOT NULL AND c.match_artist_credit_id = ua.resolved_artist_credit_id)
+           );
 
         CREATE TABLE work.album_rg_unique AS
         SELECT
@@ -1286,8 +1494,10 @@ def _run_resolution_pipeline(
             CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid, CAST(NULL AS VARCHAR) AS canonical_release_mbid,
             release_group_id, release_group_mbid, rg_name AS mb_release_group_name,
             CAST(NULL AS VARCHAR) AS release_status, 'artist_and_rg_exact_unique' AS match_method,
-            'verified' AS status, 'high' AS confidence, 'release_group' AS match_scope,
-            'unique_rg_title' AS evidence_note
+            CASE WHEN artist_status = 'verified' THEN 'verified' ELSE 'probable' END AS status,
+            CASE WHEN artist_status = 'verified' THEN 'high' ELSE 'medium' END AS confidence,
+            'release_group' AS match_scope,
+            CASE WHEN artist_status = 'verified' THEN 'unique_rg_title' ELSE 'unique_rg_title_probable_artist' END AS evidence_note
         FROM work.album_rg_exact_cands
         WHERE cand_count = 1;
 
@@ -1308,13 +1518,13 @@ def _run_resolution_pipeline(
         ),
         scored AS (
             SELECT
-                m.local_album_id, m.release_group_id, m.release_group_mbid, m.rg_name, m.primary_type_id,
+                m.local_album_id, m.artist_status, m.release_group_id, m.release_group_mbid, m.rg_name, m.primary_type_id,
                 COUNT(DISTINCT rt.track_folded) AS matched_tracks,
                 (SELECT COUNT(*) FROM album_tracks at2 WHERE at2.local_album_id = m.local_album_id) AS total_tracks
             FROM multi m
             LEFT JOIN album_tracks at1 ON at1.local_album_id = m.local_album_id
             LEFT JOIN rg_tracks rt ON rt.release_group_id = m.release_group_id AND rt.track_folded = at1.track_folded
-            GROUP BY m.local_album_id, m.release_group_id, m.release_group_mbid, m.rg_name, m.primary_type_id
+            GROUP BY m.local_album_id, m.artist_status, m.release_group_id, m.release_group_mbid, m.rg_name, m.primary_type_id
         ),
         ranked AS (
             SELECT *,
@@ -1333,39 +1543,63 @@ def _run_resolution_pipeline(
             CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid, CAST(NULL AS VARCHAR) AS canonical_release_mbid,
             r.release_group_id, r.release_group_mbid, r.rg_name AS mb_release_group_name,
             CAST(NULL AS VARCHAR) AS release_status, 'artist_and_rg_track_corroborated' AS match_method,
-            CASE WHEN r.matched_tracks >= 2 THEN 'verified' ELSE 'probable' END AS status,
-            CASE WHEN r.matched_tracks >= 2 THEN 'high' ELSE 'medium' END AS confidence,
+            CASE WHEN r.matched_tracks >= 2 AND r.artist_status = 'verified' THEN 'verified' ELSE 'probable' END AS status,
+            CASE WHEN r.matched_tracks >= 2 AND r.artist_status = 'verified' THEN 'high' ELSE 'medium' END AS confidence,
             'release_group' AS match_scope,
             'matched_tracks=' || CAST(r.matched_tracks AS VARCHAR) || '/' || CAST(r.total_tracks AS VARCHAR) AS evidence_note
         FROM ranked r
         JOIN second_t s ON s.local_album_id = r.local_album_id
         WHERE r.rn = 1 AND r.matched_tracks > s.second_tracks AND r.matched_tracks >= 1;
 
-        -- 2c. Exact Release title mapping to a single RG
+        -- 2c. Exact Release title mapping to a single RG (single-artist credits for solo artists!)
         CREATE TABLE work.unresolved_albums_2 AS
         SELECT * FROM work.unresolved_albums_1
         WHERE local_album_id NOT IN (SELECT local_album_id FROM work.album_rg_exact_cands);
 
         CREATE TABLE work.album_rel_title_cands AS
-        WITH needed_artists AS (SELECT DISTINCT resolved_artist_id AS artist_id FROM work.unresolved_albums_2),
-        artist_credits AS (
+        WITH solo_artists AS (
+            SELECT DISTINCT resolved_artist_id AS artist_id
+            FROM work.unresolved_albums_2
+            WHERE resolved_artist_id IS NOT NULL
+        ),
+        solo_credits AS (
             SELECT DISTINCT acn.artist AS artist_id, acn.artist_credit
             FROM mb_core.artist_credit_name acn
-            WHERE acn.artist IN (SELECT artist_id FROM needed_artists)
+            JOIN mb_core.artist_credit ac ON ac.id = acn.artist_credit
+            WHERE acn.artist IN (SELECT artist_id FROM solo_artists)
+              AND ac.artist_count = 1
+        ),
+        collab_credits AS (
+            SELECT DISTINCT resolved_artist_credit_id AS artist_credit
+            FROM work.unresolved_albums_2
+            WHERE resolved_artist_credit_id IS NOT NULL
         ),
         rel_hits AS (
             SELECT DISTINCT
-                ac.artist_id, rel.release_group AS release_group_id, rg.gid AS release_group_mbid,
+                sc.artist_id, CAST(NULL AS INTEGER) AS match_artist_credit_id,
+                rel.release_group AS release_group_id, rg.gid AS release_group_mbid,
                 rg.name AS rg_name, {_sql_fold('rel.name')} AS rel_folded
-            FROM artist_credits ac
-            JOIN mb_core.release rel ON rel.artist_credit = ac.artist_credit
+            FROM solo_credits sc
+            JOIN mb_core.release rel ON rel.artist_credit = sc.artist_credit
+            JOIN mb_core.release_group rg ON rg.id = rel.release_group
+            UNION ALL
+            SELECT DISTINCT
+                CAST(NULL AS INTEGER), cc.artist_credit,
+                rel.release_group, rg.gid, rg.name, {_sql_fold('rel.name')}
+            FROM collab_credits cc
+            JOIN mb_core.release rel ON rel.artist_credit = cc.artist_credit
             JOIN mb_core.release_group rg ON rg.id = rel.release_group
         )
         SELECT
-            ua.local_album_id, h.release_group_id, h.release_group_mbid, h.rg_name,
+            ua.local_album_id, ua.artist_status, h.release_group_id, h.release_group_mbid, h.rg_name,
             COUNT(*) OVER (PARTITION BY ua.local_album_id) AS cand_count
         FROM work.unresolved_albums_2 ua
-        JOIN rel_hits h ON h.artist_id = ua.resolved_artist_id AND h.rel_folded = ua.album_folded;
+        JOIN rel_hits h
+            ON h.rel_folded = ua.album_folded
+           AND (
+               (ua.resolved_artist_id IS NOT NULL AND h.artist_id = ua.resolved_artist_id)
+               OR (ua.resolved_artist_credit_id IS NOT NULL AND h.match_artist_credit_id = ua.resolved_artist_credit_id)
+           );
 
         CREATE TABLE work.album_rel_title_unique AS
         SELECT
@@ -1373,7 +1607,9 @@ def _run_resolution_pipeline(
             CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid, CAST(NULL AS VARCHAR) AS canonical_release_mbid,
             release_group_id, release_group_mbid, rg_name AS mb_release_group_name,
             CAST(NULL AS VARCHAR) AS release_status, 'artist_and_release_exact_unique' AS match_method,
-            'verified' AS status, 'high' AS confidence, 'release_group' AS match_scope,
+            CASE WHEN artist_status = 'verified' THEN 'verified' ELSE 'probable' END AS status,
+            CASE WHEN artist_status = 'verified' THEN 'high' ELSE 'medium' END AS confidence,
+            'release_group' AS match_scope,
             'unique_release_title_to_rg' AS evidence_note
         FROM work.album_rel_title_cands
         WHERE cand_count = 1;
@@ -1392,9 +1628,12 @@ def _run_resolution_pipeline(
                 COUNT(*) OVER (PARTITION BY ua.local_album_id) AS cand_count
             FROM work.unresolved_albums_3 ua
             JOIN work.cand_artist_rgs c
-                ON c.artist_id = ua.resolved_artist_id
-               AND c.rg_folded = ua.album_unremastered_folded
+                ON c.rg_folded = ua.album_unremastered_folded
                AND ua.album_version_qualifiers = {_sql_version_qualifiers('c.rg_name')}
+               AND (
+                   (ua.resolved_artist_id IS NOT NULL AND c.artist_id = ua.resolved_artist_id)
+                   OR (ua.resolved_artist_credit_id IS NOT NULL AND c.match_artist_credit_id = ua.resolved_artist_credit_id)
+               )
         )
         SELECT
             local_album_id, CAST(NULL AS INTEGER) AS release_id, CAST(NULL AS VARCHAR) AS release_mbid,
@@ -1482,7 +1721,8 @@ def _run_resolution_pipeline(
 
     # =========================================================================
     # STAGE 3: RECORDING / TRACK RESOLUTION
-    # Candidate generation -> Evidence evaluation -> Final assignment
+    # 3a/3b/3c: Collect and reconcile ALL strong identifiers (MBID, Spotify, ISRC)
+    #           independently before assigning verified confidence!
     # =========================================================================
     t_rec = time.monotonic()
     canon_rec_join = (
@@ -1490,26 +1730,25 @@ def _run_resolution_pipeline(
         if has_canon_rec_redir
         else ""
     )
-    # Strictly from mb_canonical — NEVER fabricated from exact MBID when canonical table is absent!
     canon_rec_mbid_expr = "crr.canonical_recording_mbid" if has_canon_rec_redir else "CAST(NULL AS VARCHAR)"
     canon_rec_rel_expr = "crr.canonical_release_mbid" if has_canon_rec_redir else "CAST(NULL AS VARCHAR)"
 
-    # Helper SQL condition for recording artist-credit + title + version + duration verification
-    # 3a. Direct Recording MBID (exact & editorial GID redirect)
+    # 3a. Direct Recording MBID (evaluated for ALL recordings carrying source_recording_mbid)
     con.execute(
         f"""
-        CREATE TABLE work.rec_mbid_eval AS
+        CREATE TABLE work.rec_mbid_raw AS
         WITH rec_lookup AS (
             SELECT
                 sr.local_recording_id,
-                sr.local_artist_id,
                 sr.recording_folded,
                 sr.recording_unremastered_folded,
                 sr.version_qualifiers AS src_vqual,
                 sr.supported_observed_length_ms,
                 sr.source_recording_mbid,
                 ra.resolved_artist_id,
-                ra.source_artist_name,
+                ra.resolved_artist_credit_id,
+                ra.status AS artist_status,
+                sa.artist_folded AS source_artist_folded,
                 COALESCE(r_dir.id, r_red.id) AS recording_id,
                 COALESCE(r_dir.gid, r_red.gid) AS recording_mbid,
                 CASE WHEN r_red.id IS NOT NULL THEN sr.source_recording_mbid ELSE NULL END AS editorial_redirect_from_mbid,
@@ -1522,6 +1761,7 @@ def _run_resolution_pipeline(
                 END AS raw_method
             FROM work.src_recordings sr
             JOIN work.resolved_artists ra ON ra.local_artist_id = sr.local_artist_id
+            JOIN work.src_artists sa ON sa.local_artist_id = sr.local_artist_id
             LEFT JOIN mb_core.recording r_dir ON sr.source_recording_mbid = r_dir.gid
             LEFT JOIN mb_core.recording_gid_redirect rgr ON r_dir.id IS NULL AND sr.source_recording_mbid = rgr.gid
             LEFT JOIN mb_core.recording r_red ON r_red.id = rgr.new_id
@@ -1532,186 +1772,86 @@ def _run_resolution_pipeline(
             SELECT DISTINCT rl.local_recording_id, acn.artist
             FROM rec_lookup rl
             JOIN mb_core.artist_credit_name acn ON acn.artist_credit = rl.mb_artist_credit
+        ),
+        evaluated AS (
+            SELECT
+                rl.local_recording_id,
+                'mbid' AS id_source,
+                rl.recording_id,
+                rl.recording_mbid,
+                rl.editorial_redirect_from_mbid,
+                {canon_rec_mbid_expr} AS canonical_recording_mbid,
+                {canon_rec_rel_expr} AS canonical_release_mbid,
+                rl.mb_recording_name,
+                rl.catalog_duration_ms,
+                rl.raw_method,
+                CASE
+                    WHEN rl.artist_status = 'conflicting' THEN FALSE
+                    WHEN rl.resolved_artist_credit_id IS NOT NULL THEN (rl.mb_artist_credit = rl.resolved_artist_credit_id)
+                    WHEN rl.resolved_artist_id IS NOT NULL THEN EXISTS (
+                        SELECT 1 FROM rec_credits rc
+                        WHERE rc.local_recording_id = rl.local_recording_id AND rc.artist = rl.resolved_artist_id
+                    )
+                    ELSE (rl.source_artist_folded = {_sql_fold('ac.name')})
+                END AS artist_agrees,
+                (
+                    rl.recording_folded = {_sql_fold('rl.mb_recording_name')}
+                    OR (
+                        rl.recording_unremastered_folded <> ''
+                        AND rl.recording_unremastered_folded = {_sql_fold('rl.mb_recording_name')}
+                    )
+                ) AS title_agrees,
+                (rl.src_vqual = {_sql_version_qualifiers('rl.mb_recording_name')}) AS version_agrees,
+                (
+                    rl.supported_observed_length_ms IS NULL
+                    OR rl.catalog_duration_ms IS NULL
+                    OR ABS(rl.supported_observed_length_ms - rl.catalog_duration_ms) <= 15000
+                ) AS duration_agrees,
+                (rl.supported_observed_length_ms IS NOT NULL AND rl.catalog_duration_ms IS NOT NULL) AS duration_checked
+            FROM rec_lookup rl
+            JOIN mb_core.recording rec ON rec.id = rl.recording_id
+            JOIN mb_core.artist_credit ac ON ac.id = rl.mb_artist_credit
+            {canon_rec_join}
         )
         SELECT
-            rl.local_recording_id,
-            rl.recording_id,
-            rl.recording_mbid,
-            rl.editorial_redirect_from_mbid,
-            rl.mb_recording_name,
-            rl.catalog_duration_ms,
-            rl.raw_method,
-            (
-                (rl.resolved_artist_id IS NOT NULL AND EXISTS (
-                    SELECT 1 FROM rec_credits rc WHERE rc.local_recording_id = rl.local_recording_id AND rc.artist = rl.resolved_artist_id
-                ))
-                OR {_sql_fold('rl.source_artist_name')} = {_sql_fold('ac.name')}
-            ) AS artist_agrees,
-            (
-                rl.recording_folded = {_sql_fold('rl.mb_recording_name')}
-                OR (
-                    rl.recording_unremastered_folded <> ''
-                    AND rl.recording_unremastered_folded = {_sql_fold('rl.mb_recording_name')}
-                )
-            ) AS title_agrees,
-            (rl.src_vqual = {_sql_version_qualifiers('rl.mb_recording_name')}) AS version_agrees,
-            (
-                rl.supported_observed_length_ms IS NULL
-                OR rl.catalog_duration_ms IS NULL
-                OR ABS(rl.supported_observed_length_ms - rl.catalog_duration_ms) <= 15000
-            ) AS duration_agrees
-        FROM rec_lookup rl
-        JOIN mb_core.artist_credit ac ON ac.id = rl.mb_artist_credit;
-
-        CREATE TABLE work.rec_direct_verified AS
-        SELECT
-            c.local_recording_id,
-            c.recording_id,
-            c.recording_mbid,
-            c.editorial_redirect_from_mbid,
-            {canon_rec_mbid_expr} AS canonical_recording_mbid,
-            {canon_rec_rel_expr} AS canonical_release_mbid,
-            c.mb_recording_name,
-            c.catalog_duration_ms,
-            c.raw_method AS match_method,
-            'verified' AS status,
-            'high' AS confidence,
-            'exact_recording' AS match_scope,
-            FALSE AS used_duration_for_matching,
-            'verified_recording_mbid' AS evidence_note
-        FROM work.rec_mbid_eval c
-        JOIN mb_core.recording rec ON rec.id = c.recording_id
-        {canon_rec_join}
-        WHERE c.artist_agrees AND c.title_agrees AND c.version_agrees AND c.duration_agrees;
-
-        CREATE TABLE work.rec_direct_conflict AS
-        SELECT
             local_recording_id,
-            recording_mbid AS conflict_candidate_mbid,
-            mb_recording_name AS conflict_candidate_name,
+            id_source,
+            recording_id,
+            recording_mbid,
+            editorial_redirect_from_mbid,
+            canonical_recording_mbid,
+            canonical_release_mbid,
+            mb_recording_name,
+            catalog_duration_ms,
+            raw_method,
+            (artist_agrees AND title_agrees AND version_agrees AND duration_agrees) AS metadata_agrees,
             CASE
                 WHEN NOT artist_agrees THEN 'recording_mbid_artist_conflict'
                 WHEN NOT version_agrees THEN 'recording_mbid_version_conflict'
                 WHEN NOT title_agrees THEN 'recording_mbid_title_conflict'
-                ELSE 'recording_mbid_duration_conflict'
-            END AS conflict_reason
-        FROM work.rec_mbid_eval
-        WHERE NOT (artist_agrees AND title_agrees AND version_agrees AND duration_agrees);
+                WHEN NOT duration_agrees THEN 'recording_mbid_duration_conflict'
+                ELSE NULL
+            END AS conflict_reason,
+            duration_checked
+        FROM evaluated;
         """
     )
 
-    # 3b. Spotify URL Crosswalk WITH independent artist, title, and version verification!
+    # 3b. Spotify URL Crosswalk (evaluated INDEPENDENTLY for ALL recordings carrying Spotify URI!)
     if has_spotify_xwalk:
         con.execute(
             f"""
-            CREATE TABLE work.rec_spotify_eval AS
+            CREATE TABLE work.rec_spotify_raw AS
             WITH hits AS (
-                SELECT
-                    sr.local_recording_id,
-                    sr.recording_folded,
-                    sr.recording_unremastered_folded,
-                    sr.version_qualifiers AS src_vqual,
-                    sr.supported_observed_length_ms,
-                    ra.resolved_artist_id,
-                    ra.source_artist_name,
-                    rec.id AS recording_id,
-                    rec.gid AS recording_mbid,
-                    {canon_rec_mbid_expr} AS canonical_recording_mbid,
-                    {canon_rec_rel_expr} AS canonical_release_mbid,
-                    rec.name AS mb_recording_name,
-                    rec.length AS catalog_duration_ms,
-                    rec.artist_credit AS mb_artist_credit,
-                    COUNT(DISTINCT rec.id) OVER (PARTITION BY sr.local_recording_id) AS cnt
-                FROM work.src_recordings sr
-                JOIN work.resolved_artists ra ON ra.local_artist_id = sr.local_artist_id
-                JOIN ref.spotify_crosswalks sx
-                    ON sx.entity_type = 'recording' AND sr.source_spotify_track_id = sx.spotify_id
-                JOIN mb_core.recording rec ON rec.id = sx.entity_id
-                {canon_rec_join}
-                WHERE sr.source_spotify_track_id IS NOT NULL
-                  AND sr.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_mbid_eval)
-            ),
-            credits AS (
-                SELECT DISTINCT h.local_recording_id, h.recording_id, acn.artist
-                FROM hits h
-                JOIN mb_core.artist_credit_name acn ON acn.artist_credit = h.mb_artist_credit
-            )
-            SELECT
-                h.*,
-                (
-                    (h.resolved_artist_id IS NOT NULL AND EXISTS (
-                        SELECT 1 FROM credits c
-                        WHERE c.local_recording_id = h.local_recording_id
-                          AND c.recording_id = h.recording_id
-                          AND c.artist = h.resolved_artist_id
-                    ))
-                    OR {_sql_fold('h.source_artist_name')} = {_sql_fold('ac.name')}
-                ) AS artist_agrees,
-                (
-                    h.recording_folded = {_sql_fold('h.mb_recording_name')}
-                    OR (
-                        h.recording_unremastered_folded <> ''
-                        AND h.recording_unremastered_folded = {_sql_fold('h.mb_recording_name')}
-                    )
-                ) AS title_agrees,
-                (h.src_vqual = {_sql_version_qualifiers('h.mb_recording_name')}) AS version_agrees
-            FROM hits h
-            JOIN mb_core.artist_credit ac ON ac.id = h.mb_artist_credit;
-
-            CREATE TABLE work.rec_spotify_verified AS
-            SELECT
-                local_recording_id, recording_id, recording_mbid, CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid,
-                canonical_recording_mbid, canonical_release_mbid, mb_recording_name, catalog_duration_ms,
-                'spotify_url_crosswalk' AS match_method, 'verified' AS status, 'high' AS confidence,
-                'exact_recording' AS match_scope, FALSE AS used_duration_for_matching,
-                'verified_spotify_url' AS evidence_note
-            FROM work.rec_spotify_eval
-            WHERE cnt = 1 AND artist_agrees AND title_agrees AND version_agrees;
-
-            CREATE TABLE work.rec_spotify_conflict AS
-            SELECT
-                local_recording_id,
-                MIN(recording_mbid) AS conflict_candidate_mbid,
-                MIN(mb_recording_name) AS conflict_candidate_name,
-                'spotify_crosswalk_conflict' AS conflict_reason
-            FROM work.rec_spotify_eval
-            WHERE local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_spotify_verified)
-              AND NOT (artist_agrees AND title_agrees AND version_agrees)
-            GROUP BY local_recording_id;
-            """
-        )
-    else:
-        con.execute(
-            """
-            CREATE TABLE work.rec_spotify_eval (local_recording_id VARCHAR);
-            CREATE TABLE work.rec_spotify_verified (
-                local_recording_id VARCHAR, recording_id INTEGER, recording_mbid VARCHAR,
-                editorial_redirect_from_mbid VARCHAR, canonical_recording_mbid VARCHAR,
-                canonical_release_mbid VARCHAR, mb_recording_name VARCHAR, catalog_duration_ms INTEGER,
-                match_method VARCHAR, status VARCHAR, confidence VARCHAR, match_scope VARCHAR,
-                used_duration_for_matching BOOLEAN, evidence_note VARCHAR
-            );
-            CREATE TABLE work.rec_spotify_conflict (
-                local_recording_id VARCHAR, conflict_candidate_mbid VARCHAR,
-                conflict_candidate_name VARCHAR, conflict_reason VARCHAR
-            );
-            """
-        )
-
-    # 3c. ISRC exact match WITH artist, title, and version verification!
-    # Multiple ISRC recordings mapping to one canonical recording -> canonical_recording ONLY (exact_mbid = NULL)!
-    if has_isrc:
-        con.execute(
-            f"""
-            CREATE TABLE work.rec_isrc_eval AS
-            WITH hits AS (
-                SELECT
+                SELECT DISTINCT
                     sr.local_recording_id,
                     sr.recording_folded,
                     sr.recording_unremastered_folded,
                     sr.version_qualifiers AS src_vqual,
                     ra.resolved_artist_id,
-                    ra.source_artist_name,
+                    ra.resolved_artist_credit_id,
+                    ra.status AS artist_status,
+                    sa.artist_folded AS source_artist_folded,
                     rec.id AS recording_id,
                     rec.gid AS recording_mbid,
                     {canon_rec_mbid_expr} AS canonical_recording_mbid,
@@ -1721,128 +1861,319 @@ def _run_resolution_pipeline(
                     rec.artist_credit AS mb_artist_credit
                 FROM work.src_recordings sr
                 JOIN work.resolved_artists ra ON ra.local_artist_id = sr.local_artist_id
-                JOIN mb_core.isrc i ON upper(trim(sr.source_isrc)) = upper(i.isrc)
-                JOIN mb_core.recording rec ON rec.id = i.recording
+                JOIN work.src_artists sa ON sa.local_artist_id = sr.local_artist_id
+                JOIN ref.spotify_crosswalks sx
+                    ON sx.entity_type = 'recording' AND sr.source_spotify_track_id = sx.spotify_id
+                JOIN mb_core.recording rec ON rec.id = sx.entity_id
                 {canon_rec_join}
-                WHERE sr.source_isrc IS NOT NULL
-                  AND sr.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_mbid_eval)
-                  AND sr.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_spotify_eval)
+                WHERE sr.source_spotify_track_id IS NOT NULL
             ),
             credits AS (
                 SELECT DISTINCT h.local_recording_id, h.recording_id, acn.artist
                 FROM hits h
                 JOIN mb_core.artist_credit_name acn ON acn.artist_credit = h.mb_artist_credit
-            )
-            SELECT
-                h.*,
-                (
-                    (h.resolved_artist_id IS NOT NULL AND EXISTS (
-                        SELECT 1 FROM credits c
-                        WHERE c.local_recording_id = h.local_recording_id
-                          AND c.recording_id = h.recording_id
-                          AND c.artist = h.resolved_artist_id
-                    ))
-                    OR {_sql_fold('h.source_artist_name')} = {_sql_fold('ac.name')}
-                ) AS artist_agrees,
-                (
-                    h.recording_folded = {_sql_fold('h.mb_recording_name')}
-                    OR (
-                        h.recording_unremastered_folded <> ''
-                        AND h.recording_unremastered_folded = {_sql_fold('h.mb_recording_name')}
-                    )
-                ) AS title_agrees,
-                (h.src_vqual = {_sql_version_qualifiers('h.mb_recording_name')}) AS version_agrees
-            FROM hits h
-            JOIN mb_core.artist_credit ac ON ac.id = h.mb_artist_credit;
-
-            CREATE TABLE work.rec_isrc_resolved AS
-            WITH valid_hits AS (
-                SELECT * FROM work.rec_isrc_eval
-                WHERE artist_agrees AND title_agrees AND version_agrees
             ),
-            grouped AS (
+            evaluated AS (
                 SELECT
-                    local_recording_id,
-                    COUNT(DISTINCT recording_id) AS rec_cnt,
-                    COUNT(DISTINCT canonical_recording_mbid) FILTER (WHERE canonical_recording_mbid IS NOT NULL) AS canon_cnt,
-                    ANY_VALUE(recording_id) AS any_rec_id,
-                    ANY_VALUE(recording_mbid) AS any_rec_mbid,
-                    ANY_VALUE(canonical_recording_mbid) FILTER (WHERE canonical_recording_mbid IS NOT NULL) AS any_canon_mbid,
-                    ANY_VALUE(canonical_release_mbid) FILTER (WHERE canonical_recording_mbid IS NOT NULL) AS any_canon_rel,
-                    ANY_VALUE(mb_recording_name) AS any_name,
-                    ANY_VALUE(catalog_duration_ms) AS any_dur
-                FROM valid_hits
-                GROUP BY local_recording_id
+                    h.*,
+                    CASE
+                        WHEN h.artist_status = 'conflicting' THEN FALSE
+                        WHEN h.resolved_artist_credit_id IS NOT NULL THEN (h.mb_artist_credit = h.resolved_artist_credit_id)
+                        WHEN h.resolved_artist_id IS NOT NULL THEN EXISTS (
+                            SELECT 1 FROM credits c
+                            WHERE c.local_recording_id = h.local_recording_id
+                              AND c.recording_id = h.recording_id
+                              AND c.artist = h.resolved_artist_id
+                        )
+                        ELSE (h.source_artist_folded = {_sql_fold('ac.name')})
+                    END AS artist_agrees,
+                    (
+                        h.recording_folded = {_sql_fold('h.mb_recording_name')}
+                        OR (
+                            h.recording_unremastered_folded <> ''
+                            AND h.recording_unremastered_folded = {_sql_fold('h.mb_recording_name')}
+                        )
+                    ) AS title_agrees,
+                    (h.src_vqual = {_sql_version_qualifiers('h.mb_recording_name')}) AS version_agrees
+                FROM hits h
+                JOIN mb_core.artist_credit ac ON ac.id = h.mb_artist_credit
             )
             SELECT
                 local_recording_id,
-                CASE WHEN rec_cnt = 1 THEN any_rec_id ELSE NULL END AS recording_id,
-                CASE WHEN rec_cnt = 1 THEN any_rec_mbid ELSE NULL END AS recording_mbid,
+                'spotify' AS id_source,
+                recording_id,
+                recording_mbid,
                 CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid,
-                any_canon_mbid AS canonical_recording_mbid,
-                any_canon_rel AS canonical_release_mbid,
-                any_name AS mb_recording_name,
-                CASE WHEN rec_cnt = 1 THEN any_dur ELSE NULL END AS catalog_duration_ms,
-                CASE WHEN rec_cnt = 1 THEN 'isrc_exact' ELSE 'isrc_canonical_group' END AS match_method,
-                CASE WHEN rec_cnt = 1 THEN 'verified' ELSE 'probable' END AS status,
-                CASE WHEN rec_cnt = 1 THEN 'high' ELSE 'medium' END AS confidence,
-                CASE WHEN rec_cnt = 1 THEN 'exact_recording' ELSE 'canonical_recording' END AS match_scope,
-                FALSE AS used_duration_for_matching,
-                'isrc_candidates=' || CAST(rec_cnt AS VARCHAR) AS evidence_note
-            FROM grouped
-            WHERE rec_cnt = 1 OR (rec_cnt > 1 AND canon_cnt = 1);
-
-            CREATE TABLE work.rec_isrc_conflict AS
-            SELECT
-                local_recording_id,
-                MIN(recording_mbid) AS conflict_candidate_mbid,
-                MIN(mb_recording_name) AS conflict_candidate_name,
-                'isrc_metadata_conflict' AS conflict_reason
-            FROM work.rec_isrc_eval
-            WHERE local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_isrc_resolved)
-              AND NOT (artist_agrees AND title_agrees AND version_agrees)
-            GROUP BY local_recording_id;
+                canonical_recording_mbid,
+                canonical_release_mbid,
+                mb_recording_name,
+                catalog_duration_ms,
+                'spotify_url_crosswalk' AS raw_method,
+                (artist_agrees AND title_agrees AND version_agrees) AS metadata_agrees,
+                CASE
+                    WHEN NOT (artist_agrees AND title_agrees AND version_agrees) THEN 'spotify_crosswalk_conflict'
+                    ELSE NULL
+                END AS conflict_reason,
+                FALSE AS duration_checked
+            FROM evaluated;
             """
         )
     else:
         con.execute(
             """
-            CREATE TABLE work.rec_isrc_eval (local_recording_id VARCHAR);
-            CREATE TABLE work.rec_isrc_resolved (
-                local_recording_id VARCHAR, recording_id INTEGER, recording_mbid VARCHAR,
-                editorial_redirect_from_mbid VARCHAR, canonical_recording_mbid VARCHAR,
-                canonical_release_mbid VARCHAR, mb_recording_name VARCHAR, catalog_duration_ms INTEGER,
-                match_method VARCHAR, status VARCHAR, confidence VARCHAR, match_scope VARCHAR,
-                used_duration_for_matching BOOLEAN, evidence_note VARCHAR
-            );
-            CREATE TABLE work.rec_isrc_conflict (
-                local_recording_id VARCHAR, conflict_candidate_mbid VARCHAR,
-                conflict_candidate_name VARCHAR, conflict_reason VARCHAR
+            CREATE TABLE work.rec_spotify_raw (
+                local_recording_id VARCHAR, id_source VARCHAR, recording_id INTEGER,
+                recording_mbid VARCHAR, editorial_redirect_from_mbid VARCHAR,
+                canonical_recording_mbid VARCHAR, canonical_release_mbid VARCHAR,
+                mb_recording_name VARCHAR, catalog_duration_ms INTEGER, raw_method VARCHAR,
+                metadata_agrees BOOLEAN, conflict_reason VARCHAR, duration_checked BOOLEAN
             );
             """
         )
 
-    # Consolidate identifier/crosswalk conflicts — these BLOCK automatic fallback to text/canonical!
+    # 3c. ISRC Crosswalk (evaluated INDEPENDENTLY for ALL recordings carrying source_isrc!)
+    if has_isrc:
+        con.execute(
+            f"""
+            CREATE TABLE work.rec_isrc_raw AS
+            WITH hits AS (
+                SELECT DISTINCT
+                    sr.local_recording_id,
+                    sr.recording_folded,
+                    sr.recording_unremastered_folded,
+                    sr.version_qualifiers AS src_vqual,
+                    ra.resolved_artist_id,
+                    ra.resolved_artist_credit_id,
+                    ra.status AS artist_status,
+                    sa.artist_folded AS source_artist_folded,
+                    rec.id AS recording_id,
+                    rec.gid AS recording_mbid,
+                    {canon_rec_mbid_expr} AS canonical_recording_mbid,
+                    {canon_rec_rel_expr} AS canonical_release_mbid,
+                    rec.name AS mb_recording_name,
+                    rec.length AS catalog_duration_ms,
+                    rec.artist_credit AS mb_artist_credit
+                FROM work.src_recordings sr
+                JOIN work.resolved_artists ra ON ra.local_artist_id = sr.local_artist_id
+                JOIN work.src_artists sa ON sa.local_artist_id = sr.local_artist_id
+                JOIN mb_core.isrc i ON upper(trim(sr.source_isrc)) = upper(i.isrc)
+                JOIN mb_core.recording rec ON rec.id = i.recording
+                {canon_rec_join}
+                WHERE sr.source_isrc IS NOT NULL
+            ),
+            credits AS (
+                SELECT DISTINCT h.local_recording_id, h.recording_id, acn.artist
+                FROM hits h
+                JOIN mb_core.artist_credit_name acn ON acn.artist_credit = h.mb_artist_credit
+            ),
+            evaluated AS (
+                SELECT
+                    h.*,
+                    CASE
+                        WHEN h.artist_status = 'conflicting' THEN FALSE
+                        WHEN h.resolved_artist_credit_id IS NOT NULL THEN (h.mb_artist_credit = h.resolved_artist_credit_id)
+                        WHEN h.resolved_artist_id IS NOT NULL THEN EXISTS (
+                            SELECT 1 FROM credits c
+                            WHERE c.local_recording_id = h.local_recording_id
+                              AND c.recording_id = h.recording_id
+                              AND c.artist = h.resolved_artist_id
+                        )
+                        ELSE (h.source_artist_folded = {_sql_fold('ac.name')})
+                    END AS artist_agrees,
+                    (
+                        h.recording_folded = {_sql_fold('h.mb_recording_name')}
+                        OR (
+                            h.recording_unremastered_folded <> ''
+                            AND h.recording_unremastered_folded = {_sql_fold('h.mb_recording_name')}
+                        )
+                    ) AS title_agrees,
+                    (h.src_vqual = {_sql_version_qualifiers('h.mb_recording_name')}) AS version_agrees
+                FROM hits h
+                JOIN mb_core.artist_credit ac ON ac.id = h.mb_artist_credit
+            )
+            SELECT
+                local_recording_id,
+                'isrc' AS id_source,
+                recording_id,
+                recording_mbid,
+                CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid,
+                canonical_recording_mbid,
+                canonical_release_mbid,
+                mb_recording_name,
+                catalog_duration_ms,
+                'isrc_exact' AS raw_method,
+                (artist_agrees AND title_agrees AND version_agrees) AS metadata_agrees,
+                CASE
+                    WHEN NOT (artist_agrees AND title_agrees AND version_agrees) THEN 'isrc_metadata_conflict'
+                    ELSE NULL
+                END AS conflict_reason,
+                FALSE AS duration_checked
+            FROM evaluated;
+            """
+        )
+    else:
+        con.execute(
+            """
+            CREATE TABLE work.rec_isrc_raw (
+                local_recording_id VARCHAR, id_source VARCHAR, recording_id INTEGER,
+                recording_mbid VARCHAR, editorial_redirect_from_mbid VARCHAR,
+                canonical_recording_mbid VARCHAR, canonical_release_mbid VARCHAR,
+                mb_recording_name VARCHAR, catalog_duration_ms INTEGER, raw_method VARCHAR,
+                metadata_agrees BOOLEAN, conflict_reason VARCHAR, duration_checked BOOLEAN
+            );
+            """
+        )
+
+    # Unified Strong-Identifier Reconciliation (collects ALL strong IDs before any verified assignment!)
     con.execute(
         """
-        CREATE TABLE work.rec_conflicts_all AS
-        SELECT local_recording_id, conflict_candidate_mbid, conflict_candidate_name, conflict_reason
-        FROM work.rec_direct_conflict
+        CREATE TABLE work.rec_strong_all AS
+        SELECT * FROM work.rec_mbid_raw
         UNION ALL
-        SELECT local_recording_id, conflict_candidate_mbid, conflict_candidate_name, conflict_reason
-        FROM work.rec_spotify_conflict
-        WHERE local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_direct_conflict)
+        SELECT * FROM work.rec_spotify_raw
         UNION ALL
-        SELECT local_recording_id, conflict_candidate_mbid, conflict_candidate_name, conflict_reason
-        FROM work.rec_isrc_conflict
-        WHERE local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_direct_conflict)
-          AND local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_spotify_conflict);
+        SELECT * FROM work.rec_isrc_raw;
 
+        CREATE TABLE work.rec_strong_summary AS
+        SELECT
+            local_recording_id,
+            COUNT(DISTINCT id_source) AS distinct_sources,
+            COUNT(DISTINCT recording_id) AS distinct_recs,
+            BOOL_OR(NOT metadata_agrees) AS any_meta_conflict,
+            BOOL_OR(duration_checked) AS any_dur_checked,
+            COUNT(DISTINCT canonical_recording_mbid) FILTER (WHERE canonical_recording_mbid IS NOT NULL) AS distinct_canons,
+            COUNT(*) FILTER (WHERE canonical_recording_mbid IS NULL) AS null_canons,
+            MIN(id_source) AS only_source
+        FROM work.rec_strong_all
+        GROUP BY local_recording_id;
+
+        -- Verified exact recording: ALL strong ID sources agree on ONE recording AND all metadata checks pass!
+        CREATE TABLE work.rec_strong_verified AS
+        WITH ranked AS (
+            SELECT
+                s.*,
+                g.distinct_sources,
+                g.any_dur_checked,
+                ROW_NUMBER() OVER (
+                    PARTITION BY s.local_recording_id
+                    ORDER BY
+                        CASE s.id_source
+                            WHEN 'mbid' THEN 0
+                            WHEN 'spotify' THEN 1
+                            ELSE 2
+                        END,
+                        s.recording_mbid ASC
+                ) AS rn
+            FROM work.rec_strong_all s
+            JOIN work.rec_strong_summary g ON g.local_recording_id = s.local_recording_id
+            WHERE g.distinct_recs = 1 AND NOT g.any_meta_conflict
+        )
+        SELECT
+            local_recording_id,
+            recording_id,
+            recording_mbid,
+            editorial_redirect_from_mbid,
+            canonical_recording_mbid,
+            canonical_release_mbid,
+            mb_recording_name,
+            catalog_duration_ms,
+            raw_method AS match_method,
+            'verified' AS status,
+            'high' AS confidence,
+            'exact_recording' AS match_scope,
+            FALSE AS used_duration_for_matching,
+            any_dur_checked AS duration_gated_matching,
+            CASE
+                WHEN distinct_sources > 1 THEN 'corroborated_strong_ids=' || CAST(distinct_sources AS VARCHAR)
+                ELSE 'verified_' || id_source
+            END AS evidence_note
+        FROM ranked
+        WHERE rn = 1;
+
+        -- Probable canonical group: SINGLE strong ID source (e.g. ISRC) with multiple valid recordings
+        -- that ALL map completely (zero NULLs!) to ONE canonical recording family!
+        CREATE TABLE work.rec_strong_canonical AS
+        WITH ranked AS (
+            SELECT
+                s.*,
+                g.distinct_recs,
+                g.any_dur_checked,
+                ROW_NUMBER() OVER (PARTITION BY s.local_recording_id ORDER BY s.recording_mbid ASC) AS rn
+            FROM work.rec_strong_all s
+            JOIN work.rec_strong_summary g ON g.local_recording_id = s.local_recording_id
+            WHERE g.distinct_sources = 1
+              AND g.distinct_recs > 1
+              AND NOT g.any_meta_conflict
+              AND g.distinct_canons = 1
+              AND g.null_canons = 0
+        )
+        SELECT
+            local_recording_id,
+            CAST(NULL AS INTEGER) AS recording_id,
+            CAST(NULL AS VARCHAR) AS recording_mbid,
+            CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid,
+            canonical_recording_mbid,
+            canonical_release_mbid,
+            mb_recording_name,
+            CAST(NULL AS INTEGER) AS catalog_duration_ms,
+            CASE WHEN id_source = 'isrc' THEN 'isrc_canonical_group' ELSE 'spotify_canonical_group' END AS match_method,
+            'probable' AS status,
+            'medium' AS confidence,
+            'canonical_recording' AS match_scope,
+            FALSE AS used_duration_for_matching,
+            any_dur_checked AS duration_gated_matching,
+            id_source || '_candidates=' || CAST(distinct_recs AS VARCHAR) AS evidence_note
+        FROM ranked
+        WHERE rn = 1;
+
+        -- Conflicting strong identifiers:
+        -- 1) Multiple strong-ID sources disagree on target recording_id, OR
+        -- 2) Any strong-ID source fails artist/title/version/duration metadata agreement!
+        CREATE TABLE work.rec_conflicts_all AS
+        WITH ranked AS (
+            SELECT
+                s.local_recording_id,
+                s.recording_mbid AS conflict_candidate_mbid,
+                s.mb_recording_name AS conflict_candidate_name,
+                CASE
+                    WHEN g.distinct_sources > 1 AND g.distinct_recs > 1 THEN 'strong_identifier_conflict'
+                    ELSE s.conflict_reason
+                END AS conflict_reason,
+                ROW_NUMBER() OVER (
+                    PARTITION BY s.local_recording_id
+                    ORDER BY
+                        CASE WHEN s.id_source = 'mbid' THEN 0 WHEN s.id_source = 'spotify' THEN 1 ELSE 2 END,
+                        CASE WHEN NOT s.metadata_agrees THEN 0 ELSE 1 END,
+                        s.recording_mbid ASC
+                ) AS rn
+            FROM work.rec_strong_all s
+            JOIN work.rec_strong_summary g ON g.local_recording_id = s.local_recording_id
+            WHERE (g.distinct_sources > 1 AND g.distinct_recs > 1)
+               OR g.any_meta_conflict
+        )
+        SELECT local_recording_id, conflict_candidate_mbid, conflict_candidate_name, conflict_reason
+        FROM ranked
+        WHERE rn = 1;
+
+        -- Ambiguous single-source strong IDs (e.g. multi-ISRC without complete canonical family agreement)
+        CREATE TABLE work.rec_strong_ambig AS
+        SELECT
+            g.local_recording_id,
+            g.distinct_recs AS cand_count,
+            g.only_source || '_multiple_recordings' AS reason
+        FROM work.rec_strong_summary g
+        WHERE g.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_strong_verified)
+          AND g.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_strong_canonical)
+          AND g.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_conflicts_all);
+
+        -- Remaining unresolved recordings eligible for album/artist/canonical stages
+        -- (NEVER includes strong-ID conflicts or strong-ID ambiguities!)
         CREATE TABLE work.unresolved_recs_1 AS
         SELECT
             sr.*,
             ra.resolved_artist_id,
             ra.resolved_artist_mbid,
+            ra.resolved_artist_credit_id,
             ra.status AS artist_status,
             ra.source_artist_name,
             sa.artist_folded AS source_artist_folded,
@@ -1854,14 +2185,18 @@ def _run_resolution_pipeline(
         JOIN work.resolved_artists ra ON ra.local_artist_id = sr.local_artist_id
         JOIN work.src_artists sa ON sa.local_artist_id = sr.local_artist_id
         LEFT JOIN work.resolved_albums ralb ON ralb.local_album_id = sr.primary_local_album_id
-        WHERE sr.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_direct_verified)
-          AND sr.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_spotify_verified)
-          AND sr.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_isrc_resolved)
-          AND sr.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_conflicts_all);
+        WHERE sr.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_strong_all)
+          AND ra.status <> 'conflicting';
         """
     )
 
-    # 3d. EXACT-RELEASE FIRST, then RELEASE-GROUP track matching WITH MANDATORY ARTIST-CREDIT & VERSION VERIFICATION!
+    # 3d. EXACT-RELEASE FIRST, then RELEASE-GROUP track matching
+    # Enforces:
+    # - Mandatory artist-credit check (NEVER lets homonym text override disagreeing resolved_artist_id!)
+    # - BOTH recording AND track version-qualifier agreement (no plain title -> live recording!)
+    # - Complete canonical-family agreement (zero NULLs!) before collapsing ambiguity
+    # - Reliable full-play evidence (`has_full_play_evidence`) AND unique within 15s before duration disambiguation
+    # - Parent artist & album confidence ceiling
     con.execute(
         f"""
         -- 3d-i: Exact verified release track list (when resolved_release_id is known!)
@@ -1901,12 +2236,16 @@ def _run_resolution_pipeline(
         )
         SELECT
             ur.local_recording_id,
+            ur.artist_status,
+            ur.album_status,
+            ur.has_full_play_evidence,
             rr.recording_id,
             rr.recording_mbid,
             rr.canonical_recording_mbid,
             rr.canonical_release_mbid,
             rr.mb_recording_name,
             rr.catalog_duration_ms,
+            (rec_ac.artist_count = 1 OR ur.resolved_artist_credit_id = rr.rec_ac_id OR ur.source_artist_folded = {_sql_fold('rec_ac.name')}) AS exact_credit_match,
             CASE
                 WHEN ur.supported_observed_length_ms IS NOT NULL AND rr.catalog_duration_ms IS NOT NULL
                 THEN ABS(ur.supported_observed_length_ms - rr.catalog_duration_ms)
@@ -1914,25 +2253,31 @@ def _run_resolution_pipeline(
             END AS dur_diff_ms,
             COUNT(DISTINCT rr.recording_id) OVER (PARTITION BY ur.local_recording_id) AS distinct_rec_cnt,
             COUNT(DISTINCT rr.canonical_recording_mbid) FILTER (WHERE rr.canonical_recording_mbid IS NOT NULL)
-                OVER (PARTITION BY ur.local_recording_id) AS distinct_canon_cnt
+                OVER (PARTITION BY ur.local_recording_id) AS distinct_canon_cnt,
+            COUNT(*) FILTER (WHERE rr.canonical_recording_mbid IS NULL)
+                OVER (PARTITION BY ur.local_recording_id) AS null_canon_cnt
         FROM work.unresolved_recs_1 ur
         JOIN rel_recs rr
             ON rr.rel_id = ur.resolved_release_id
            AND (rr.track_folded = ur.recording_folded OR rr.rec_folded = ur.recording_folded)
-           AND (ur.version_qualifiers = rr.rec_vqual OR ur.version_qualifiers = rr.trk_vqual)
+           -- BOTH recording AND track version qualifiers must agree with source!
+           AND ur.version_qualifiers = rr.rec_vqual
+           AND ur.version_qualifiers = rr.trk_vqual
         JOIN mb_core.artist_credit rec_ac ON rec_ac.id = rr.rec_ac_id
         JOIN mb_core.artist_credit trk_ac ON trk_ac.id = rr.trk_ac_id
         WHERE
-            -- Mandatory artist credit verification (prevents selecting another artist's recording on a compilation!)
-            (
-                ur.resolved_artist_id IS NOT NULL
-                AND (
+            CASE
+                WHEN ur.resolved_artist_credit_id IS NOT NULL THEN
+                    (rr.rec_ac_id = ur.resolved_artist_credit_id OR rr.trk_ac_id = ur.resolved_artist_credit_id)
+                WHEN ur.resolved_artist_id IS NOT NULL THEN (
                     EXISTS (SELECT 1 FROM ac_artists a WHERE a.artist_credit = rr.rec_ac_id AND a.artist = ur.resolved_artist_id)
                     OR EXISTS (SELECT 1 FROM ac_artists a WHERE a.artist_credit = rr.trk_ac_id AND a.artist = ur.resolved_artist_id)
                 )
-            )
-            OR ur.source_artist_folded = {_sql_fold('rec_ac.name')}
-            OR ur.source_artist_folded = {_sql_fold('trk_ac.name')};
+                ELSE (
+                    ur.source_artist_folded = {_sql_fold('rec_ac.name')}
+                    OR ur.source_artist_folded = {_sql_fold('trk_ac.name')}
+                )
+            END;
 
         CREATE TABLE work.rec_exact_rel_resolved AS
         WITH ranked AS (
@@ -1940,38 +2285,53 @@ def _run_resolution_pipeline(
                 ROW_NUMBER() OVER (
                     PARTITION BY local_recording_id
                     ORDER BY
-                        CASE WHEN dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 0 ELSE 1 END,
+                        CASE WHEN has_full_play_evidence AND dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 0 ELSE 1 END,
                         COALESCE(dur_diff_ms, 999999999),
                         recording_mbid ASC
                 ) AS rn,
-                SUM(CASE WHEN dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 1 ELSE 0 END)
-                    OVER (PARTITION BY local_recording_id) AS dur_exact_cnt
+                SUM(CASE WHEN has_full_play_evidence AND dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 1 ELSE 0 END)
+                    OVER (PARTITION BY local_recording_id) AS dur_exact_cnt,
+                SUM(CASE WHEN has_full_play_evidence AND dur_diff_ms IS NOT NULL AND dur_diff_ms <= 15000 THEN 1 ELSE 0 END)
+                    OVER (PARTITION BY local_recording_id) AS dur_close_cnt
             FROM work.rec_exact_rel_cands
         )
         SELECT
             local_recording_id,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN recording_id ELSE NULL END AS recording_id,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN recording_mbid ELSE NULL END AS recording_mbid,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN recording_id ELSE NULL END AS recording_id,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN recording_mbid ELSE NULL END AS recording_mbid,
             CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid,
             canonical_recording_mbid,
             canonical_release_mbid,
             mb_recording_name,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN catalog_duration_ms ELSE NULL END AS catalog_duration_ms,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN catalog_duration_ms ELSE NULL END AS catalog_duration_ms,
             CASE
                 WHEN distinct_rec_cnt = 1 THEN 'artist_exact_release_track'
-                WHEN dur_exact_cnt = 1 THEN 'artist_exact_release_track_duration'
+                WHEN dur_exact_cnt = 1 AND dur_close_cnt = 1 THEN 'artist_exact_release_track_duration'
                 ELSE 'artist_exact_release_track_canonical'
             END AS match_method,
-            CASE WHEN distinct_rec_cnt = 1 THEN 'verified' ELSE 'probable' END AS status,
-            CASE WHEN distinct_rec_cnt = 1 THEN 'high' ELSE 'medium' END AS confidence,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN 'exact_recording' ELSE 'canonical_recording' END AS match_scope,
-            (distinct_rec_cnt > 1 AND dur_exact_cnt = 1) AS used_duration_for_matching,
+            CASE
+                WHEN distinct_rec_cnt = 1 AND artist_status = 'verified' AND album_status = 'verified' AND exact_credit_match
+                THEN 'verified'
+                ELSE 'probable'
+            END AS status,
+            CASE
+                WHEN distinct_rec_cnt = 1 AND artist_status = 'verified' AND album_status = 'verified' AND exact_credit_match
+                THEN 'high'
+                ELSE 'medium'
+            END AS confidence,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN 'exact_recording' ELSE 'canonical_recording' END AS match_scope,
+            (distinct_rec_cnt > 1 AND dur_exact_cnt = 1 AND dur_close_cnt = 1) AS used_duration_for_matching,
+            (distinct_rec_cnt > 1 AND dur_exact_cnt = 1 AND dur_close_cnt = 1) AS duration_gated_matching,
             'exact_rel_candidates=' || CAST(distinct_rec_cnt AS VARCHAR) AS evidence_note
         FROM ranked
-        WHERE rn = 1 AND (distinct_rec_cnt = 1 OR dur_exact_cnt = 1 OR (distinct_canon_cnt = 1 AND canonical_recording_mbid IS NOT NULL));
+        WHERE rn = 1
+          AND (
+              distinct_rec_cnt = 1
+              OR (dur_exact_cnt = 1 AND dur_close_cnt = 1)
+              OR (distinct_canon_cnt = 1 AND null_canon_cnt = 0)
+          );
 
         -- 3d-ii: Release-group track list (only for recs NOT matched on an exact release)
-        -- WITH mandatory artist credit & version verification!
         CREATE TABLE work.rec_rg_track_cands AS
         WITH needed_rgs AS (
             SELECT DISTINCT resolved_release_group_id AS rg_id
@@ -2012,12 +2372,16 @@ def _run_resolution_pipeline(
         )
         SELECT
             ur.local_recording_id,
+            ur.artist_status,
+            ur.album_status,
+            ur.has_full_play_evidence,
             rr.recording_id,
             rr.recording_mbid,
             rr.canonical_recording_mbid,
             rr.canonical_release_mbid,
             rr.mb_recording_name,
             rr.catalog_duration_ms,
+            (rec_ac.artist_count = 1 OR ur.resolved_artist_credit_id = rr.rec_ac_id OR ur.source_artist_folded = {_sql_fold('rec_ac.name')}) AS exact_credit_match,
             CASE
                 WHEN ur.supported_observed_length_ms IS NOT NULL AND rr.catalog_duration_ms IS NOT NULL
                 THEN ABS(ur.supported_observed_length_ms - rr.catalog_duration_ms)
@@ -2025,27 +2389,31 @@ def _run_resolution_pipeline(
             END AS dur_diff_ms,
             COUNT(DISTINCT rr.recording_id) OVER (PARTITION BY ur.local_recording_id) AS distinct_rec_cnt,
             COUNT(DISTINCT rr.canonical_recording_mbid) FILTER (WHERE rr.canonical_recording_mbid IS NOT NULL)
-                OVER (PARTITION BY ur.local_recording_id) AS distinct_canon_cnt
+                OVER (PARTITION BY ur.local_recording_id) AS distinct_canon_cnt,
+            COUNT(*) FILTER (WHERE rr.canonical_recording_mbid IS NULL)
+                OVER (PARTITION BY ur.local_recording_id) AS null_canon_cnt
         FROM work.unresolved_recs_1 ur
         JOIN rg_recs rr
             ON rr.rg_id = ur.resolved_release_group_id
            AND (rr.track_folded = ur.recording_folded OR rr.rec_folded = ur.recording_folded)
-           AND (ur.version_qualifiers = rr.rec_vqual OR ur.version_qualifiers = rr.trk_vqual)
+           AND ur.version_qualifiers = rr.rec_vqual
+           AND ur.version_qualifiers = rr.trk_vqual
         JOIN mb_core.artist_credit rec_ac ON rec_ac.id = rr.rec_ac_id
         JOIN mb_core.artist_credit trk_ac ON trk_ac.id = rr.trk_ac_id
         WHERE ur.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_exact_rel_resolved)
           AND ur.local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_exact_rel_cands)
-          AND (
-              (
-                  ur.resolved_artist_id IS NOT NULL
-                  AND (
-                      EXISTS (SELECT 1 FROM ac_artists a WHERE a.artist_credit = rr.rec_ac_id AND a.artist = ur.resolved_artist_id)
-                      OR EXISTS (SELECT 1 FROM ac_artists a WHERE a.artist_credit = rr.trk_ac_id AND a.artist = ur.resolved_artist_id)
-                  )
-              )
-              OR ur.source_artist_folded = {_sql_fold('rec_ac.name')}
-              OR ur.source_artist_folded = {_sql_fold('trk_ac.name')}
-          );
+          AND CASE
+                WHEN ur.resolved_artist_credit_id IS NOT NULL THEN
+                    (rr.rec_ac_id = ur.resolved_artist_credit_id OR rr.trk_ac_id = ur.resolved_artist_credit_id)
+                WHEN ur.resolved_artist_id IS NOT NULL THEN (
+                    EXISTS (SELECT 1 FROM ac_artists a WHERE a.artist_credit = rr.rec_ac_id AND a.artist = ur.resolved_artist_id)
+                    OR EXISTS (SELECT 1 FROM ac_artists a WHERE a.artist_credit = rr.trk_ac_id AND a.artist = ur.resolved_artist_id)
+                )
+                ELSE (
+                    ur.source_artist_folded = {_sql_fold('rec_ac.name')}
+                    OR ur.source_artist_folded = {_sql_fold('trk_ac.name')}
+                )
+              END;
 
         CREATE TABLE work.rec_rg_track_resolved AS
         WITH ranked AS (
@@ -2053,39 +2421,56 @@ def _run_resolution_pipeline(
                 ROW_NUMBER() OVER (
                     PARTITION BY local_recording_id
                     ORDER BY
-                        CASE WHEN dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 0 ELSE 1 END,
+                        CASE WHEN has_full_play_evidence AND dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 0 ELSE 1 END,
                         COALESCE(dur_diff_ms, 999999999),
                         recording_mbid ASC
                 ) AS rn,
-                SUM(CASE WHEN dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 1 ELSE 0 END)
-                    OVER (PARTITION BY local_recording_id) AS dur_exact_cnt
+                SUM(CASE WHEN has_full_play_evidence AND dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 1 ELSE 0 END)
+                    OVER (PARTITION BY local_recording_id) AS dur_exact_cnt,
+                SUM(CASE WHEN has_full_play_evidence AND dur_diff_ms IS NOT NULL AND dur_diff_ms <= 15000 THEN 1 ELSE 0 END)
+                    OVER (PARTITION BY local_recording_id) AS dur_close_cnt
             FROM work.rec_rg_track_cands
         )
         SELECT
             local_recording_id,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN recording_id ELSE NULL END AS recording_id,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN recording_mbid ELSE NULL END AS recording_mbid,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN recording_id ELSE NULL END AS recording_id,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN recording_mbid ELSE NULL END AS recording_mbid,
             CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid,
             canonical_recording_mbid,
             canonical_release_mbid,
             mb_recording_name,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN catalog_duration_ms ELSE NULL END AS catalog_duration_ms,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN catalog_duration_ms ELSE NULL END AS catalog_duration_ms,
             CASE
                 WHEN distinct_rec_cnt = 1 THEN 'artist_rg_track_exact'
-                WHEN dur_exact_cnt = 1 THEN 'artist_rg_track_duration_disambiguated'
+                WHEN dur_exact_cnt = 1 AND dur_close_cnt = 1 THEN 'artist_rg_track_duration_disambiguated'
                 ELSE 'artist_rg_track_canonical'
             END AS match_method,
-            CASE WHEN distinct_rec_cnt = 1 THEN 'verified' ELSE 'probable' END AS status,
-            CASE WHEN distinct_rec_cnt = 1 THEN 'high' ELSE 'medium' END AS confidence,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN 'exact_recording' ELSE 'canonical_recording' END AS match_scope,
-            (distinct_rec_cnt > 1 AND dur_exact_cnt = 1) AS used_duration_for_matching,
+            CASE
+                WHEN distinct_rec_cnt = 1 AND artist_status = 'verified' AND album_status = 'verified' AND exact_credit_match
+                THEN 'verified'
+                ELSE 'probable'
+            END AS status,
+            CASE
+                WHEN distinct_rec_cnt = 1 AND artist_status = 'verified' AND album_status = 'verified' AND exact_credit_match
+                THEN 'high'
+                ELSE 'medium'
+            END AS confidence,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN 'exact_recording' ELSE 'canonical_recording' END AS match_scope,
+            (distinct_rec_cnt > 1 AND dur_exact_cnt = 1 AND dur_close_cnt = 1) AS used_duration_for_matching,
+            (distinct_rec_cnt > 1 AND dur_exact_cnt = 1 AND dur_close_cnt = 1) AS duration_gated_matching,
             'rg_candidates=' || CAST(distinct_rec_cnt AS VARCHAR) AS evidence_note
         FROM ranked
-        WHERE rn = 1 AND (distinct_rec_cnt = 1 OR dur_exact_cnt = 1 OR (distinct_canon_cnt = 1 AND canonical_recording_mbid IS NOT NULL));
+        WHERE rn = 1
+          AND (
+              distinct_rec_cnt = 1
+              OR (dur_exact_cnt = 1 AND dur_close_cnt = 1)
+              OR (distinct_canon_cnt = 1 AND null_canon_cnt = 0)
+          );
         """
     )
 
-    # 3e. Artist + Exact Folded Recording Name (BEFORE canonical fallback so RG/artist ambiguity is NEVER erased!)
+    # 3e. Artist + Exact Folded Recording Name (single-artist credits for solo artists,
+    # exact credit match for collaborations, parent artist confidence ceiling enforced!)
     con.execute(
         f"""
         CREATE TABLE work.unresolved_recs_2 AS
@@ -2094,19 +2479,27 @@ def _run_resolution_pipeline(
           AND local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_rg_track_cands);
 
         CREATE TABLE work.rec_artist_title_cands AS
-        WITH needed_artists AS (
+        WITH solo_artists AS (
             SELECT DISTINCT resolved_artist_id AS artist_id
             FROM work.unresolved_recs_2
             WHERE resolved_artist_id IS NOT NULL AND artist_status IN ('verified', 'probable')
         ),
-        artist_credits AS (
+        solo_credits AS (
             SELECT DISTINCT acn.artist AS artist_id, acn.artist_credit
             FROM mb_core.artist_credit_name acn
-            WHERE acn.artist IN (SELECT artist_id FROM needed_artists)
+            JOIN mb_core.artist_credit ac ON ac.id = acn.artist_credit
+            WHERE acn.artist IN (SELECT artist_id FROM solo_artists)
+              AND ac.artist_count = 1
+        ),
+        collab_credits AS (
+            SELECT DISTINCT resolved_artist_credit_id AS artist_credit
+            FROM work.unresolved_recs_2
+            WHERE resolved_artist_credit_id IS NOT NULL AND artist_status IN ('verified', 'probable')
         ),
         mb_recs AS (
             SELECT
-                ac.artist_id,
+                sc.artist_id,
+                CAST(NULL AS INTEGER) AS match_artist_credit_id,
                 rec.id AS recording_id,
                 rec.gid AS recording_mbid,
                 {canon_rec_mbid_expr} AS canonical_recording_mbid,
@@ -2115,12 +2508,29 @@ def _run_resolution_pipeline(
                 rec.length AS catalog_duration_ms,
                 {_sql_fold('rec.name')} AS rec_folded,
                 {_sql_version_qualifiers('rec.name')} AS rec_vqual
-            FROM artist_credits ac
-            JOIN mb_core.recording rec ON rec.artist_credit = ac.artist_credit
+            FROM solo_credits sc
+            JOIN mb_core.recording rec ON rec.artist_credit = sc.artist_credit
+            {canon_rec_join}
+            UNION ALL
+            SELECT
+                CAST(NULL AS INTEGER),
+                cc.artist_credit,
+                rec.id,
+                rec.gid,
+                {canon_rec_mbid_expr},
+                {canon_rec_rel_expr},
+                rec.name,
+                rec.length,
+                {_sql_fold('rec.name')},
+                {_sql_version_qualifiers('rec.name')}
+            FROM collab_credits cc
+            JOIN mb_core.recording rec ON rec.artist_credit = cc.artist_credit
             {canon_rec_join}
         )
         SELECT
             ur.local_recording_id,
+            ur.artist_status,
+            ur.has_full_play_evidence,
             mr.recording_id,
             mr.recording_mbid,
             mr.canonical_recording_mbid,
@@ -2134,12 +2544,17 @@ def _run_resolution_pipeline(
             END AS dur_diff_ms,
             COUNT(DISTINCT mr.recording_id) OVER (PARTITION BY ur.local_recording_id) AS distinct_rec_cnt,
             COUNT(DISTINCT mr.canonical_recording_mbid) FILTER (WHERE mr.canonical_recording_mbid IS NOT NULL)
-                OVER (PARTITION BY ur.local_recording_id) AS distinct_canon_cnt
+                OVER (PARTITION BY ur.local_recording_id) AS distinct_canon_cnt,
+            COUNT(*) FILTER (WHERE mr.canonical_recording_mbid IS NULL)
+                OVER (PARTITION BY ur.local_recording_id) AS null_canon_cnt
         FROM work.unresolved_recs_2 ur
         JOIN mb_recs mr
-            ON mr.artist_id = ur.resolved_artist_id
-           AND mr.rec_folded = ur.recording_folded
+            ON mr.rec_folded = ur.recording_folded
            AND mr.rec_vqual = ur.version_qualifiers
+           AND (
+               (ur.resolved_artist_id IS NOT NULL AND mr.artist_id = ur.resolved_artist_id)
+               OR (ur.resolved_artist_credit_id IS NOT NULL AND mr.match_artist_credit_id = ur.resolved_artist_credit_id)
+           )
         WHERE ur.recording_folded <> '';
 
         CREATE TABLE work.rec_artist_title_resolved AS
@@ -2148,42 +2563,47 @@ def _run_resolution_pipeline(
                 ROW_NUMBER() OVER (
                     PARTITION BY local_recording_id
                     ORDER BY
-                        CASE WHEN dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 0 ELSE 1 END,
+                        CASE WHEN has_full_play_evidence AND dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 0 ELSE 1 END,
                         COALESCE(dur_diff_ms, 999999999),
                         recording_mbid ASC
                 ) AS rn,
-                SUM(CASE WHEN dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 1 ELSE 0 END)
-                    OVER (PARTITION BY local_recording_id) AS dur_exact_cnt
+                SUM(CASE WHEN has_full_play_evidence AND dur_diff_ms IS NOT NULL AND dur_diff_ms <= 4000 THEN 1 ELSE 0 END)
+                    OVER (PARTITION BY local_recording_id) AS dur_exact_cnt,
+                SUM(CASE WHEN has_full_play_evidence AND dur_diff_ms IS NOT NULL AND dur_diff_ms <= 15000 THEN 1 ELSE 0 END)
+                    OVER (PARTITION BY local_recording_id) AS dur_close_cnt
             FROM work.rec_artist_title_cands
         )
         SELECT
             local_recording_id,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN recording_id ELSE NULL END AS recording_id,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN recording_mbid ELSE NULL END AS recording_mbid,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN recording_id ELSE NULL END AS recording_id,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN recording_mbid ELSE NULL END AS recording_mbid,
             CAST(NULL AS VARCHAR) AS editorial_redirect_from_mbid,
             canonical_recording_mbid,
             canonical_release_mbid,
             mb_recording_name,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN catalog_duration_ms ELSE NULL END AS catalog_duration_ms,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN catalog_duration_ms ELSE NULL END AS catalog_duration_ms,
             CASE
                 WHEN distinct_rec_cnt = 1 THEN 'artist_recording_exact_unique'
-                WHEN dur_exact_cnt = 1 THEN 'artist_recording_duration_disambiguated'
+                WHEN dur_exact_cnt = 1 AND dur_close_cnt = 1 THEN 'artist_recording_duration_disambiguated'
                 ELSE 'artist_recording_canonical_unique'
             END AS match_method,
-            CASE WHEN distinct_rec_cnt = 1 THEN 'verified' ELSE 'probable' END AS status,
-            CASE WHEN distinct_rec_cnt = 1 THEN 'high' ELSE 'medium' END AS confidence,
-            CASE WHEN distinct_rec_cnt = 1 OR dur_exact_cnt = 1 THEN 'exact_recording' ELSE 'canonical_recording' END AS match_scope,
-            (distinct_rec_cnt > 1 AND dur_exact_cnt = 1) AS used_duration_for_matching,
+            CASE WHEN distinct_rec_cnt = 1 AND artist_status = 'verified' THEN 'verified' ELSE 'probable' END AS status,
+            CASE WHEN distinct_rec_cnt = 1 AND artist_status = 'verified' THEN 'high' ELSE 'medium' END AS confidence,
+            CASE WHEN distinct_rec_cnt = 1 OR (dur_exact_cnt = 1 AND dur_close_cnt = 1) THEN 'exact_recording' ELSE 'canonical_recording' END AS match_scope,
+            (distinct_rec_cnt > 1 AND dur_exact_cnt = 1 AND dur_close_cnt = 1) AS used_duration_for_matching,
+            (distinct_rec_cnt > 1 AND dur_exact_cnt = 1 AND dur_close_cnt = 1) AS duration_gated_matching,
             'candidates=' || CAST(distinct_rec_cnt AS VARCHAR) AS evidence_note
         FROM ranked
-        WHERE rn = 1 AND (distinct_rec_cnt = 1 OR dur_exact_cnt = 1 OR (distinct_canon_cnt = 1 AND canonical_recording_mbid IS NOT NULL));
+        WHERE rn = 1
+          AND (
+              distinct_rec_cnt = 1
+              OR (dur_exact_cnt = 1 AND dur_close_cnt = 1)
+              OR (distinct_canon_cnt = 1 AND null_canon_cnt = 0)
+          );
         """
     )
 
     # 3f. Canonical Data Lookup AS CANDIDATE GENERATION with INDEPENDENT artist & recording field checks!
-    # Never runs for entities that already have unresolved RG/artist ambiguity (preserving ambiguity!)
-    # Requires live core recording (JOIN mb_core.recording), separate artist & title agreement,
-    # version-qualifier agreement, and supported duration compatibility!
     if has_canonical:
         con.execute(
             f"""
@@ -2245,7 +2665,11 @@ def _run_resolution_pipeline(
                   AND ur.resolved_artist_mbid IS NOT NULL
             ),
             verified_fields AS (
-                SELECT *
+                SELECT *,
+                    (
+                        (supported_observed_length_ms IS NOT NULL AND catalog_duration_ms IS NOT NULL)
+                        OR (observed_dur_count >= 2 AND observed_max_ms IS NOT NULL AND catalog_duration_ms IS NOT NULL)
+                    ) AS duration_checked
                 FROM raw_hits
                 WHERE
                     -- INDEPENDENT ARTIST VERIFICATION (prevents boundary collisions like 'Radio' + 'Head 15 Step'!)
@@ -2258,9 +2682,9 @@ def _run_resolution_pipeline(
                         (lookup_kind = 'exact' AND recording_canonical_token <> '' AND recording_canonical_token = mb_canonical_token(mb_recording_name))
                         OR (lookup_kind = 'unremastered' AND recording_unremastered_canonical_token <> '' AND recording_unremastered_canonical_token = mb_canonical_token(mb_recording_name))
                     )
-                    -- Never merge distinct version qualifiers (live/remix/acoustic/demo/instrumental)
+                    -- Never merge distinct version qualifiers
                     AND src_vqual = mb_vqual
-                    -- Conservative duration compatibility guard (only using supported observed length or repeated max)
+                    -- Conservative duration compatibility guard
                     AND (
                         supported_observed_length_ms IS NULL
                         OR catalog_duration_ms IS NULL
@@ -2296,6 +2720,7 @@ def _run_resolution_pipeline(
                 'medium' AS confidence,
                 'canonical_recording' AS match_scope,
                 FALSE AS used_duration_for_matching,
+                duration_checked AS duration_gated_matching,
                 CASE WHEN lookup_kind = 'exact' THEN 'canonical_fields_verified' ELSE 'canonical_unremastered_verified' END AS evidence_note
             FROM ranked
             WHERE cnt = 1 AND rn = 1;
@@ -2309,7 +2734,7 @@ def _run_resolution_pipeline(
                 editorial_redirect_from_mbid VARCHAR, canonical_recording_mbid VARCHAR,
                 canonical_release_mbid VARCHAR, mb_recording_name VARCHAR, catalog_duration_ms INTEGER,
                 match_method VARCHAR, status VARCHAR, confidence VARCHAR, match_scope VARCHAR,
-                used_duration_for_matching BOOLEAN, evidence_note VARCHAR
+                used_duration_for_matching BOOLEAN, duration_gated_matching BOOLEAN, evidence_note VARCHAR
             );
             """
         )
@@ -2319,15 +2744,16 @@ def _run_resolution_pipeline(
         """
         CREATE TABLE work.resolved_recordings_base AS
         WITH assigned AS (
-            SELECT * FROM work.rec_direct_verified
-            UNION ALL SELECT * FROM work.rec_spotify_verified
-            UNION ALL SELECT * FROM work.rec_isrc_resolved
+            SELECT * FROM work.rec_strong_verified
+            UNION ALL SELECT * FROM work.rec_strong_canonical
             UNION ALL SELECT * FROM work.rec_exact_rel_resolved
             UNION ALL SELECT * FROM work.rec_rg_track_resolved
             UNION ALL SELECT * FROM work.rec_artist_title_resolved
             UNION ALL SELECT * FROM work.rec_canonical_lookup
         ),
         ambig_raw AS (
+            SELECT local_recording_id, cand_count, reason FROM work.rec_strong_ambig
+            UNION ALL
             SELECT local_recording_id, COUNT(DISTINCT recording_id) AS cand_count, 'multiple_recordings_in_exact_release' AS reason
             FROM work.rec_exact_rel_cands
             WHERE local_recording_id NOT IN (SELECT local_recording_id FROM work.rec_exact_rel_resolved)
@@ -2367,6 +2793,7 @@ def _run_resolution_pipeline(
             sr.observed_dur_count,
             sr.supported_observed_length_ms,
             sr.observed_max_ms,
+            sr.has_full_play_evidence,
             sr.qualifying_plays,
             CASE
                 WHEN cf.local_recording_id IS NOT NULL THEN 'conflicting'
@@ -2385,6 +2812,7 @@ def _run_resolution_pipeline(
             COALESCE(a.confidence, 'none') AS confidence,
             COALESCE(a.match_scope, 'none') AS match_scope,
             COALESCE(a.used_duration_for_matching, FALSE) AS used_duration_for_matching,
+            COALESCE(a.duration_gated_matching, FALSE) AS duration_gated_matching,
             COALESCE(ab.cand_count, CASE WHEN a.local_recording_id IS NOT NULL THEN 1 ELSE 0 END) AS candidate_count,
             cf.conflict_candidate_mbid,
             cf.conflict_candidate_name,
@@ -2399,7 +2827,6 @@ def _run_resolution_pipeline(
 
     # =========================================================================
     # STAGE 4: MISSING-ALBUM RELEASE-GROUP MULTIPLICITY ANALYSIS (NON-DESTRUCTIVE!)
-    # Never treats null release.status as Official; resolves secondary types by name!
     # =========================================================================
     if has_release_status:
         sec_names_sql = ", ".join(f"'{s}'" for s in _NON_STUDIO_SECONDARY_TYPES)
@@ -2548,6 +2975,7 @@ def _run_resolution_pipeline(
             rr.confidence AS recording_confidence,
             rr.match_scope AS recording_match_scope,
             rr.used_duration_for_matching,
+            rr.duration_gated_matching,
             rr.official_release_group_count,
             rr.unknown_status_release_group_count,
             rr.studio_album_rg_count,
@@ -2645,21 +3073,22 @@ def _run_resolution_pipeline(
         rec_conf AS (
             SELECT
                 'recording' AS entity_type,
-                local_recording_id AS local_entity_id,
+                s.local_recording_id AS local_entity_id,
                 'conflicting' AS candidate_kind,
-                conflict_candidate_mbid AS candidate_mbid,
-                conflict_candidate_name AS candidate_name,
-                conflict_reason AS candidate_detail,
+                s.recording_mbid AS candidate_mbid,
+                s.mb_recording_name AS candidate_name,
+                s.id_source || ':' || COALESCE(s.conflict_reason, c.conflict_reason) AS candidate_detail,
                 CAST(0 AS BIGINT) AS corroboration_score,
-                CAST(1 AS BIGINT) AS rank_num
-            FROM work.rec_conflicts_all
+                ROW_NUMBER() OVER (PARTITION BY s.local_recording_id ORDER BY s.id_source, s.recording_mbid) AS rank_num
+            FROM work.rec_strong_all s
+            JOIN work.rec_conflicts_all c ON c.local_recording_id = s.local_recording_id
         )
         SELECT * FROM art_ambig WHERE rank_num <= 10
         UNION ALL SELECT * FROM art_conf
         UNION ALL SELECT * FROM alb_ambig WHERE rank_num <= 10
         UNION ALL SELECT * FROM alb_conf
         UNION ALL SELECT * FROM rec_ambig WHERE rank_num <= 10
-        UNION ALL SELECT * FROM rec_conf;
+        UNION ALL SELECT * FROM rec_conf WHERE rank_num <= 10;
         """
     )
     t_rec_elapsed = round(time.monotonic() - t_rec, 2)
@@ -2711,17 +3140,22 @@ def resolve_listening_history(
     """Run deterministic, local, provider-independent entity resolution via DuckDB."""
     t0 = time.monotonic()
     history_raw = Path(history_path).expanduser()
-    if history_raw.is_symlink() or not history_raw.is_file():
+    if history_raw.is_symlink() or history_raw.parent.is_symlink() or not history_raw.is_file():
         raise FileNotFoundError(f"Source history file missing or symlinked: {history_raw}")
     history_p = history_raw.resolve()
 
     out_raw = Path(out_dir).expanduser()
     if out_raw.is_symlink():
         raise ValueError(f"Resolution output directory must not be a symlink: {out_raw}")
-    out_p = out_raw.resolve()
 
-    priv_root = Path(private_root).expanduser().resolve() if private_root is not None else out_p.parent
+    priv_raw = Path(private_root).expanduser() if private_root is not None else out_raw.parent
+    if priv_raw.is_symlink():
+        raise ValueError(f"Private root must not be a symlink: {priv_raw}")
+    priv_root = priv_raw.resolve()
+
+    # Validate physical disjointness and strict containment of out_dir inside priv_root BEFORE any mkdir/chmod!
     validate_disjoint_roots(store.root, priv_root)
+    out_p = ensure_safe_contained_path(priv_root, out_raw, label="resolution output directory", allow_root=True)
     validate_disjoint_roots(store.root, out_p)
     ensure_not_inside_repo(priv_root)
     ensure_not_inside_repo(out_p)
@@ -2730,6 +3164,8 @@ def resolve_listening_history(
     if not db_path.is_file() or db_path.is_symlink():
         raise FileNotFoundError(f"DuckDB catalog not found at {db_path}. Run `build-db` first.")
 
+    # Compute and verify catalog fingerprint (source hashes, extraction version, Parquet digests)
+    catalog_fingerprint = compute_catalog_fingerprint(store, snapshot_id, verify_parquet_digests=True)
     snap_manifest_path = store.manifest_path(snapshot_id, "snapshot_manifest.json")
     snap_manifest_sha = sha256_file(snap_manifest_path) if snap_manifest_path.is_file() else None
     source_history_sha = sha256_file(history_p)
@@ -2737,7 +3173,7 @@ def resolve_listening_history(
     history = _load_history_json(history_p)
     src_tables, source_totals = _extract_source_tables(history)
 
-    gen_id, staging_dir = begin_staging_generation(out_p)
+    gen_id, staging_dir = begin_staging_generation(out_p, private_root=priv_root)
     try:
         with open_private_duckdb(db_path, priv_root, store.root, limits=limits) as (con, _spill_dir):
             timings, conservation = _run_resolution_pipeline(con, src_tables, source_totals)
@@ -2777,12 +3213,14 @@ def resolve_listening_history(
             gen_id,
             staging_dir,
             snapshot_id=snapshot_id,
+            catalog_fingerprint=catalog_fingerprint,
             snapshot_manifest_sha256=snap_manifest_sha,
             source_history_path=history_p,
             source_history_sha256=source_history_sha,
             output_filenames=[fname for _, fname in exports],
             row_counts=counts,
             conservation=conservation,
+            private_root=priv_root,
             extra={
                 "artist_status": art_summary,
                 "album_status": alb_summary,

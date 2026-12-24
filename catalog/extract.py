@@ -2,19 +2,20 @@
 
 Security and integrity guarantees:
 - Enforces free disk safety floor before extraction.
-- Verifies SHA-256 digests and safe non-symlink paths of all source archives before reading.
-- Validates MusicBrainz SCHEMA_SEQUENCE against supported schema versions.
+- Verifies SHA-256 digests, profile archive completeness, and safe non-symlink paths before reading.
+- Requires supported MusicBrainz SCHEMA_SEQUENCE on all official relational dumps and matching
+  REPLICATION_SEQUENCE across relational archives in the same snapshot.
 - Verifies complete required table membership per archive and rejects unclassified canonical CSVs.
-- Binds cached table inventory entries to source archive SHA-256, extraction schema version, and Parquet digest.
+- Marks incomplete, interrupted, or selective extractions explicitly as `extraction_complete=False`
+  (`state='extracted_partial'`) so they can never be promoted as complete validated catalogs.
 - Preserves PostgreSQL CSV NULL semantics (unquoted empty is NULL; quoted "", "NULL", "\\N" are strings)
-  and handles quoted multiline values across Arrow block boundaries.
+  consistently across Arrow fast-path and Python RFC-4180 fallback.
 - Never masks parsing errors with bzip2 cleanup exit codes.
 """
 
 from __future__ import annotations
 
 import bz2
-import csv
 import io
 import json
 import os
@@ -26,7 +27,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Iterator
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -40,11 +41,12 @@ from .config import (
     MIN_FREE_DISK_GIB,
     SUPPORTED_MB_SCHEMA_SEQUENCES,
 )
-from .download import verify_snapshot_checksums
+from .download import infer_inclusion_profile, verify_snapshot_checksums
 from .schema import (
     CANONICAL_EXPECTED_TABLES,
     CANONICAL_OPTIONAL_COLUMNS,
     CANONICAL_REQUIRED_COLUMNS,
+    MB_TABLES,
     TableSpec,
     tables_for_archive,
 )
@@ -67,6 +69,20 @@ _PG_ESCAPE_MAP = {
     "f": "\f",
     "v": "\v",
 }
+
+
+def expected_tables_for_profile(inclusion_profile: dict[str, bool]) -> set[str]:
+    """Return the exact set of table names required for a complete extraction under `inclusion_profile`."""
+    expected: set[str] = set()
+    if inclusion_profile.get("core", True):
+        expected.update(spec.name for spec in tables_for_archive("mbdump.tar.bz2").values())
+    if inclusion_profile.get("derived"):
+        expected.update(spec.name for spec in tables_for_archive("mbdump-derived.tar.bz2").values())
+    if inclusion_profile.get("caa"):
+        expected.update(spec.name for spec in tables_for_archive("mbdump-cover-art-archive.tar.bz2").values())
+    if inclusion_profile.get("canonical"):
+        expected.update(CANONICAL_EXPECTED_TABLES.keys())
+    return expected
 
 
 def unescape_pg_copy_string(value: str) -> str:
@@ -103,6 +119,11 @@ def _unescape_batch(batch: pa.RecordBatch) -> pa.RecordBatch:
     return pa.RecordBatch.from_arrays(arrays, schema=batch.schema) if changed else batch
 
 
+def _guard_parquet_dest(dest_path: Path) -> None:
+    if dest_path.is_symlink() or dest_path.parent.is_symlink():
+        raise ValueError(f"Refusing symlinked Parquet extraction destination: {dest_path}")
+
+
 def stream_pg_copy_to_parquet(
     stream: BinaryIO,
     spec: TableSpec,
@@ -113,8 +134,10 @@ def stream_pg_copy_to_parquet(
 ) -> dict[str, Any]:
     """Stream a PostgreSQL COPY TSV fileobj directly into a ZSTD-compressed Parquet file."""
     t0 = time.monotonic()
+    _guard_parquet_dest(dest_path)
     schema = spec.arrow_schema()
     dest_path.parent.mkdir(parents=True, exist_ok=True)
+    _guard_parquet_dest(dest_path)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest_path.name}.", dir=dest_path.parent)
     os.close(fd)
     tmp_path = Path(tmp_name)
@@ -159,6 +182,7 @@ def stream_pg_copy_to_parquet(
                     batch = _unescape_batch(batch)
                     writer.write_batch(batch)
                     row_count += batch.num_rows
+        _guard_parquet_dest(dest_path)
         tmp_path.replace(dest_path)
     finally:
         if tmp_path.exists():
@@ -217,6 +241,64 @@ def _validate_canonical_headers(table_name: str, columns: list[str]) -> None:
         )
 
 
+def _iter_rfc4180_rows(text: str) -> Iterator[list[tuple[str, bool]]]:
+    """Quote-aware RFC 4180 / PostgreSQL CSV parser yielding `(value, was_quoted)` per field.
+
+    Distinguishes unquoted empty (`("", False)` -> SQL NULL) from quoted empty (`("", True)` -> `""`)
+    and handles arbitrary multiline quoted fields and doubled quotes `""`.
+    """
+    n = len(text)
+    i = 0
+    while i < n:
+        row: list[tuple[str, bool]] = []
+        while True:
+            if i < n and text[i] == '"':
+                i += 1
+                chars: list[str] = []
+                closed = False
+                while i < n:
+                    ch = text[i]
+                    if ch == '"':
+                        if i + 1 < n and text[i + 1] == '"':
+                            chars.append('"')
+                            i += 2
+                        else:
+                            i += 1
+                            closed = True
+                            break
+                    else:
+                        chars.append(ch)
+                        i += 1
+                if not closed:
+                    raise ValueError("Unterminated quoted field in CSV")
+                row.append(("".join(chars), True))
+                if i < n and text[i] == ",":
+                    i += 1
+                    continue
+                if i < n and text[i] == "\r":
+                    i += 1
+                if i < n and text[i] == "\n":
+                    i += 1
+                break
+            else:
+                start = i
+                while i < n and text[i] not in (",\r\n"):
+                    i += 1
+                val = text[start:i]
+                row.append((val, False))
+                if i < n and text[i] == ",":
+                    i += 1
+                    continue
+                if i < n and text[i] == "\r":
+                    i += 1
+                if i < n and text[i] == "\n":
+                    i += 1
+                break
+        if row == [("", False)] and i >= n:
+            break
+        yield row
+
+
 def _stream_csv_python_fallback(
     raw_bytes: bytes,
     table_name: str,
@@ -224,25 +306,19 @@ def _stream_csv_python_fallback(
     *,
     batch_rows: int = 50_000,
 ) -> tuple[int, list[dict[str, str]]]:
-    """Streaming RFC 4180 / PostgreSQL CSV fallback that handles arbitrary multiline fields cleanly."""
-    text_stream = io.TextIOWrapper(io.BytesIO(raw_bytes), encoding="utf-8", newline="")
-    reader = csv.reader(text_stream, delimiter=",", quotechar='"', doublequote=True)
-    header = next(reader, None)
-    if not header:
+    """Quote-preserving RFC 4180 / PostgreSQL CSV fallback matching PyArrow NULL semantics exactly."""
+    text = raw_bytes.decode("utf-8")
+    row_iter = _iter_rfc4180_rows(text)
+    header_row = next(row_iter, None)
+    if not header_row:
         raise ValueError(f"Empty canonical CSV for {table_name!r}")
+    header = [val for val, _ in header_row]
     _validate_canonical_headers(table_name, header)
 
     fields = [pa.field(name, _CANONICAL_COLUMN_TYPES.get(name, pa.string())) for name in header]
     schema = pa.schema(fields)
-    int_cols = {
-        i
-        for i, f in enumerate(schema)
-        if pa.types.is_integer(f.type)
-    }
+    int_cols = {i for i, f in enumerate(schema) if pa.types.is_integer(f.type)}
 
-    # Note: csv.reader cannot distinguish quoted "" from unquoted empty field without line context;
-    # for string fields we treat empty as None only when not needed, or preserve "" cleanly when parsed via Arrow.
-    # For fallback (triggered only when multiline spans small block), parse integer nulls and preserve string text.
     row_count = 0
     buf: list[list[Any]] = [[] for _ in header]
 
@@ -257,16 +333,17 @@ def _stream_csv_python_fallback(
             col_list.clear()
 
     with pq.ParquetWriter(dest_tmp, schema, compression="zstd", compression_level=3) as writer:
-        for row in reader:
+        for row in row_iter:
             if len(row) != len(header):
                 raise ValueError(
                     f"Malformed row in {table_name!r}: expected {len(header)} cols, got {len(row)}"
                 )
-            for i, val in enumerate(row):
+            for i, (val, was_quoted) in enumerate(row):
                 if i in int_cols:
                     buf[i].append(None if val == "" else int(val))
                 else:
-                    buf[i].append(val)
+                    # PostgreSQL FORMAT CSV: unquoted empty -> NULL, quoted "" -> empty string ""
+                    buf[i].append(None if (val == "" and not was_quoted) else val)
             if len(buf[0]) >= batch_rows:
                 flush(writer)
         flush(writer)
@@ -286,22 +363,22 @@ def stream_csv_to_parquet(
 ) -> dict[str, Any]:
     """Stream a PostgreSQL FORMAT CSV HEADER dump directly into ZSTD Parquet.
 
-    Preserves literal "NULL", "\\N", and quoted "" values, enables multiline quoted fields,
-    and validates table name and headers against upstream canonical schemas.
+    Preserves literal "NULL", "\\N", and quoted "" values, maps unquoted empty to NULL,
+    enables multiline quoted fields, and validates table name and headers against upstream schemas.
     """
     if table_name not in CANONICAL_EXPECTED_TABLES:
         raise ValueError(f"Unclassified canonical CSV table rejected: {table_name!r}")
 
     t0 = time.monotonic()
+    _guard_parquet_dest(dest_path)
     dest_path.parent.mkdir(parents=True, exist_ok=True)
+    _guard_parquet_dest(dest_path)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest_path.name}.", dir=dest_path.parent)
     os.close(fd)
     tmp_path = Path(tmp_name)
 
     row_count = 0
     schema_cols: list[dict[str, str]] = []
-    # Buffer only if stream is small enough to allow safe fallback on tiny-block multiline edge cases;
-    # for large multi-GB streams block_size=32 MiB easily encompasses any music title/metadata row.
     buffered: bytes | None = None
     try:
         try:
@@ -345,6 +422,7 @@ def stream_csv_to_parquet(
                 raise
             row_count, schema_cols = _stream_csv_python_fallback(buffered, table_name, tmp_path)
 
+        _guard_parquet_dest(dest_path)
         tmp_path.replace(dest_path)
     finally:
         if tmp_path.exists():
@@ -389,6 +467,7 @@ def _load_inventory(store: LocalCatalogStore, snapshot_id: str) -> dict[str, Any
         "pipeline_schema_version": PIPELINE_SCHEMA_VERSION,
         "extraction_schema_version": EXTRACTION_SCHEMA_VERSION,
         "snapshot_id": snapshot_id,
+        "extraction_complete": False,
         "tables": {},
         "archive_metadata": {},
         "updated_at_utc": None,
@@ -419,10 +498,12 @@ def _cached_table_valid(
     return sha256_file(dest) == recorded_pq_sha
 
 
-def _validate_schema_sequence(archive_name: str, raw_seq: str | None) -> int | None:
-    if raw_seq is None:
-        return None
-    text = raw_seq.strip()
+def _validate_schema_sequence(archive_name: str, raw_seq: str | None) -> int:
+    if raw_seq is None or not str(raw_seq).strip():
+        raise ValueError(
+            f"Missing required SCHEMA_SEQUENCE declaration in official relational dump {archive_name}"
+        )
+    text = str(raw_seq).strip()
     if not text.isdigit():
         raise ValueError(f"Invalid SCHEMA_SEQUENCE in {archive_name}: {raw_seq!r}")
     seq = int(text)
@@ -450,13 +531,17 @@ def extract_mb_tar_bz2(
     target_map = tables_for_archive(archive_name)
     if only_tables is not None:
         target_map = {k: v for k, v in target_map.items() if v.name in only_tables}
+        if not target_map:
+            return {"archive": archive_name, "extracted": 0, "skipped": 0, "seen_tables": []}
 
     prev_meta = inventory.get("archive_metadata", {}).get(archive_name, {})
     if (
         not force
         and prev_meta.get("source_archive_sha256") == archive_sha256
         and prev_meta.get("extraction_schema_version") == EXTRACTION_SCHEMA_VERSION
+        and "SCHEMA_SEQUENCE" in prev_meta
     ):
+        _validate_schema_sequence(archive_name, prev_meta.get("SCHEMA_SEQUENCE"))
         remaining = []
         for member_name, spec in target_map.items():
             dest = store.parquet_path(snapshot_id, spec.license_tier, spec.parquet_group, spec.parquet_name)
@@ -464,11 +549,20 @@ def extract_mb_tar_bz2(
                 remaining.append(member_name)
         if not remaining:
             print(f"[extract] Skipping {archive_name}: all {len(target_map)} tables verified up to date", flush=True)
-            return {"archive": archive_name, "extracted": 0, "skipped": len(target_map)}
+            return {
+                "archive": archive_name,
+                "extracted": 0,
+                "skipped": len(target_map),
+                "seen_tables": sorted(spec.name for spec in target_map.values()),
+            }
 
     print(f"[extract] Streaming {archive_name} ({archive_path.stat().st_size / (1024**2):.1f} MiB)...", flush=True)
     t_archive = time.monotonic()
     meta: dict[str, Any] = dict(prev_meta)
+    # Clear stale SCHEMA_SEQUENCE so the archive currently being read MUST declare it!
+    meta.pop("SCHEMA_SEQUENCE", None)
+    meta.pop("schema_sequence_int", None)
+
     extracted = 0
     skipped = 0
     seen_targets: set[str] = set()
@@ -480,7 +574,7 @@ def extract_mb_tar_bz2(
                 if not member.isfile():
                     continue
                 name = member.name.lstrip("./")
-                if name in ("TIMESTAMP", "SCHEMA_SEQUENCE", "COPYING", "README"):
+                if name in ("TIMESTAMP", "SCHEMA_SEQUENCE", "REPLICATION_SEQUENCE", "COPYING", "README"):
                     fobj = tf.extractfile(member)
                     if fobj is not None:
                         text = fobj.read(65536).decode("utf-8", errors="replace").strip()
@@ -522,7 +616,6 @@ def extract_mb_tar_bz2(
                 pass
         if proc is not None:
             if primary_exc is not None:
-                # Terminate cleanly without masking the original parsing/validation exception
                 proc.terminate()
                 try:
                     proc.wait(timeout=5)
@@ -535,12 +628,11 @@ def extract_mb_tar_bz2(
                 if rc != 0:
                     raise RuntimeError(f"bzip2 decompression failed for {archive_name} (rc={rc}): {stderr_out}")
 
-    # Validate SCHEMA_SEQUENCE if declared (core dump always declares it)
-    if "SCHEMA_SEQUENCE" in meta:
-        _validate_schema_sequence(archive_name, meta["SCHEMA_SEQUENCE"])
+    # Mandatory supported SCHEMA_SEQUENCE on all official MusicBrainz relational dumps!
+    meta["schema_sequence_int"] = _validate_schema_sequence(archive_name, meta.get("SCHEMA_SEQUENCE"))
 
-    # Verify all required tables for this archive were present!
-    if require_all_targets:
+    # Verify all required/requested tables for this archive were actually present!
+    if require_all_targets or only_tables is not None:
         expected_names = {spec.name for spec in target_map.values()}
         missing = sorted(expected_names - seen_targets)
         if missing:
@@ -553,7 +645,13 @@ def extract_mb_tar_bz2(
     meta["extracted_elapsed_seconds"] = round(time.monotonic() - t_archive, 2)
     inventory["archive_metadata"][archive_name] = meta
     _save_inventory(store, snapshot_id, inventory)
-    return {"archive": archive_name, "extracted": extracted, "skipped": skipped, "metadata": meta}
+    return {
+        "archive": archive_name,
+        "extracted": extracted,
+        "skipped": skipped,
+        "seen_tables": sorted(seen_targets),
+        "metadata": meta,
+    }
 
 
 def extract_canonical_tar_zst(
@@ -565,9 +663,18 @@ def extract_canonical_tar_zst(
     inventory: dict[str, Any],
     *,
     force: bool = False,
+    only_tables: set[str] | None = None,
     require_all_expected: bool = True,
 ) -> dict[str, Any]:
     """Stream verified MusicBrainz Canonical Data Dump (.tar.zst) CSVs directly to Parquet."""
+    wanted_canon = (
+        {t for t in CANONICAL_EXPECTED_TABLES if t in only_tables}
+        if only_tables is not None
+        else set(CANONICAL_EXPECTED_TABLES)
+    )
+    if not wanted_canon:
+        return {"archive": archive_name, "extracted": 0, "skipped": 0, "seen_tables": []}
+
     prev_meta = inventory.get("archive_metadata", {}).get(archive_name, {})
     if (
         not force
@@ -576,15 +683,20 @@ def extract_canonical_tar_zst(
     ):
         all_ok = all(
             _cached_table_valid(
-                store.parquet_path(snapshot_id, tier, "canonical", tname),
+                store.parquet_path(snapshot_id, CANONICAL_EXPECTED_TABLES[tname], "canonical", tname),
                 inventory["tables"].get(tname),
                 archive_sha256,
             )
-            for tname, tier in CANONICAL_EXPECTED_TABLES.items()
+            for tname in wanted_canon
         )
         if all_ok:
             print(f"[extract] Skipping {archive_name}: all canonical tables verified up to date", flush=True)
-            return {"archive": archive_name, "extracted": 0, "skipped": len(CANONICAL_EXPECTED_TABLES)}
+            return {
+                "archive": archive_name,
+                "extracted": 0,
+                "skipped": len(wanted_canon),
+                "seen_tables": sorted(wanted_canon),
+            }
 
     print(f"[extract] Streaming {archive_name} ({archive_path.stat().st_size / (1024**2):.1f} MiB)...", flush=True)
     t_archive = time.monotonic()
@@ -615,6 +727,8 @@ def extract_canonical_tar_zst(
                             f"Unclassified CSV {base!r} in canonical archive {archive_name}. "
                             "Explicitly classify its schema and license before extraction."
                         )
+                    if table_name not in wanted_canon:
+                        continue
                     seen_tables.add(table_name)
                     license_tier = CANONICAL_EXPECTED_TABLES[table_name]
                     dest = store.parquet_path(snapshot_id, license_tier, "canonical", table_name)
@@ -643,8 +757,8 @@ def extract_canonical_tar_zst(
                     )
                     _save_inventory(store, snapshot_id, inventory)
 
-    if require_all_expected:
-        missing = sorted(set(CANONICAL_EXPECTED_TABLES) - seen_tables)
+    if require_all_expected or only_tables is not None:
+        missing = sorted(wanted_canon - seen_tables)
         if missing:
             raise ValueError(f"Canonical archive {archive_name} missing required tables: {missing}")
 
@@ -653,7 +767,13 @@ def extract_canonical_tar_zst(
     meta["extracted_elapsed_seconds"] = round(time.monotonic() - t_archive, 2)
     inventory["archive_metadata"][archive_name] = meta
     _save_inventory(store, snapshot_id, inventory)
-    return {"archive": archive_name, "extracted": extracted, "skipped": skipped, "metadata": meta}
+    return {
+        "archive": archive_name,
+        "extracted": extracted,
+        "skipped": skipped,
+        "seen_tables": sorted(seen_tables),
+        "metadata": meta,
+    }
 
 
 def extract_snapshot(
@@ -675,7 +795,13 @@ def extract_snapshot(
             f"minimum safety floor is {min_free_disk_gib:.1f} GiB"
         )
 
-    # Mandatory preflight SHA-256 verification of all source archives
+    if only_tables is not None:
+        known_tables = set(MB_TABLES.keys()) | set(CANONICAL_EXPECTED_TABLES.keys())
+        unknown = sorted(set(only_tables) - known_tables)
+        if unknown:
+            raise ValueError(f"Requested unknown table(s) for extraction: {unknown}")
+
+    # Mandatory preflight SHA-256 and profile-archive completeness verification
     verification = verify_snapshot_checksums(store, snapshot_id)
     if not verification["all_verified"]:
         failed = [f for f in verification["files"] if not f.get("ok")]
@@ -685,9 +811,17 @@ def extract_snapshot(
 
     manifest_path = store.manifest_path(snapshot_id, "snapshot_manifest.json")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    inclusion_profile = infer_inclusion_profile(manifest)
     inventory = _load_inventory(store, snapshot_id)
 
+    # Mark incomplete at start so an interrupted extraction can never appear complete
+    inventory["extraction_complete"] = False
+    _save_inventory(store, snapshot_id, inventory)
+
     results = []
+    seen_all_tables: set[str] = set()
+    rep_sequences: set[str] = set()
+
     for _src_name, src in manifest.get("sources", {}).items():
         for file_info in src.get("files", []):
             archive_path = ensure_safe_subpath(store.root, file_info["relative_path"])
@@ -705,26 +839,53 @@ def extract_snapshot(
                     only_tables=only_tables,
                     require_all_targets=require_all_targets,
                 )
+                meta = inventory.get("archive_metadata", {}).get(archive_name, {})
+                if "REPLICATION_SEQUENCE" in meta:
+                    rep_sequences.add(str(meta["REPLICATION_SEQUENCE"]).strip())
             elif archive_name.endswith(".tar.zst"):
-                if only_tables is None or any(t in only_tables for t in CANONICAL_EXPECTED_TABLES):
-                    res = extract_canonical_tar_zst(
-                        store,
-                        snapshot_id,
-                        archive_path,
-                        archive_name,
-                        archive_sha,
-                        inventory,
-                        force=force,
-                        require_all_expected=require_all_targets,
-                    )
-                else:
-                    res = {"archive": archive_name, "extracted": 0, "skipped": len(CANONICAL_EXPECTED_TABLES)}
+                res = extract_canonical_tar_zst(
+                    store,
+                    snapshot_id,
+                    archive_path,
+                    archive_name,
+                    archive_sha,
+                    inventory,
+                    force=force,
+                    only_tables=only_tables,
+                    require_all_expected=require_all_targets,
+                )
             else:
                 raise ValueError(f"Unsupported archive format in manifest: {archive_name!r}")
+            seen_all_tables.update(res.get("seen_tables", []))
             results.append(res)
 
+    if len(rep_sequences) > 1:
+        raise ValueError(
+            f"Mismatched MusicBrainz REPLICATION_SEQUENCE across archives in {snapshot_id}: {sorted(rep_sequences)}"
+        )
+
+    if only_tables is not None:
+        missing_requested = sorted(set(only_tables) - seen_all_tables)
+        if missing_requested:
+            raise ValueError(
+                f"Requested table(s) were not found in snapshot {snapshot_id}: {missing_requested}"
+            )
+
+    expected_full_tables = expected_tables_for_profile(inclusion_profile)
+    is_complete = (
+        only_tables is None
+        and require_all_targets
+        and expected_full_tables <= set(inventory["tables"].keys())
+    )
+    inventory["extraction_complete"] = is_complete
+    inventory["inclusion_profile"] = inclusion_profile
+    _save_inventory(store, snapshot_id, inventory)
+
+    state = "extracted" if is_complete else "extracted_partial"
+    manifest["inclusion_profile"] = inclusion_profile
     manifest["archive_metadata"] = inventory.get("archive_metadata", {})
-    manifest["state"] = "extracted"
+    manifest["extraction_complete"] = is_complete
+    manifest["state"] = state
     manifest["extracted_at_utc"] = datetime.now(timezone.utc).isoformat()
     atomic_write_json(manifest_path, manifest)
 
@@ -741,7 +902,8 @@ def extract_snapshot(
     parquet_dir = store.root / "parquet" / snapshot_id
     return {
         "snapshot_id": snapshot_id,
-        "state": "extracted",
+        "state": state,
+        "extraction_complete": is_complete,
         "table_count": len(inventory["tables"]),
         "total_rows": sum(t["rows"] for t in inventory["tables"].values()),
         "cc0_parquet_bytes": directory_size_bytes(parquet_dir / "cc0"),

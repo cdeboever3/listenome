@@ -7,11 +7,16 @@ import json
 from typing import Sequence
 
 from .config import CatalogPaths
-from .download import download_snapshot, inspect_remote_snapshots, verify_snapshot_checksums
+from .download import (
+    download_snapshot,
+    inspect_remote_snapshots,
+    reconcile_legacy_snapshot_manifest,
+    verify_snapshot_checksums,
+)
 from .duckdb_catalog import build_duckdb_catalog
 from .duckdb_runtime import DuckDBLimits, cleanup_stale_temp_dirs
 from .extract import extract_snapshot
-from .storage import LocalCatalogStore, S3CatalogStore, directory_size_bytes, free_disk_gib
+from .storage import LocalCatalogStore, directory_size_bytes, free_disk_gib
 
 
 def _print_json(data: object) -> None:
@@ -19,9 +24,16 @@ def _print_json(data: object) -> None:
 
 
 def _resolve_snapshot_id(
-    store: LocalCatalogStore, requested: str | None, *, allow_acquired_fallback: bool = False
+    store: LocalCatalogStore,
+    requested: str | None,
+    *,
+    allow_acquired_fallback: bool = False,
+    prefer_acquired: bool = False,
 ) -> str:
-    sid = requested or store.read_latest_snapshot_id(allow_acquired_fallback=allow_acquired_fallback)
+    sid = requested or store.read_latest_snapshot_id(
+        allow_acquired_fallback=allow_acquired_fallback,
+        prefer_acquired=prefer_acquired,
+    )
     if not sid:
         raise SystemExit("No catalog snapshot found. Run `python3 -m catalog download` first.")
     return sid
@@ -56,18 +68,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl.add_argument("--skip-caa", action="store_true", help="Skip mbdump-cover-art-archive.tar.bz2")
     p_dl.add_argument("--skip-canonical", action="store_true", help="Skip canonical_data dump")
 
-    p_ver = sub.add_parser("verify", help="Verify SHA-256 checksums of downloaded immutable snapshots")
-    p_ver.add_argument("--snapshot-id", help="Snapshot ID (default: latest)")
+    p_rec = sub.add_parser(
+        "reconcile-manifest",
+        help="Reconcile a legacy pre-M4.9A acquisition manifest with the validated snapshot lifecycle without redownloading",
+    )
+    p_rec.add_argument("--snapshot-id", required=True, help="Explicit snapshot ID to reconcile")
+
+    p_ver = sub.add_parser("verify", help="Verify SHA-256 checksums, profile completeness, and schema headers")
+    p_ver.add_argument("--snapshot-id", help="Snapshot ID (default: latest acquired or validated)")
+    p_ver.add_argument("--check-headers", action="store_true", help="Also verify SCHEMA_SEQUENCE and REPLICATION_SEQUENCE headers")
 
     p_ext = sub.add_parser("extract", help="Stream verified snapshots to license-separated ZSTD Parquet")
-    p_ext.add_argument("--snapshot-id", help="Snapshot ID (default: latest)")
+    p_ext.add_argument("--snapshot-id", help="Snapshot ID (default: latest acquired or validated)")
     p_ext.add_argument("--force", action="store_true", help="Re-extract tables even if Parquet already exists")
-    p_ext.add_argument("--tables", help="Comma-separated subset of tables to extract")
+    p_ext.add_argument("--tables", help="Comma-separated subset of tables to extract (marks snapshot extracted_partial)")
 
     p_db = sub.add_parser("build-db", help="Build DuckDB analytical and entity-resolution catalog database")
-    p_db.add_argument("--snapshot-id", help="Snapshot ID (default: latest)")
+    p_db.add_argument("--snapshot-id", help="Snapshot ID (default: latest acquired or validated)")
     p_db.add_argument("--no-indexes", action="store_true", help="Skip materialized lookup tables")
-    p_db.add_argument("--s3-bucket", help="Build views pointing to s3://<bucket>/<prefix> Parquet URIs")
+    p_db.add_argument("--s3-bucket", help="[Disabled/deferred for M4.9C] Remote S3 Parquet views")
     p_db.add_argument("--s3-prefix", default="listenome-catalog", help="S3 key prefix")
 
     p_ref = sub.add_parser("refresh", help="Run full versioned snapshot refresh: download -> extract -> build-db")
@@ -81,25 +100,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_cl = sub.add_parser("cleanup-tmp", help="Clean up stale private/public DuckDB temp spill directories")
     p_cl.add_argument("--max-age-seconds", type=float, default=0.0, help="Only remove temp dirs older than N seconds")
 
-    p_s3 = sub.add_parser("sync-s3", help="Plan or execute allowlisted S3 synchronization of public catalog artifacts")
-    p_s3.add_argument("--snapshot-id", help="Snapshot ID (default: latest)")
+    p_s3 = sub.add_parser("sync-s3", help="[Disabled/deferred for M4.9C] S3 synchronization of public catalog artifacts")
+    p_s3.add_argument("--snapshot-id", help="Snapshot ID")
     p_s3.add_argument("--bucket", required=True, help="Target S3 bucket name")
     p_s3.add_argument("--prefix", default="listenome-catalog", help="Target S3 key prefix")
-    p_s3.add_argument("--include-snapshots", action="store_true", help="Include raw source archives in sync plan")
-    p_s3.add_argument("--cc0-only", action="store_true", help="Exclude CC-BY-NC-SA supplementary tables")
-    p_s3.add_argument("--execute", action="store_true", help="Actually upload via boto3 (default: dry-run)")
+    p_s3.add_argument("--include-snapshots", action="store_true")
+    p_s3.add_argument("--cc0-only", action="store_true")
+    p_s3.add_argument("--execute", action="store_true")
 
     p_res = sub.add_parser("resolve", help="Run local provider-independent entity resolution on private histories")
     p_res.add_argument("--snapshot-id", help="Snapshot ID (default: latest validated)")
     p_res.add_argument("--history", help="Path to history.listenome.gz (default: <private-dir>/history.listenome.gz)")
     p_res.add_argument("--out-dir", help="Output directory (default: <private-dir>/catalog-resolution)")
 
-    p_eval = sub.add_parser("evaluate", help="Evaluate enrichment coverage, precision, duration & album analysis")
+    p_eval = sub.add_parser("evaluate", help="Evaluate enrichment coverage, concordance, duration & album analysis")
     p_eval.add_argument("--snapshot-id", help="Snapshot ID (default: latest validated)")
     p_eval.add_argument("--history", help="Path to history.listenome.gz")
     p_eval.add_argument("--resolution-dir", help="Directory containing resolution generations")
 
-    p_art = sub.add_parser("export-artwork-hints", help="Export local artwork hints JSON for scripts/enrich-artwork.ts")
+    p_art = sub.add_parser("export-artwork-hints", help="Export local artwork hints JSON (opt-in experimental)")
     p_art.add_argument("--snapshot-id", help="Snapshot ID (default: latest validated)")
     p_art.add_argument("--history", help="Path to history.listenome.gz for generation verification")
     p_art.add_argument("--resolution-dir", help="Directory containing resolution generations")
@@ -130,24 +149,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         _print_json(manifest)
         return 0
 
+    if args.command == "reconcile-manifest":
+        res = reconcile_legacy_snapshot_manifest(store, args.snapshot_id)
+        _print_json(res)
+        return 0
+
     if args.command == "verify":
-        sid = _resolve_snapshot_id(store, args.snapshot_id, allow_acquired_fallback=True)
-        res = verify_snapshot_checksums(store, sid)
+        sid = _resolve_snapshot_id(store, args.snapshot_id, allow_acquired_fallback=True, prefer_acquired=True)
+        res = verify_snapshot_checksums(store, sid, verify_schema_headers=args.check_headers)
         _print_json(res)
         return 0 if res["all_verified"] else 1
 
     if args.command == "extract":
-        sid = _resolve_snapshot_id(store, args.snapshot_id, allow_acquired_fallback=True)
+        sid = _resolve_snapshot_id(store, args.snapshot_id, allow_acquired_fallback=True, prefer_acquired=True)
         only = {t.strip() for t in args.tables.split(",") if t.strip()} if args.tables else None
         res = extract_snapshot(store, sid, force=args.force, only_tables=only, require_all_targets=(only is None))
         _print_json(res)
         return 0
 
     if args.command == "build-db":
-        sid = _resolve_snapshot_id(store, args.snapshot_id, allow_acquired_fallback=True)
-        p_store = S3CatalogStore(args.s3_bucket, args.s3_prefix) if args.s3_bucket else None
+        if args.s3_bucket:
+            raise SystemExit(
+                "Remote S3 catalog construction (--s3-bucket) is disabled and deferred for M4.9C."
+            )
+        sid = _resolve_snapshot_id(store, args.snapshot_id, allow_acquired_fallback=True, prefer_acquired=True)
         res = build_duckdb_catalog(
-            store, sid, parquet_store=p_store, materialize_indexes=not args.no_indexes, limits=limits
+            store, sid, materialize_indexes=not args.no_indexes, limits=limits
         )
         _print_json(res)
         return 0
@@ -166,7 +193,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "status":
         sid = store.read_latest_snapshot_id()
-        acq_sid = store.read_latest_snapshot_id(allow_acquired_fallback=True)
+        acq_sid = store.read_latest_snapshot_id(allow_acquired_fallback=True, prefer_acquired=True)
         target_sid = args.snapshot_id or sid or acq_sid
         data = {
             "catalog_dir": str(paths.catalog_dir),
@@ -195,17 +222,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "sync-s3":
-        sid = _resolve_snapshot_id(store, args.snapshot_id)
-        s3 = S3CatalogStore(args.bucket, args.prefix)
-        plan = s3.plan_sync(
-            store,
-            sid,
-            include_snapshots=args.include_snapshots,
-            include_supplementary=not args.cc0_only,
+        raise SystemExit(
+            "S3 synchronization (`sync-s3`) is disabled and deferred for M4.9C pending AWS provisioning "
+            "and post-M4.9C security review."
         )
-        summary = s3.execute_sync(plan, dry_run=not args.execute)
-        _print_json(summary)
-        return 0
 
     if args.command == "resolve":
         from .resolve import resolve_listening_history

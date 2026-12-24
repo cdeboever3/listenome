@@ -1,10 +1,13 @@
-"""Snapshot discovery, resumable download with Range validation & recovery, SHA-256 verification."""
+"""Snapshot discovery, resumable download with Range & symlink validation, SHA-256 verification, and legacy manifest reconciliation."""
 
 from __future__ import annotations
 
+import bz2
 import email.utils
 import json
+import os
 import re
+import tarfile
 import time
 import urllib.request
 from datetime import datetime, timezone
@@ -18,6 +21,7 @@ from .config import (
     MB_CANONICAL_BASE_URL,
     MB_FULLEXPORT_BASE_URL,
     MIN_FREE_DISK_GIB,
+    SUPPORTED_MB_SCHEMA_SEQUENCES,
     USER_AGENT,
 )
 from .storage import (
@@ -25,6 +29,7 @@ from .storage import (
     atomic_write_json,
     ensure_safe_subpath,
     free_disk_gib,
+    reject_symlinks_to_boundary,
     sha256_file,
 )
 
@@ -136,15 +141,46 @@ def _validate_content_range(
 
 def _quarantine_corrupt_part(part: Path, reason: str) -> Path:
     """Move a corrupt partial file aside so fresh retry cannot get stuck."""
+    if part.is_symlink():
+        raise ValueError(f"Refusing to quarantine symlinked partial file: {part}")
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     quarantined = part.with_name(f"{part.name}.corrupt.{ts}")
     idx = 1
-    while quarantined.exists():
+    while quarantined.exists() or quarantined.is_symlink():
         quarantined = part.with_name(f"{part.name}.corrupt.{ts}.{idx}")
         idx += 1
     part.replace(quarantined)
     print(f"[download] Quarantined corrupt partial {part.name} -> {quarantined.name} ({reason})", flush=True)
     return quarantined
+
+
+def _assert_safe_download_paths(dest: Path, part: Path, *, boundary: Path | None = None) -> None:
+    """Reject symlinked destination, partial, or parent directory before any file operation."""
+    if boundary is not None:
+        reject_symlinks_to_boundary(dest, boundary, label="download destination")
+        reject_symlinks_to_boundary(part, boundary, label="download partial")
+    else:
+        if dest.parent.is_symlink():
+            raise ValueError(f"Refusing symlinked download directory: {dest.parent}")
+        if dest.is_symlink():
+            raise ValueError(f"Refusing symlinked destination archive: {dest}")
+        if part.is_symlink():
+            raise ValueError(f"Refusing symlinked partial download file: {part}")
+
+
+def _open_part_nofollow(part: Path, mode: str):
+    """Open partial download file strictly with O_NOFOLLOW so symlinks can never be followed."""
+    if part.is_symlink():
+        raise ValueError(f"Refusing symlinked partial download file: {part}")
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    if mode == "wb":
+        flags |= os.O_TRUNC
+    elif mode == "ab":
+        flags |= os.O_APPEND
+    else:
+        raise ValueError(f"Unsupported open mode: {mode!r}")
+    fd = os.open(str(part), flags, 0o644)
+    return os.fdopen(fd, mode)
 
 
 def download_file_resumable(
@@ -156,12 +192,15 @@ def download_file_resumable(
     progress_every_mb: int = 100,
     max_retries: int = 2,
     retry_backoff_seconds: float = 2.0,
+    boundary: Path | None = None,
 ) -> dict[str, Any]:
-    """Download a file with HTTP Range validation, corrupt-partial quarantine, retry, and SHA-256 verification.
-
-    Never discards or overwrites an already-verified destination file.
+    """Download a file with HTTP Range validation, symlink protection, corrupt-partial quarantine,
+    retry, and SHA-256 verification. Never discards or overwrites an already-verified destination file.
     """
+    part = dest.with_name(dest.name + ".part")
+    _assert_safe_download_paths(dest, part, boundary=boundary)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    _assert_safe_download_paths(dest, part, boundary=boundary)
     t0 = time.monotonic()
 
     if dest.exists():
@@ -183,11 +222,12 @@ def download_file_resumable(
             "elapsed_seconds": round(time.monotonic() - t0, 2),
         }
 
-    part = dest.with_name(dest.name + ".part")
     quarantined_files: list[str] = []
     last_error: Exception | None = None
 
     for attempt in range(max_retries + 1):
+        # Symlink errors must fail immediately without retry
+        _assert_safe_download_paths(dest, part, boundary=boundary)
         try:
             existing_bytes = part.stat().st_size if part.exists() else 0
             total_size = _http_head_size(url)
@@ -201,6 +241,7 @@ def download_file_resumable(
             if total_size is not None and existing_bytes == total_size and existing_bytes > 0:
                 actual_sha = sha256_file(part)
                 if not expected_sha256 or actual_sha == expected_sha256.lower():
+                    _assert_safe_download_paths(dest, part, boundary=boundary)
                     part.replace(dest)
                     return {
                         "filename": dest.name,
@@ -234,7 +275,6 @@ def download_file_resumable(
                             expected_write_end = cr_end + 1
                             mode = "ab"
                         elif status == 200:
-                            # Server ignored Range; restart cleanly
                             existing_bytes = 0
                             mode = "wb"
                         else:
@@ -255,7 +295,7 @@ def download_file_resumable(
                         * 1024
                         * 1024
                     )
-                    with part.open(mode) as fh:
+                    with _open_part_nofollow(part, mode) as fh:
                         while True:
                             chunk = resp.read(chunk_size)
                             if not chunk:
@@ -290,6 +330,7 @@ def download_file_resumable(
                     f"SHA-256 verification failed for {dest.name}: "
                     f"expected {expected_sha256}, got {actual_sha}"
                 )
+            _assert_safe_download_paths(dest, part, boundary=boundary)
             part.replace(dest)
             return {
                 "filename": dest.name,
@@ -302,6 +343,15 @@ def download_file_resumable(
                 "attempts": attempt + 1,
                 "elapsed_seconds": round(time.monotonic() - t0, 2),
             }
+        except ValueError as exc:
+            if "symlink" in str(exc).lower():
+                raise
+            last_error = exc
+            if attempt < max_retries:
+                if retry_backoff_seconds > 0:
+                    time.sleep(retry_backoff_seconds * (attempt + 1))
+                continue
+            break
         except Exception as exc:
             last_error = exc
             if attempt < max_retries:
@@ -340,6 +390,59 @@ def build_snapshot_id(
     if include_canonical:
         flags.append("canonical")
     return f"{base}__profile-{'-'.join(flags)}"
+
+
+def infer_inclusion_profile(manifest: dict[str, Any]) -> dict[str, bool]:
+    """Return explicit inclusion_profile from manifest or infer it from declared archives."""
+    explicit = manifest.get("inclusion_profile")
+    if isinstance(explicit, dict):
+        return {
+            "core": bool(explicit.get("core", True)),
+            "derived": bool(explicit.get("derived", False)),
+            "caa": bool(explicit.get("caa", False)),
+            "canonical": bool(explicit.get("canonical", False)),
+        }
+    filenames = {
+        str(f.get("filename", ""))
+        for src in (manifest.get("sources") or {}).values()
+        if isinstance(src, dict)
+        for f in (src.get("files") or [])
+        if isinstance(f, dict)
+    }
+    return {
+        "core": "mbdump.tar.bz2" in filenames,
+        "derived": "mbdump-derived.tar.bz2" in filenames,
+        "caa": "mbdump-cover-art-archive.tar.bz2" in filenames,
+        "canonical": any(fn.endswith(".tar.zst") for fn in filenames),
+    }
+
+
+def peek_mb_archive_metadata(archive_path: Path) -> dict[str, str]:
+    """Read leading tar metadata members (TIMESTAMP, SCHEMA_SEQUENCE, REPLICATION_SEQUENCE, COPYING)
+    from an official MusicBrainz .tar.bz2 archive in < 1 second without decompressing data tables.
+    """
+    if archive_path.is_symlink() or not archive_path.is_file():
+        raise ValueError(f"Unsafe or missing archive path: {archive_path}")
+    meta: dict[str, str] = {}
+    with bz2.open(archive_path, "rb") as raw_fh:
+        with tarfile.open(fileobj=raw_fh, mode="r|") as tf:
+            for idx, member in enumerate(tf):
+                name = member.name.lstrip("./")
+                if name.startswith("mbdump/"):
+                    break
+                if member.isfile() and name in (
+                    "TIMESTAMP",
+                    "SCHEMA_SEQUENCE",
+                    "REPLICATION_SEQUENCE",
+                    "COPYING",
+                    "README",
+                ):
+                    fobj = tf.extractfile(member)
+                    if fobj is not None:
+                        meta[name] = fobj.read(65536).decode("utf-8", errors="replace").strip()
+                if idx >= 15:
+                    break
+    return meta
 
 
 def inspect_remote_snapshots() -> dict[str, Any]:
@@ -406,7 +509,7 @@ def download_snapshot(
     """Download and verify a versioned snapshot into immutable source directories.
 
     Records state='acquired' and updates `latest-acquired.json` without advancing `latest.json`
-    (which advances only after extraction and DuckDB catalog validation succeed).
+    (which advances only after complete extraction and DuckDB catalog validation succeed).
     """
     free_gib = free_disk_gib(store.root)
     if free_gib < min_free_disk_gib:
@@ -431,7 +534,8 @@ def download_snapshot(
 
     mb_dir = ensure_safe_subpath(store.root, Path("snapshots") / "musicbrainz-fullexport" / mb_ver)
     mb_dir.mkdir(parents=True, exist_ok=True)
-    (mb_dir / "SHA256SUMS").write_text(mb_sums_text + "\n", encoding="utf-8")
+    sums_path = ensure_safe_subpath(store.root, Path("snapshots") / "musicbrainz-fullexport" / mb_ver / "SHA256SUMS")
+    sums_path.write_text(mb_sums_text + "\n", encoding="utf-8")
 
     wanted_mb = ["mbdump.tar.bz2"]
     if include_derived:
@@ -444,9 +548,11 @@ def download_snapshot(
         expected = mb_sums.get(fname)
         if not expected:
             raise ValueError(f"Checksum for {fname} missing in {mb_base}/SHA256SUMS")
-        dest = mb_dir / fname
+        dest = ensure_safe_subpath(store.root, Path("snapshots") / "musicbrainz-fullexport" / mb_ver / fname)
         print(f"[snapshot] Ensuring {fname} (expected sha256={expected[:12]}...)", flush=True)
-        rec = download_file_resumable(f"{mb_base}/{fname}", dest, expected_sha256=expected)
+        rec = download_file_resumable(
+            f"{mb_base}/{fname}", dest, expected_sha256=expected, boundary=store.root
+        )
         rec["relative_path"] = dest.relative_to(store.root).as_posix()
         rec["license_tier"] = _archive_license_tier(fname)
         mb_records.append(rec)
@@ -471,11 +577,18 @@ def download_snapshot(
 
         canon_dir = ensure_safe_subpath(store.root, Path("snapshots") / "musicbrainz-canonical" / canon_ver)
         canon_dir.mkdir(parents=True, exist_ok=True)
-        (canon_dir / f"{canon_archive}.sha256").write_text(canon_sha_text + "\n", encoding="utf-8")
+        sha_file = ensure_safe_subpath(
+            store.root, Path("snapshots") / "musicbrainz-canonical" / canon_ver / f"{canon_archive}.sha256"
+        )
+        sha_file.write_text(canon_sha_text + "\n", encoding="utf-8")
 
-        dest = canon_dir / canon_archive
+        dest = ensure_safe_subpath(
+            store.root, Path("snapshots") / "musicbrainz-canonical" / canon_ver / canon_archive
+        )
         print(f"[snapshot] Ensuring {canon_archive} (expected sha256={canon_sha[:12]}...)", flush=True)
-        rec = download_file_resumable(f"{canon_base}/{canon_archive}", dest, expected_sha256=canon_sha)
+        rec = download_file_resumable(
+            f"{canon_base}/{canon_archive}", dest, expected_sha256=canon_sha, boundary=store.root
+        )
         rec["relative_path"] = dest.relative_to(store.root).as_posix()
         rec["license_tier"] = "cc0"
         sources["musicbrainz_canonical"] = {
@@ -523,8 +636,20 @@ def download_snapshot(
     return snapshot_manifest
 
 
-def verify_snapshot_checksums(store: LocalCatalogStore, snapshot_id: str) -> dict[str, Any]:
-    """Re-verify SHA-256 digests and safe paths for all immutable source archives in a snapshot."""
+def verify_snapshot_checksums(
+    store: LocalCatalogStore,
+    snapshot_id: str,
+    *,
+    verify_schema_headers: bool = False,
+) -> dict[str, Any]:
+    """Re-verify SHA-256 digests, snapshot containment, and profile archive inventory.
+
+    Guarantees:
+    - Every declared source archive lives physically inside `<catalog_root>/snapshots/`.
+    - All archives required by `inclusion_profile` are present and SHA-256 verified.
+    - When `verify_schema_headers=True`, peeks every official `.tar.bz2` archive header to
+      verify a supported `SCHEMA_SEQUENCE` and matching `REPLICATION_SEQUENCE`.
+    """
     manifest_path = store.manifest_path(snapshot_id, "snapshot_manifest.json")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("snapshot_id") != snapshot_id:
@@ -539,8 +664,13 @@ def verify_snapshot_checksums(store: LocalCatalogStore, snapshot_id: str) -> dic
             "files": [],
         }
 
-    results = []
+    snapshots_root = (store.root / "snapshots").resolve()
+    results: list[dict[str, Any]] = []
     all_ok = True
+    seen_filenames: set[str] = set()
+    has_canonical_zst = False
+    replication_seqs: set[str] = set()
+
     for src_name, src in sources.items():
         files = src.get("files") if isinstance(src, dict) else None
         if not isinstance(files, list) or not files:
@@ -551,7 +681,7 @@ def verify_snapshot_checksums(store: LocalCatalogStore, snapshot_id: str) -> dic
             rel_path = file_info.get("relative_path")
             expected = file_info.get("sha256")
             fname = file_info.get("filename")
-            if not rel_path or not expected or not re.match(r"^[0-9a-fA-F]{64}$", str(expected)):
+            if not rel_path or not fname or not expected or not re.match(r"^[0-9a-fA-F]{64}$", str(expected)):
                 all_ok = False
                 results.append({"source": src_name, "file": fname, "ok": False, "reason": "invalid_manifest_entry"})
                 continue
@@ -561,23 +691,169 @@ def verify_snapshot_checksums(store: LocalCatalogStore, snapshot_id: str) -> dic
                 all_ok = False
                 results.append({"source": src_name, "file": fname, "ok": False, "reason": str(exc)})
                 continue
+            if not path.is_relative_to(snapshots_root):
+                all_ok = False
+                results.append({
+                    "source": src_name,
+                    "file": fname,
+                    "ok": False,
+                    "reason": "archive_path_outside_snapshots_dir",
+                })
+                continue
             if not path.is_file():
                 results.append({"source": src_name, "file": fname, "ok": False, "reason": "missing"})
                 all_ok = False
                 continue
+
             actual = sha256_file(path)
             ok = actual == str(expected).lower()
-            if not ok:
-                all_ok = False
-            results.append({
+            entry: dict[str, Any] = {
                 "source": src_name,
                 "file": fname,
                 "ok": ok,
                 "expected": str(expected).lower(),
                 "actual": actual,
                 "size_bytes": path.stat().st_size,
-            })
+            }
+            if ok:
+                seen_filenames.add(str(fname))
+                if str(fname).endswith(".tar.zst"):
+                    has_canonical_zst = True
+                if verify_schema_headers and str(fname).endswith(".tar.bz2"):
+                    hdr = peek_mb_archive_metadata(path)
+                    raw_seq = hdr.get("SCHEMA_SEQUENCE")
+                    if raw_seq is None or not raw_seq.strip().isdigit():
+                        ok = False
+                        entry["ok"] = False
+                        entry["reason"] = "missing_or_invalid_schema_sequence"
+                    else:
+                        seq_int = int(raw_seq.strip())
+                        entry["schema_sequence"] = seq_int
+                        if seq_int not in SUPPORTED_MB_SCHEMA_SEQUENCES:
+                            ok = False
+                            entry["ok"] = False
+                            entry["reason"] = f"unsupported_schema_sequence:{seq_int}"
+                    if "REPLICATION_SEQUENCE" in hdr:
+                        entry["replication_sequence"] = hdr["REPLICATION_SEQUENCE"]
+                        replication_seqs.add(hdr["REPLICATION_SEQUENCE"])
+                    if "TIMESTAMP" in hdr:
+                        entry["timestamp"] = hdr["TIMESTAMP"]
+            if not ok:
+                all_ok = False
+            results.append(entry)
+
+    # Validate completeness against declared inclusion_profile!
+    profile = manifest.get("inclusion_profile")
+    if isinstance(profile, dict):
+        expected_mb: list[str] = []
+        if profile.get("core", True):
+            expected_mb.append("mbdump.tar.bz2")
+        if profile.get("derived"):
+            expected_mb.append("mbdump-derived.tar.bz2")
+        if profile.get("caa"):
+            expected_mb.append("mbdump-cover-art-archive.tar.bz2")
+        for req_name in expected_mb:
+            if req_name not in seen_filenames:
+                all_ok = False
+                results.append(
+                    {
+                        "source": "musicbrainz_fullexport",
+                        "file": req_name,
+                        "ok": False,
+                        "reason": "missing_required_archive_for_inclusion_profile",
+                    }
+                )
+        if profile.get("canonical") and not has_canonical_zst:
+            all_ok = False
+            results.append(
+                {
+                    "source": "musicbrainz_canonical",
+                    "file": "*.tar.zst",
+                    "ok": False,
+                    "reason": "missing_required_archive_for_inclusion_profile",
+                }
+            )
+
+    if verify_schema_headers and len(replication_seqs) > 1:
+        all_ok = False
+        results.append(
+            {
+                "source": "musicbrainz_fullexport",
+                "file": None,
+                "ok": False,
+                "reason": f"mismatched_replication_sequences:{sorted(replication_seqs)}",
+            }
+        )
 
     if not results:
         all_ok = False
-    return {"snapshot_id": snapshot_id, "all_verified": all_ok, "files": results}
+    return {
+        "snapshot_id": snapshot_id,
+        "all_verified": all_ok,
+        "inclusion_profile": infer_inclusion_profile(manifest),
+        "files": results,
+    }
+
+
+def reconcile_legacy_snapshot_manifest(store: LocalCatalogStore, snapshot_id: str) -> dict[str, Any]:
+    """Upgrade a pre-M4.9A acquisition manifest to the validated snapshot lifecycle without redownloading.
+
+    - Preserves all verified immutable archives under `snapshots/`.
+    - Infers & stamps `inclusion_profile` and `state='acquired'` if missing.
+    - Verifies all archives, SHA-256 checksums, `SCHEMA_SEQUENCE`, and `REPLICATION_SEQUENCE`.
+    - Records `manifests/latest-acquired.json` and removes any unvalidated legacy `manifests/latest.json`.
+    """
+    manifest_path = store.manifest_path(snapshot_id, "snapshot_manifest.json")
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Snapshot manifest not found: {manifest_path}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("snapshot_id") != snapshot_id:
+        raise ValueError(f"Snapshot manifest ID mismatch: expected {snapshot_id!r}")
+
+    profile = infer_inclusion_profile(manifest)
+    manifest["inclusion_profile"] = profile
+    if manifest.get("state") not in ("acquired", "extracted_partial", "extracted", "validated"):
+        manifest["state"] = "acquired"
+    manifest["reconciled_at_utc"] = datetime.now(timezone.utc).isoformat()
+    atomic_write_json(manifest_path, manifest)
+
+    verification = verify_snapshot_checksums(store, snapshot_id, verify_schema_headers=True)
+    if not verification["all_verified"]:
+        raise ValueError(
+            f"Legacy snapshot {snapshot_id} failed verification during reconciliation: {verification['files']}"
+        )
+
+    # Record verified archive header metadata in manifest
+    header_meta = {
+        f["file"]: {
+            k: f[k]
+            for k in ("schema_sequence", "replication_sequence", "timestamp")
+            if k in f
+        }
+        for f in verification["files"]
+        if f.get("file") and any(k in f for k in ("schema_sequence", "replication_sequence", "timestamp"))
+    }
+    if header_meta:
+        manifest.setdefault("archive_header_verification", {}).update(header_meta)
+        atomic_write_json(manifest_path, manifest)
+
+    # Ensure latest-acquired.json points to this snapshot, and remove unvalidated legacy latest.json
+    store.write_latest_acquired_snapshot_id(
+        snapshot_id,
+        {"acquired_at_utc": manifest.get("acquired_at_utc") or manifest["reconciled_at_utc"]},
+    )
+    removed_legacy_latest = False
+    latest_path = store.latest_manifest_path()
+    if latest_path.is_file():
+        latest_data = json.loads(latest_path.read_text(encoding="utf-8"))
+        if latest_data.get("state") != "validated":
+            latest_path.unlink()
+            removed_legacy_latest = True
+
+    return {
+        "snapshot_id": snapshot_id,
+        "state": manifest["state"],
+        "inclusion_profile": profile,
+        "removed_unvalidated_latest_pointer": removed_legacy_latest,
+        "verification": verification,
+    }

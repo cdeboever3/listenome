@@ -100,7 +100,7 @@ def test_p0_1_ambiguous_recording_uniqueness_and_conservation(tmp_path: Path) ->
         inv,
     )
     atomic_write_json(store.manifest_path(sid, "table_inventory.json"), {"snapshot_id": sid, "tables": inv})
-    build_duckdb_catalog(store, sid, materialize_indexes=False)
+    build_duckdb_catalog(store, sid, materialize_indexes=False, allow_incomplete=True)
 
     private_dir = tmp_path / "private"
     private_dir.mkdir()
@@ -225,31 +225,11 @@ def test_p0_3_disjoint_roots_and_s3_allowlist_protection(tmp_path: Path) -> None
 
     s3 = S3CatalogStore("listenome-public", "catalog")
 
-    # 2. Clean validated snapshot produces CC0-only plan with tier-filtered inventory and latest.json LAST
-    cc0_plan = s3.plan_sync(store, sid, include_snapshots=False, include_supplementary=False)
-    keys = [o.s3_key for o in cc0_plan]
-    assert keys[-1] == "catalog/manifests/latest.json"
-    assert any(k.endswith("table_inventory.cc0.json") for k in keys)
-    assert not any("supplementary_cc_by_nc_sa" in k for k in keys)
-    cc0_inv_obj = next(o for o in cc0_plan if o.s3_key.endswith("table_inventory.cc0.json"))
-    cc0_inv_data = json.loads(cc0_inv_obj.local_path.read_text(encoding="utf-8"))
-    assert all(t["license_tier"] == "cc0" for t in cc0_inv_data["tables"].values())
-
-    # 3. Symlink to private parquet inside public CC0 tree MUST be rejected!
-    secret_pq = tmp_path / "private" / "secret_resolved.parquet"
-    pq.write_table(pa.table({"secret": ["private-data"]}), secret_pq)
-    sneaky_link = store.root / "parquet" / sid / "cc0" / "core" / "leaked.parquet"
-    sneaky_link.symlink_to(secret_pq)
-    with pytest.raises(ValueError, match="symlink"):
+    # 2. S3 sync planning & execution are explicitly disabled/deferred for M4.9C
+    with pytest.raises(RuntimeError, match="disabled and deferred"):
         s3.plan_sync(store, sid, include_snapshots=False, include_supplementary=False)
-    sneaky_link.unlink()
-
-    # 4. Unexpected regular file inside public CC0 tree MUST be rejected!
-    rogue_file = store.root / "parquet" / sid / "cc0" / "core" / "rogue.parquet"
-    pq.write_table(pa.table({"secret": ["private-data"]}), rogue_file)
-    with pytest.raises(ValueError, match="Unexpected unregistered file"):
-        s3.plan_sync(store, sid, include_snapshots=False, include_supplementary=False)
-    rogue_file.unlink()
+    with pytest.raises(RuntimeError, match="disabled and deferred"):
+        s3.execute_sync([], dry_run=True)
 
 
 # =============================================================================

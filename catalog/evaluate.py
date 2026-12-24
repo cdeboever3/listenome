@@ -1,4 +1,5 @@
-"""Independent metadata enrichment evaluation with conserved denominators and masked-ID benchmarks.
+"""Independent metadata enrichment evaluation with conserved denominators, honest concordance metrics,
+separated identifier-free vs provider-assisted masked benchmarks, and stratified manual audit sampling.
 
 All stdout and evaluation-report.json outputs are strictly aggregate and anonymized (listeners 1..N).
 Private stratified manual validation samples are saved ONLY inside the private resolution directory
@@ -8,6 +9,7 @@ with mode 0600.
 from __future__ import annotations
 
 import copy
+import math
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,12 +17,329 @@ from typing import Any
 
 from .duckdb_runtime import DuckDBLimits, open_private_duckdb
 from .generations import load_verified_generation
+from .normalize import fold_text, strip_benign_remaster_suffix, valid_mbid, version_qualifiers
 from .resolve import _load_history_json, resolve_history_in_memory
-from .storage import LocalCatalogStore, atomic_write_json, ensure_not_inside_repo, validate_disjoint_roots
+from .storage import (
+    LocalCatalogStore,
+    atomic_write_json,
+    compute_catalog_fingerprint,
+    ensure_not_inside_repo,
+    ensure_safe_contained_path,
+    ensure_safe_private_output_file,
+    validate_disjoint_roots,
+)
 
 
 def _pct(num: int | float, den: int | float) -> float:
     return round(100.0 * num / den, 2) if den else 0.0
+
+
+def _wilson_ci95(k: int, n: int) -> list[float] | None:
+    """Return 95% Wilson score confidence interval [low_pct, high_pct] for k successes in n trials."""
+    if n <= 0:
+        return None
+    z = 1.959963984540054
+    p = k / n
+    denom = 1.0 + (z * z) / n
+    center = (p + (z * z) / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * n)) / n)) / denom
+    return [round(max(0.0, (center - half) * 100.0), 2), round(min(100.0, (center + half) * 100.0), 2)]
+
+
+def _freeze_independent_gold_labels(
+    history: dict[str, Any],
+    con: Any,
+    *,
+    has_canonical_rec_redir: bool,
+    has_artist_alias: bool,
+) -> dict[str, Any]:
+    """Freeze evaluation labels directly from raw source MusicBrainz IDs verified against `cat.mb_core`,
+    strictly INDEPENDENT of production `ev.resolved_*` decisions.
+    """
+    raw_artists = history.get("artists", [])
+    raw_albums = history.get("albums", [])
+    raw_recs = history.get("recordings", [])
+
+    # 1. Artists with raw source MBID verified directly against mb_core.artist (+ redirect + name/alias check)
+    art_mbids = {
+        a["id"]: valid_mbid((a.get("identifiers") or {}).get("musicbrainz"))
+        for a in raw_artists
+    }
+    art_names = {a["id"]: a.get("name") or "" for a in raw_artists}
+    unique_art_mbids = sorted({m for m in art_mbids.values() if m})
+    mb_art_lookup: dict[str, tuple[int, str, str, str]] = {}
+    if unique_art_mbids:
+        placeholders = ", ".join(["?"] * len(unique_art_mbids))
+        for gid, aid, canon_gid, name, sort_name in con.execute(
+            f"""
+            SELECT a.gid, a.id, a.gid, a.name, a.sort_name
+            FROM mb_core.artist a WHERE a.gid IN ({placeholders})
+            UNION ALL
+            SELECT r.gid, a.id, a.gid, a.name, a.sort_name
+            FROM mb_core.artist_gid_redirect r
+            JOIN mb_core.artist a ON a.id = r.new_id
+            WHERE r.gid IN ({placeholders})
+            """,
+            unique_art_mbids + unique_art_mbids,
+        ).fetchall():
+            mb_art_lookup[gid] = (int(aid), str(canon_gid), str(name or ""), str(sort_name or ""))
+
+    artist_aliases: dict[int, set[str]] = {}
+    if has_artist_alias and mb_art_lookup:
+        aids = sorted({v[0] for v in mb_art_lookup.values()})
+        ph = ", ".join(["?"] * len(aids))
+        for aid, aname in con.execute(
+            f"SELECT artist, name FROM mb_core.artist_alias WHERE artist IN ({ph})", aids
+        ).fetchall():
+            artist_aliases.setdefault(int(aid), set()).add(fold_text(aname))
+
+    gold_artists: dict[str, str] = {}
+    for aid, src_mbid in art_mbids.items():
+        if not src_mbid or src_mbid not in mb_art_lookup:
+            continue
+        mb_id, canon_gid, mb_name, mb_sort = mb_art_lookup[src_mbid]
+        src_f = fold_text(art_names.get(aid, ""))
+        if not src_f or src_f in {fold_text(mb_name), fold_text(mb_sort)} or src_f in artist_aliases.get(mb_id, set()):
+            gold_artists[aid] = canon_gid
+
+    # 2. Named albums with raw source release MBID verified directly against mb_core.release -> release_group
+    alb_mbids = {
+        alb["id"]: valid_mbid((alb.get("identifiers") or {}).get("musicbrainz"))
+        for alb in raw_albums
+    }
+    unique_alb_mbids = sorted({m for m in alb_mbids.values() if m})
+    mb_alb_lookup: dict[str, tuple[str, str, str, str]] = {}
+    if unique_alb_mbids:
+        ph = ", ".join(["?"] * len(unique_alb_mbids))
+        for src_gid, rel_name, rg_gid, rg_name in con.execute(
+            f"""
+            SELECT rel.gid, rel.name, rg.gid, rg.name
+            FROM mb_core.release rel
+            JOIN mb_core.release_group rg ON rg.id = rel.release_group
+            WHERE rel.gid IN ({ph})
+            UNION ALL
+            SELECT rgr.gid, rel.name, rg.gid, rg.name
+            FROM mb_core.release_gid_redirect rgr
+            JOIN mb_core.release rel ON rel.id = rgr.new_id
+            JOIN mb_core.release_group rg ON rg.id = rel.release_group
+            WHERE rgr.gid IN ({ph})
+            """,
+            unique_alb_mbids + unique_alb_mbids,
+        ).fetchall():
+            mb_alb_lookup[str(src_gid)] = (str(rel_name or ""), str(rg_gid), str(rg_name or ""), str(src_gid))
+
+    gold_albums: dict[str, str] = {}
+    for alb in raw_albums:
+        name = alb.get("name") or ""
+        folded = fold_text(name)
+        if not folded or folded == "unknown album":
+            continue
+        src_mbid = alb_mbids.get(alb["id"])
+        if not src_mbid or src_mbid not in mb_alb_lookup:
+            continue
+        rel_name, rg_gid, rg_name, _ = mb_alb_lookup[src_mbid]
+        unrem = strip_benign_remaster_suffix(name)
+        if folded in {fold_text(rel_name), fold_text(rg_name)} or (
+            unrem and unrem in {fold_text(rel_name), fold_text(rg_name)}
+        ):
+            gold_albums[alb["id"]] = rg_gid
+
+    # 3. Recordings with raw source recording MBID verified directly against mb_core.recording (+ canonical family)
+    rec_mbids = {
+        r["id"]: valid_mbid((r.get("identifiers") or {}).get("musicbrainz"))
+        for r in raw_recs
+    }
+    unique_rec_mbids = sorted({m for m in rec_mbids.values() if m})
+    mb_rec_lookup: dict[str, tuple[str, str, str | None]] = {}
+    if unique_rec_mbids:
+        ph = ", ".join(["?"] * len(unique_rec_mbids))
+        canon_join = (
+            "LEFT JOIN mb_canonical.canonical_recording_redirect crr ON crr.recording_mbid = rec.gid"
+            if has_canonical_rec_redir
+            else ""
+        )
+        canon_col = "crr.canonical_recording_mbid" if has_canonical_rec_redir else "CAST(NULL AS VARCHAR)"
+        for src_gid, rec_gid, rec_name, canon_gid in con.execute(
+            f"""
+            SELECT rec.gid, rec.gid, rec.name, {canon_col}
+            FROM mb_core.recording rec
+            {canon_join}
+            WHERE rec.gid IN ({ph})
+            UNION ALL
+            SELECT rgr.gid, rec.gid, rec.name, {canon_col}
+            FROM mb_core.recording_gid_redirect rgr
+            JOIN mb_core.recording rec ON rec.id = rgr.new_id
+            {canon_join}
+            WHERE rgr.gid IN ({ph})
+            """,
+            unique_rec_mbids + unique_rec_mbids,
+        ).fetchall():
+            mb_rec_lookup[str(src_gid)] = (
+                str(rec_gid),
+                str(rec_name or ""),
+                str(canon_gid) if canon_gid is not None else None,
+            )
+
+    gold_recs: dict[str, tuple[str, str | None]] = {}
+    for r in raw_recs:
+        src_mbid = rec_mbids.get(r["id"])
+        if not src_mbid or src_mbid not in mb_rec_lookup:
+            continue
+        rec_gid, mb_name, canon_gid = mb_rec_lookup[src_mbid]
+        title = r.get("name") or ""
+        folded = fold_text(title)
+        unrem = strip_benign_remaster_suffix(title)
+        if version_qualifiers(title) != version_qualifiers(mb_name):
+            continue
+        if folded == fold_text(mb_name) or (unrem and unrem == fold_text(mb_name)):
+            gold_recs[r["id"]] = (rec_gid, canon_gid)
+
+    return {
+        "artists": gold_artists,
+        "albums": gold_albums,
+        "recordings": gold_recs,
+    }
+
+
+def _score_simple_entity(
+    gold: dict[str, str],
+    targets: set[str],
+    preds: list[dict[str, Any]],
+    id_col: str,
+    mbid_col: str,
+) -> dict[str, Any]:
+    pmap = {row[id_col]: row for row in preds}
+    correct = wrong = abstained = verified_correct = verified_wrong = 0
+    for lid in sorted(targets):
+        row = pmap.get(lid)
+        if not row or row["status"] not in ("verified", "probable") or not row.get(mbid_col):
+            abstained += 1
+            continue
+        if row[mbid_col] == gold[lid]:
+            correct += 1
+            if row["status"] == "verified":
+                verified_correct += 1
+        else:
+            wrong += 1
+            if row["status"] == "verified":
+                verified_wrong += 1
+    attempted = correct + wrong
+    total = len(targets)
+    ver_attempted = verified_correct + verified_wrong
+    return {
+        "denominator_gold_count": total,
+        "attempted": attempted,
+        "correct": correct,
+        "wrong": wrong,
+        "abstained": abstained,
+        "precision_pct": _pct(correct, attempted),
+        "precision_ci95_pct": _wilson_ci95(correct, attempted),
+        "recovery_pct": _pct(correct, total),
+        "wrong_assignment_pct": _pct(wrong, total),
+        "abstention_pct": _pct(abstained, total),
+        "verified_attempted": ver_attempted,
+        "verified_correct": verified_correct,
+        "verified_wrong": verified_wrong,
+        "verified_precision_pct": _pct(verified_correct, ver_attempted),
+        "verified_precision_ci95_pct": _wilson_ci95(verified_correct, ver_attempted),
+    }
+
+
+def _score_recordings_strict(
+    gold_recs: dict[str, tuple[str, str | None]],
+    targets: set[str],
+    preds: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Score recording recovery with STRICT separation of exact-identity vs canonical-family accuracy.
+
+    An incorrect `resolved_recording_mbid` is ALWAYS counted as `exact_wrong`, even if its
+    `canonical_recording_mbid` happens to match the gold canonical family.
+    """
+    pmap = {row["local_recording_id"]: row for row in preds}
+    total = len(targets)
+
+    # 1. Exact-identity scoring (strictly resolved_recording_mbid == gold_exact)
+    ex_correct = ex_wrong = ex_abstained = ex_ver_ok = ex_ver_bad = 0
+    # 2. Canonical-family scoring (strictly over gold recordings with a known mb_canonical family)
+    can_gold_total = can_correct = can_wrong = can_abstained = can_ver_ok = can_ver_bad = 0
+
+    for lid in sorted(targets):
+        gold_exact, gold_canon = gold_recs[lid]
+        row = pmap.get(lid)
+        is_matched = bool(row and row["status"] in ("verified", "probable"))
+        is_verified = bool(row and row["status"] == "verified")
+        p_exact = row.get("resolved_recording_mbid") if is_matched else None
+        p_canon = row.get("canonical_recording_mbid") if is_matched else None
+
+        # Exact-identity check: ONLY when resolver claims an exact recording MBID
+        if not p_exact:
+            ex_abstained += 1
+        elif p_exact == gold_exact:
+            ex_correct += 1
+            if is_verified:
+                ex_ver_ok += 1
+        else:
+            # Wrong exact recording is ALWAYS an exact mismatch, regardless of canonical family!
+            ex_wrong += 1
+            if is_verified:
+                ex_ver_bad += 1
+
+        # Canonical-family check: strictly over gold entities with a canonical family in mb_canonical
+        if gold_canon is not None:
+            can_gold_total += 1
+            pred_family = p_canon or p_exact
+            if not pred_family:
+                can_abstained += 1
+            elif pred_family == gold_canon:
+                can_correct += 1
+                if is_verified:
+                    can_ver_ok += 1
+            else:
+                can_wrong += 1
+                if is_verified:
+                    can_ver_bad += 1
+
+    ex_attempted = ex_correct + ex_wrong
+    ex_ver_attempted = ex_ver_ok + ex_ver_bad
+    can_attempted = can_correct + can_wrong
+    can_ver_attempted = can_ver_ok + can_ver_bad
+
+    return {
+        "exact_identity": {
+            "denominator_gold_count": total,
+            "attempted": ex_attempted,
+            "correct": ex_correct,
+            "wrong": ex_wrong,
+            "abstained": ex_abstained,
+            "precision_pct": _pct(ex_correct, ex_attempted),
+            "precision_ci95_pct": _wilson_ci95(ex_correct, ex_attempted),
+            "recovery_pct": _pct(ex_correct, total),
+            "wrong_assignment_pct": _pct(ex_wrong, total),
+            "abstention_pct": _pct(ex_abstained, total),
+            "verified_attempted": ex_ver_attempted,
+            "verified_correct": ex_ver_ok,
+            "verified_wrong": ex_ver_bad,
+            "verified_precision_pct": _pct(ex_ver_ok, ex_ver_attempted),
+            "verified_precision_ci95_pct": _wilson_ci95(ex_ver_ok, ex_ver_attempted),
+        },
+        "canonical_family": {
+            "denominator_canonical_gold_count": can_gold_total,
+            "attempted": can_attempted,
+            "correct": can_correct,
+            "wrong": can_wrong,
+            "abstained": can_abstained,
+            "precision_pct": _pct(can_correct, can_attempted),
+            "precision_ci95_pct": _wilson_ci95(can_correct, can_attempted),
+            "recovery_pct": _pct(can_correct, can_gold_total),
+            "wrong_assignment_pct": _pct(can_wrong, can_gold_total),
+            "abstention_pct": _pct(can_abstained, can_gold_total),
+            "verified_attempted": can_ver_attempted,
+            "verified_correct": can_ver_ok,
+            "verified_wrong": can_ver_bad,
+            "verified_precision_pct": _pct(can_ver_ok, can_ver_attempted),
+            "verified_precision_ci95_pct": _wilson_ci95(can_ver_ok, can_ver_attempted),
+        },
+    }
 
 
 def run_masked_identifier_benchmark(
@@ -32,155 +351,123 @@ def run_masked_identifier_benchmark(
     private_root: Path,
     limits: DuckDBLimits | None = None,
     max_entities: int = 2000,
+    has_canonical_rec_redir: bool = True,
+    has_artist_alias: bool = True,
 ) -> dict[str, Any]:
-    """Mask verified direct MusicBrainz identifiers on a cloned in-memory history and measure
-    recovery precision, recall, false-positive rate, and abstention rate against held-out labels.
+    """Run separated identifier-free and provider-assisted masked-ID concordance benchmarks.
+
+    Guarantees:
+    - Gold labels are frozen directly from raw source MusicBrainz IDs against `mb_core`,
+      independently of production resolution decisions.
+    - `identifier_free_recovery` masks ALL provider identifiers (`musicbrainz`, `spotify`, `isrc`)
+      consistently across ALL artists, albums, and recordings to prevent cross-entity ID leakage.
+    - `provider_assisted_recovery` masks `musicbrainz` across all entities while retaining
+      non-MB provider IDs (`spotify`, `isrc`) for entities carrying them.
+    - Reports exact-identity and canonical-family metrics strictly separately, with Wilson 95% CIs.
     """
-    gold_artists = {
-        r[0]: r[1]
-        for r in con.execute(
-            """
-            SELECT local_artist_id, resolved_artist_mbid
-            FROM ev.resolved_artists
-            WHERE status = 'verified' AND match_method IN ('mbid_exact', 'mbid_redirect')
-              AND resolved_artist_mbid IS NOT NULL
-            """
-        ).fetchall()
-    }
-    gold_albums = {
-        r[0]: r[1]
-        for r in con.execute(
-            """
-            SELECT local_album_id, resolved_release_group_mbid
-            FROM ev.resolved_albums
-            WHERE status = 'verified' AND match_method IN ('mbid_release_exact', 'mbid_release_redirect')
-              AND NOT is_placeholder AND resolved_release_group_mbid IS NOT NULL
-            """
-        ).fetchall()
-    }
-    gold_recs = {
-        r[0]: (r[1], r[2])
-        for r in con.execute(
-            """
-            SELECT local_recording_id, resolved_recording_mbid, canonical_recording_mbid
-            FROM ev.resolved_recordings
-            WHERE status = 'verified' AND match_method IN ('mbid_recording_exact', 'mbid_recording_redirect')
-              AND resolved_recording_mbid IS NOT NULL
-            """
-        ).fetchall()
-    }
+    history = _load_history_json(history_path)
+    gold = _freeze_independent_gold_labels(
+        history,
+        con,
+        has_canonical_rec_redir=has_canonical_rec_redir,
+        has_artist_alias=has_artist_alias,
+    )
+    gold_artists: dict[str, str] = gold["artists"]
+    gold_albums: dict[str, str] = gold["albums"]
+    gold_recs: dict[str, tuple[str, str | None]] = gold["recordings"]
 
     if not (gold_artists or gold_albums or gold_recs):
         return {
             "executed": False,
             "reason": "no_verified_direct_mbid_entities_available",
-            "artists": None,
-            "albums_release_group": None,
-            "recordings": None,
+            "metric_interpretation": (
+                "Concordance against frozen verified MusicBrainz source identifiers "
+                "(self-held-out concordance, not independent external ground truth)."
+            ),
+            "identifier_free_recovery": None,
+            "provider_assisted_recovery": None,
         }
 
-    history = _load_history_json(history_path)
-    masked = copy.deepcopy(history)
-
-    # Cap deterministically if history is huge so benchmark stays fast while preserving full context
     target_artists = set(sorted(gold_artists)[:max_entities])
     target_albums = set(sorted(gold_albums)[:max_entities])
     target_recs = set(sorted(gold_recs)[:max_entities])
 
-    for a in masked.get("artists", []):
-        if a["id"] in target_artists and a.get("identifiers"):
-            a["identifiers"] = {k: v for k, v in a["identifiers"].items() if k != "musicbrainz"}
-    for alb in masked.get("albums", []):
-        if alb["id"] in target_albums and alb.get("identifiers"):
-            alb["identifiers"] = {k: v for k, v in alb["identifiers"].items() if k != "musicbrainz"}
-    for rec in masked.get("recordings", []):
-        if rec["id"] in target_recs and rec.get("identifiers"):
-            rec["identifiers"] = {k: v for k, v in rec["identifiers"].items() if k not in ("musicbrainz", "spotify", "isrc")}
+    # 1. IDENTIFIER-FREE BENCHMARK: strip ALL provider IDs across ALL entities so zero
+    #    propagated IDs (e.g. recording Spotify URI -> artist crosswalk) can leak!
+    masked_id_free = copy.deepcopy(history)
+    for section in ("artists", "albums", "recordings"):
+        for item in masked_id_free.get(section, []):
+            if item.get("identifiers"):
+                item["identifiers"] = {
+                    k: v for k, v in item["identifiers"].items() if k not in ("musicbrainz", "spotify", "isrc")
+                }
 
-    pred = resolve_history_in_memory(store, snapshot_id, masked, private_root=private_root, limits=limits)
+    pred_free = resolve_history_in_memory(
+        store, snapshot_id, masked_id_free, private_root=private_root, limits=limits
+    )
+    id_free_result = {
+        "masking_policy": "all_provider_ids_stripped_across_all_entities",
+        "artists": _score_simple_entity(
+            gold_artists, target_artists, pred_free["artists"], "local_artist_id", "resolved_artist_mbid"
+        ),
+        "albums_release_group": _score_simple_entity(
+            gold_albums, target_albums, pred_free["albums"], "local_album_id", "resolved_release_group_mbid"
+        ),
+        "recordings": _score_recordings_strict(gold_recs, target_recs, pred_free["recordings"]),
+    }
 
-    def _score_simple(
-        gold: dict[str, str],
-        targets: set[str],
-        preds: list[dict[str, Any]],
-        id_col: str,
-        mbid_col: str,
-    ) -> dict[str, Any]:
-        pmap = {row[id_col]: row for row in preds}
-        correct = wrong = abstained = verified_correct = verified_wrong = 0
-        for lid in sorted(targets):
-            row = pmap.get(lid)
-            if not row or row["status"] not in ("verified", "probable") or not row.get(mbid_col):
-                abstained += 1
-                continue
-            if row[mbid_col] == gold[lid]:
-                correct += 1
-                if row["status"] == "verified":
-                    verified_correct += 1
-            else:
-                wrong += 1
-                if row["status"] == "verified":
-                    verified_wrong += 1
-        attempted = correct + wrong
-        total = len(targets)
-        return {
-            "gold_count": total,
-            "correct": correct,
-            "wrong": wrong,
-            "abstained": abstained,
-            "precision_pct": _pct(correct, attempted),
-            "recall_pct": _pct(correct, total),
-            "abstention_pct": _pct(abstained, total),
-            "verified_precision_pct": _pct(verified_correct, verified_correct + verified_wrong),
+    # 2. PROVIDER-ASSISTED BENCHMARK: strip `musicbrainz` across all entities, keep `spotify`/`isrc`,
+    #    and score strictly on targets that actually carry non-MB provider identifiers!
+    artists_with_non_mb: set[str] = set()
+    for a in history.get("artists", []):
+        ids = a.get("identifiers") or {}
+        if a["id"] in target_artists and ids.get("spotify"):
+            artists_with_non_mb.add(a["id"])
+    recs_with_non_mb: set[str] = set()
+    for r in history.get("recordings", []):
+        ids = r.get("identifiers") or {}
+        if ids.get("spotify") or ids.get("isrc"):
+            if r["id"] in target_recs:
+                recs_with_non_mb.add(r["id"])
+            if r.get("artistId") in target_artists and ids.get("spotify"):
+                artists_with_non_mb.add(r["artistId"])
+
+    if artists_with_non_mb or recs_with_non_mb:
+        masked_provider = copy.deepcopy(history)
+        for section in ("artists", "albums", "recordings"):
+            for item in masked_provider.get(section, []):
+                if item.get("identifiers"):
+                    item["identifiers"] = {
+                        k: v for k, v in item["identifiers"].items() if k != "musicbrainz"
+                    }
+        pred_prov = resolve_history_in_memory(
+            store, snapshot_id, masked_provider, private_root=private_root, limits=limits
+        )
+        provider_assisted_result: dict[str, Any] = {
+            "executed": True,
+            "masking_policy": "musicbrainz_stripped_non_mb_provider_ids_retained",
+            "artists": _score_simple_entity(
+                gold_artists, artists_with_non_mb, pred_prov["artists"], "local_artist_id", "resolved_artist_mbid"
+            ),
+            "recordings": _score_recordings_strict(gold_recs, recs_with_non_mb, pred_prov["recordings"]),
         }
-
-    # Recordings: distinguish exact recording recovery vs canonical-group recovery
-    rec_pmap = {row["local_recording_id"]: row for row in pred["recordings"]}
-    r_exact = r_canon = r_wrong = r_abstained = r_ver_ok = r_ver_bad = 0
-    for lid in sorted(target_recs):
-        gold_exact, gold_canon = gold_recs[lid]
-        row = rec_pmap.get(lid)
-        if not row or row["status"] not in ("verified", "probable"):
-            r_abstained += 1
-            continue
-        p_exact = row.get("resolved_recording_mbid")
-        p_canon = row.get("canonical_recording_mbid")
-        if p_exact and p_exact == gold_exact:
-            r_exact += 1
-            if row["status"] == "verified":
-                r_ver_ok += 1
-        elif (p_canon and (p_canon == gold_exact or (gold_canon and p_canon == gold_canon))) or (
-            p_exact and gold_canon and p_exact == gold_canon
-        ):
-            r_canon += 1
-            if row["status"] == "verified":
-                r_ver_ok += 1
-        else:
-            r_wrong += 1
-            if row["status"] == "verified":
-                r_ver_bad += 1
-
-    r_recovered = r_exact + r_canon
-    r_attempted = r_recovered + r_wrong
-    r_total = len(target_recs)
+    else:
+        provider_assisted_result = {
+            "executed": False,
+            "reason": "no_gold_entities_with_non_mb_provider_ids",
+            "artists": None,
+            "recordings": None,
+        }
 
     return {
         "executed": True,
-        "artists": _score_simple(gold_artists, target_artists, pred["artists"], "local_artist_id", "resolved_artist_mbid"),
-        "albums_release_group": _score_simple(
-            gold_albums, target_albums, pred["albums"], "local_album_id", "resolved_release_group_mbid"
+        "metric_interpretation": (
+            "Concordance against frozen verified MusicBrainz source identifiers "
+            "(self-held-out masked-ID concordance, not independent external ground truth). "
+            "Exact-identity accuracy and canonical-family accuracy are reported strictly separately."
         ),
-        "recordings": {
-            "gold_count": r_total,
-            "recovered_exact": r_exact,
-            "recovered_canonical": r_canon,
-            "wrong": r_wrong,
-            "abstained": r_abstained,
-            "precision_pct": _pct(r_recovered, r_attempted),
-            "recall_pct": _pct(r_recovered, r_total),
-            "abstention_pct": _pct(r_abstained, r_total),
-            "verified_precision_pct": _pct(r_ver_ok, r_ver_ok + r_ver_bad),
-        },
+        "identifier_free_recovery": id_free_result,
+        "provider_assisted_recovery": provider_assisted_result,
     }
 
 
@@ -196,10 +483,22 @@ def evaluate_enrichment(
 ) -> dict[str, Any]:
     """Produce an auditable aggregate evaluation report across all listening histories."""
     t0 = time.monotonic()
-    res_p = Path(resolution_dir).resolve()
-    hist_p = Path(history_path).resolve()
-    priv_root = Path(private_root).expanduser().resolve() if private_root is not None else res_p.parent
+    hist_raw = Path(history_path).expanduser()
+    if hist_raw.is_symlink() or hist_raw.parent.is_symlink() or not hist_raw.is_file():
+        raise FileNotFoundError(f"Source history file missing or unsafe: {hist_raw}")
+    hist_p = hist_raw.resolve()
+
+    res_raw = Path(resolution_dir).expanduser()
+    if res_raw.is_symlink():
+        raise ValueError(f"Resolution directory must not be a symlink: {res_raw}")
+
+    priv_raw = Path(private_root).expanduser() if private_root is not None else res_raw.parent
+    if priv_raw.is_symlink():
+        raise ValueError(f"Private root must not be a symlink: {priv_raw}")
+    priv_root = priv_raw.resolve()
+
     validate_disjoint_roots(store.root, priv_root)
+    res_p = ensure_safe_contained_path(priv_root, res_raw, label="resolution directory", allow_root=True)
     validate_disjoint_roots(store.root, res_p)
     ensure_not_inside_repo(priv_root)
 
@@ -207,12 +506,23 @@ def evaluate_enrichment(
     if not db_path.is_file() or db_path.is_symlink():
         raise FileNotFoundError(f"Catalog DuckDB not found at {db_path}")
 
+    # Verify catalog fingerprint BEFORE trusting any derived resolution generation!
+    catalog_fingerprint = compute_catalog_fingerprint(store, snapshot_id, verify_parquet_digests=True)
     gen_dir, gen_manifest = load_verified_generation(
         res_p,
         expected_snapshot_id=snapshot_id,
+        expected_catalog_fingerprint=catalog_fingerprint,
         expected_history_path=hist_p,
+        private_root=priv_root,
         require_history_match=True,
         verify_output_digests=True,
+    )
+
+    sample_out_path = ensure_safe_private_output_file(
+        priv_root, res_p / "manual-validation-sample.json", label="manual validation sample", forbidden_paths=[hist_p]
+    )
+    report_out_path = ensure_safe_private_output_file(
+        priv_root, res_p / "evaluation-report.json", label="evaluation report", forbidden_paths=[hist_p]
     )
 
     with open_private_duckdb(db_path, priv_root, store.root, limits=limits) as (con, _spill_dir):
@@ -239,6 +549,8 @@ def evaluate_enrichment(
         has_rg_dates_cc0 = ("ref", "release_group_first_dates_cc0") in existing
         has_artist_rels = ("ref", "artist_relationships") in existing
         has_artists_enriched = ("ref", "artists_enriched") in existing
+        has_canon_rec_redir = ("mb_canonical", "canonical_recording_redirect") in existing
+        has_artist_alias = ("mb_core", "artist_alias") in existing
 
         listeners = [
             r[0]
@@ -251,7 +563,6 @@ def evaluate_enrichment(
         # 1. Conserved Overall & Per-Listener Coverage (retaining unidentified plays!)
         # ------------------------------------------------------------------
         def entity_breakdown(listener_filter: str = "TRUE") -> dict[str, Any]:
-            # Exact conserved denominators from source_summary!
             s_row = con.execute(
                 f"""
                 SELECT
@@ -274,7 +585,6 @@ def evaluate_enrichment(
             all_obs_ms = int(s_row[4])
             ident_obs_ms = int(s_row[5])
 
-            # Artists: ONLY listened-to artists (plays > 0) for active denominators; report catalog total separately
             art_rows = con.execute(
                 f"""
                 WITH active_artists AS (
@@ -306,7 +616,6 @@ def evaluate_enrichment(
                 """
             ).fetchone()
 
-            # Albums: strict numerator/denominator alignment (named vs placeholder NEVER mixed!)
             alb_rows = con.execute(
                 f"""
                 WITH active_albums AS (
@@ -340,7 +649,6 @@ def evaluate_enrichment(
                 """
             ).fetchone()
 
-            # Recordings
             rec_rows = con.execute(
                 f"""
                 WITH active_recs AS (
@@ -374,7 +682,6 @@ def evaluate_enrichment(
                 """
             ).fetchone()
 
-            # Top-K listened-to entities (strictly plays > 0!)
             topk = {}
             for k in (25, 100, 500):
                 ta = con.execute(
@@ -535,7 +842,7 @@ def evaluate_enrichment(
         per_listener = {f"listener_{li}": entity_breakdown(f"listener_index = {li}") for li in listeners}
 
         # ------------------------------------------------------------------
-        # 2. Stratified Breakdowns (provider, script, version qualifiers, popularity, method)
+        # 2. Stratified Breakdowns
         # ------------------------------------------------------------------
         def _stratify_recordings(col: str) -> list[dict[str, Any]]:
             rows_s = con.execute(
@@ -650,36 +957,61 @@ def evaluate_enrichment(
         }
 
         # ------------------------------------------------------------------
-        # 3. Cross-Listener Harmonization with Meaningful Raw-Identifier Baseline
+        # 3. Cross-Listener Harmonization with Independent Per-Namespace Raw Baselines
         # ------------------------------------------------------------------
-        raw_shared_art = con.execute(
-            """
-            WITH active AS (
-                SELECT DISTINCT rt.local_artist_id, rt.listener_index, ra.source_artist_mbid
-                FROM ev.resolved_tracks rt
-                JOIN ev.resolved_artists ra ON ra.local_artist_id = rt.local_artist_id
-                WHERE rt.qualifying_plays > 0 AND ra.source_artist_mbid IS NOT NULL
+        def _count_shared_raw(sql_select: str) -> int:
+            return int(
+                con.execute(
+                    f"""
+                    WITH active AS ({sql_select})
+                    SELECT COUNT(*) FROM (
+                        SELECT raw_id FROM active GROUP BY 1 HAVING COUNT(DISTINCT listener_index) >= 2
+                    );
+                    """
+                ).fetchone()[0]
+                or 0
             )
-            SELECT COUNT(*) FROM (
-                SELECT source_artist_mbid FROM active GROUP BY 1 HAVING COUNT(DISTINCT listener_index) >= 2
-            );
-            """
-        ).fetchone()[0]
 
-        raw_shared_rec = con.execute(
+        raw_art_mbid = _count_shared_raw(
             """
-            WITH active AS (
-                SELECT DISTINCT rt.local_recording_id, rt.listener_index,
-                       COALESCE(rr.source_recording_mbid, rr.source_spotify_uri) AS raw_id
-                FROM ev.resolved_tracks rt
-                JOIN ev.resolved_recordings rr ON rr.local_recording_id = rt.local_recording_id
-                WHERE rt.qualifying_plays > 0 AND COALESCE(rr.source_recording_mbid, rr.source_spotify_uri) IS NOT NULL
-            )
-            SELECT COUNT(*) FROM (
-                SELECT raw_id FROM active GROUP BY 1 HAVING COUNT(DISTINCT listener_index) >= 2
-            );
+            SELECT DISTINCT rt.listener_index, ra.source_artist_mbid AS raw_id
+            FROM ev.resolved_tracks rt
+            JOIN ev.resolved_artists ra ON ra.local_artist_id = rt.local_artist_id
+            WHERE rt.qualifying_plays > 0 AND ra.source_artist_mbid IS NOT NULL
             """
-        ).fetchone()[0]
+        )
+        raw_art_spotify = _count_shared_raw(
+            """
+            SELECT DISTINCT rt.listener_index, ra.source_artist_spotify_id AS raw_id
+            FROM ev.resolved_tracks rt
+            JOIN ev.resolved_artists ra ON ra.local_artist_id = rt.local_artist_id
+            WHERE rt.qualifying_plays > 0 AND ra.source_artist_spotify_id IS NOT NULL
+            """
+        )
+        raw_rec_mbid = _count_shared_raw(
+            """
+            SELECT DISTINCT rt.listener_index, rr.source_recording_mbid AS raw_id
+            FROM ev.resolved_tracks rt
+            JOIN ev.resolved_recordings rr ON rr.local_recording_id = rt.local_recording_id
+            WHERE rt.qualifying_plays > 0 AND rr.source_recording_mbid IS NOT NULL
+            """
+        )
+        raw_rec_spotify = _count_shared_raw(
+            """
+            SELECT DISTINCT rt.listener_index, rr.source_spotify_uri AS raw_id
+            FROM ev.resolved_tracks rt
+            JOIN ev.resolved_recordings rr ON rr.local_recording_id = rt.local_recording_id
+            WHERE rt.qualifying_plays > 0 AND rr.source_spotify_uri IS NOT NULL
+            """
+        )
+        raw_rec_isrc = _count_shared_raw(
+            """
+            SELECT DISTINCT rt.listener_index, upper(trim(rr.source_isrc)) AS raw_id
+            FROM ev.resolved_tracks rt
+            JOIN ev.resolved_recordings rr ON rr.local_recording_id = rt.local_recording_id
+            WHERE rt.qualifying_plays > 0 AND rr.source_isrc IS NOT NULL AND trim(rr.source_isrc) <> ''
+            """
+        )
 
         def _xlistener_artists(status_filter: str) -> dict[str, int]:
             row = con.execute(
@@ -747,9 +1079,12 @@ def evaluate_enrichment(
 
         cross_listener = {
             "baseline_listener_scoped_local_ids_shared": 0,
-            "baseline_raw_source_identifiers_shared": {
-                "artists_shared_by_2plus_listeners": int(raw_shared_art or 0),
-                "recordings_shared_by_2plus_listeners": int(raw_shared_rec or 0),
+            "baseline_raw_source_identifiers_by_namespace": {
+                "artists_musicbrainz_mbid_shared_2plus": raw_art_mbid,
+                "artists_spotify_id_shared_2plus": raw_art_spotify,
+                "recordings_musicbrainz_mbid_shared_2plus": raw_rec_mbid,
+                "recordings_spotify_uri_shared_2plus": raw_rec_spotify,
+                "recordings_isrc_shared_2plus": raw_rec_isrc,
             },
             "harmonized_artists_verified_only": _xlistener_artists("'verified'"),
             "harmonized_artists_verified_or_probable": _xlistener_artists("'verified', 'probable'"),
@@ -758,7 +1093,7 @@ def evaluate_enrichment(
         }
 
         # ------------------------------------------------------------------
-        # 4. Held-Out Duration Enrichment Validation (strictly where duration NOT used for matching!)
+        # 4. Non-Circular Duration Concordance Analysis
         # ------------------------------------------------------------------
         dur_row = con.execute(
             """
@@ -777,36 +1112,47 @@ def evaluate_enrichment(
             """
         ).fetchone()
 
-        # Held-out validation: ONLY recordings where used_duration_for_matching = FALSE
-        # AND supported_observed_length_ms IS NOT NULL (strict >=3 plays & majority mode!)
-        dur_val = con.execute(
-            """
-            WITH pairs AS (
-                SELECT ABS(supported_observed_length_ms - catalog_duration_ms) AS abs_err_ms
-                FROM ev.resolved_recordings
-                WHERE status IN ('verified', 'probable')
-                  AND NOT used_duration_for_matching
-                  AND supported_observed_length_ms IS NOT NULL
-                  AND catalog_duration_ms IS NOT NULL
-                  AND catalog_duration_ms > 0
-            )
-            SELECT
-                COUNT(*) AS validated_recordings,
-                MEDIAN(abs_err_ms) AS median_abs_err_ms,
-                QUANTILE_CONT(abs_err_ms, 0.90) AS p90_abs_err_ms,
-                SUM(CASE WHEN abs_err_ms <= 2000 THEN 1 ELSE 0 END) AS within_2s,
-                SUM(CASE WHEN abs_err_ms <= 5000 THEN 1 ELSE 0 END) AS within_5s,
-                SUM(CASE WHEN abs_err_ms <= 10000 THEN 1 ELSE 0 END) AS within_10s
-            FROM pairs;
-            """
-        ).fetchone()
+        def _dur_concordance(where_clause: str) -> dict[str, Any]:
+            row = con.execute(
+                f"""
+                WITH pairs AS (
+                    SELECT ABS(supported_observed_length_ms - catalog_duration_ms) AS abs_err_ms
+                    FROM ev.resolved_recordings
+                    WHERE status IN ('verified', 'probable')
+                      AND supported_observed_length_ms IS NOT NULL
+                      AND catalog_duration_ms IS NOT NULL
+                      AND catalog_duration_ms > 0
+                      AND ({where_clause})
+                )
+                SELECT
+                    COUNT(*) AS n,
+                    MEDIAN(abs_err_ms) AS med,
+                    QUANTILE_CONT(abs_err_ms, 0.90) AS p90,
+                    SUM(CASE WHEN abs_err_ms <= 2000 THEN 1 ELSE 0 END) AS w2,
+                    SUM(CASE WHEN abs_err_ms <= 5000 THEN 1 ELSE 0 END) AS w5,
+                    SUM(CASE WHEN abs_err_ms <= 10000 THEN 1 ELSE 0 END) AS w10
+                FROM pairs;
+                """
+            ).fetchone()
+            n = int(row[0] or 0)
+            return {
+                "sample_recordings": n,
+                "median_abs_diff_ms": round(float(row[1]), 1) if row[1] is not None else None,
+                "p90_abs_diff_ms": round(float(row[2]), 1) if row[2] is not None else None,
+                "within_2s_pct": _pct(row[3] or 0, n),
+                "within_2s_ci95_pct": _wilson_ci95(int(row[3] or 0), n),
+                "within_5s_pct": _pct(row[4] or 0, n),
+                "within_10s_pct": _pct(row[5] or 0, n),
+            }
 
         all_unk_plays = overall["denominators"]["all_unknown_duration_plays"]
         duration_analysis = {
             "semantics_note": (
                 "Observed durations, M2 scrobble heuristics, and MusicBrainz catalog length estimates "
-                "are strictly separated. Validation is performed ONLY on held-out recordings where "
-                "duration was NOT used in matching and observed length meets >=3 plays strict-majority support."
+                "are strictly separated. Agreement between supported playback modes and catalog lengths "
+                "is reported honestly as concordance / conditional agreement (not independent ground truth). "
+                "`ungated_concordance` strictly excludes EVERY recording where duration was inspected as a "
+                "conflict gate OR disambiguation tie-breaker."
             ),
             "all_unknown_duration_plays": all_unk_plays,
             "identifiable_unknown_duration_plays": int(dur_row[0] or 0),
@@ -816,14 +1162,12 @@ def evaluate_enrichment(
             "catalog_estimated_hours_recoverable": round((dur_row[3] or 0) / 3_600_000.0, 2),
             "baseline_observed_hours": round(overall["denominators"]["all_observed_ms"] / 3_600_000.0, 2),
             "baseline_m2_estimated_hours": round(overall["denominators"]["all_estimated_ms"] / 3_600_000.0, 2),
-            "held_out_validation_against_supported_observed_lengths": {
-                "held_out_recordings": int(dur_val[0] or 0),
-                "median_abs_error_ms": round(float(dur_val[1]), 1) if dur_val[1] is not None else None,
-                "p90_abs_error_ms": round(float(dur_val[2]), 1) if dur_val[2] is not None else None,
-                "within_2s_pct": _pct(dur_val[3] or 0, dur_val[0] or 0),
-                "within_5s_pct": _pct(dur_val[4] or 0, dur_val[0] or 0),
-                "within_10s_pct": _pct(dur_val[5] or 0, dur_val[0] or 0),
-            },
+            "ungated_concordance_against_supported_observed_lengths": _dur_concordance(
+                "NOT used_duration_for_matching AND NOT duration_gated_matching"
+            ),
+            "duration_gated_conditional_concordance": _dur_concordance(
+                "used_duration_for_matching OR duration_gated_matching"
+            ),
         }
 
         # ------------------------------------------------------------------
@@ -889,7 +1233,7 @@ def evaluate_enrichment(
         }
 
         # ------------------------------------------------------------------
-        # 6. Catalog Enrichment Depth (Genres, Geography, Relationships, Release Dates)
+        # 6. Catalog Enrichment Depth
         # ------------------------------------------------------------------
         enrichment_depth: dict[str, Any] = {}
         all_plays_denom = overall["denominators"]["all_qualifying_plays"]
@@ -1004,31 +1348,91 @@ def evaluate_enrichment(
             }
 
         # ------------------------------------------------------------------
-        # 7. Independent Masked-Identifier Recovery Benchmark (P2-6)
+        # 7. Separated Identifier-Free & Provider-Assisted Masked Benchmarks
         # ------------------------------------------------------------------
         masked_benchmark = (
             run_masked_identifier_benchmark(
-                store, snapshot_id, hist_p, con, private_root=priv_root, limits=limits
+                store,
+                snapshot_id,
+                hist_p,
+                con,
+                private_root=priv_root,
+                limits=limits,
+                has_canonical_rec_redir=has_canon_rec_redir,
+                has_artist_alias=has_artist_alias,
             )
             if run_masked_benchmark
             else {"executed": False, "reason": "skipped_by_caller"}
         )
 
         # ------------------------------------------------------------------
-        # 8. Deterministic Stratified Manual Validation Sample (PRIVATE ONLY, mode 0600)
+        # 8. Stratified Manual Audit Protocol (Artists + Albums + Recordings, PRIVATE ONLY 0600)
         # ------------------------------------------------------------------
+        def _sample_artists(where_sql: str, order_sql: str, limit: int = 12) -> list[dict[str, Any]]:
+            cols = [
+                "listener_index", "provider_scope", "script_bucket", "source_artist",
+                "resolved_artist", "resolved_artist_mbid", "status", "match_method",
+                "confidence", "match_scope", "conflict_candidate", "evidence_note", "plays",
+            ]
+            rows_q = con.execute(
+                f"""
+                WITH ap AS (
+                    SELECT local_artist_id, SUM(qualifying_plays) AS plays
+                    FROM ev.resolved_tracks GROUP BY 1 HAVING SUM(qualifying_plays) > 0
+                )
+                SELECT ra.listener_index, ra.provider_scope, ra.script_bucket, ra.source_artist_name,
+                       ra.resolved_artist_name, ra.resolved_artist_mbid, ra.status, ra.match_method,
+                       ra.confidence, ra.match_scope, ra.conflict_candidate_name, ra.evidence_note, ap.plays
+                FROM ev.resolved_artists ra
+                JOIN ap ON ap.local_artist_id = ra.local_artist_id
+                WHERE ({where_sql})
+                ORDER BY {order_sql}
+                LIMIT {limit};
+                """
+            ).fetchall()
+            return [dict(zip(cols, r)) for r in rows_q]
+
+        def _sample_albums(where_sql: str, order_sql: str, limit: int = 12) -> list[dict[str, Any]]:
+            cols = [
+                "listener_index", "provider_scope", "script_bucket", "qualifier_bucket",
+                "source_artist", "source_album", "resolved_release_group", "resolved_release_group_mbid",
+                "resolved_release_mbid", "status", "match_method", "confidence", "match_scope",
+                "conflict_candidate", "evidence_note", "plays",
+            ]
+            rows_q = con.execute(
+                f"""
+                WITH ap AS (
+                    SELECT local_album_id, SUM(qualifying_plays) AS plays
+                    FROM ev.resolved_tracks GROUP BY 1 HAVING SUM(qualifying_plays) > 0
+                )
+                SELECT ralb.listener_index, ralb.provider_scope, ralb.script_bucket, ralb.qualifier_bucket,
+                       ra.source_artist_name, ralb.source_album_name, ralb.resolved_release_group_name,
+                       ralb.resolved_release_group_mbid, ralb.resolved_release_mbid, ralb.status,
+                       ralb.match_method, ralb.confidence, ralb.match_scope, ralb.conflict_candidate_name,
+                       ralb.evidence_note, ap.plays
+                FROM ev.resolved_albums ralb
+                JOIN ev.resolved_artists ra ON ra.local_artist_id = ralb.local_artist_id
+                JOIN ap ON ap.local_album_id = ralb.local_album_id
+                WHERE NOT ralb.is_placeholder AND ({where_sql})
+                ORDER BY {order_sql}
+                LIMIT {limit};
+                """
+            ).fetchall()
+            return [dict(zip(cols, r)) for r in rows_q]
+
         def _sample_recs(where_sql: str, order_sql: str, limit: int = 15) -> list[dict[str, Any]]:
             cols = [
                 "listener_index", "provider_scope", "script_bucket", "qualifier_bucket",
-                "source_artist", "source_recording", "resolved_recording", "status",
-                "match_method", "confidence", "match_scope", "supported_obs_ms",
-                "catalog_ms", "conflict_candidate", "evidence_note", "plays",
+                "source_artist", "source_recording", "resolved_recording", "resolved_recording_mbid",
+                "canonical_recording_mbid", "status", "match_method", "confidence", "match_scope",
+                "supported_obs_ms", "catalog_ms", "conflict_candidate", "evidence_note", "plays",
             ]
             rows_q = con.execute(
                 f"""
                 SELECT rr.listener_index, rr.provider_scope, rr.script_bucket, rr.qualifier_bucket,
                        ra.source_artist_name, rr.source_recording_name, rr.resolved_recording_name,
-                       rr.status, rr.match_method, rr.confidence, rr.match_scope,
+                       rr.resolved_recording_mbid, rr.canonical_recording_mbid, rr.status,
+                       rr.match_method, rr.confidence, rr.match_scope,
                        rr.supported_observed_length_ms, rr.catalog_duration_ms,
                        rr.conflict_candidate_name, rr.evidence_note, rr.qualifying_plays
                 FROM ev.resolved_recordings rr
@@ -1042,34 +1446,67 @@ def evaluate_enrichment(
 
         sample = {
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "snapshot_id": snapshot_id,
+            "catalog_fingerprint": catalog_fingerprint,
             "privacy_warning": "PRIVATE LOCAL STRATIFIED AUDIT SAMPLE — DO NOT COMMIT OR SHARE OUTSIDE listenome-private/",
-            "top_verified_recordings": _sample_recs("rr.status = 'verified'", "rr.qualifying_plays DESC, rr.local_recording_id"),
-            "random_verified_long_tail": _sample_recs(
-                "rr.status = 'verified' AND rr.qualifying_plays <= 3", "md5(rr.local_recording_id)"
-            ),
-            "random_probable_canonical": _sample_recs(
-                "rr.status = 'probable'", "md5(rr.local_recording_id)"
-            ),
-            "conflicting_recordings": _sample_recs(
-                "rr.status = 'conflicting'", "rr.qualifying_plays DESC, md5(rr.local_recording_id)"
-            ),
-            "ambiguous_recordings": _sample_recs(
-                "rr.status = 'ambiguous'", "rr.qualifying_plays DESC, md5(rr.local_recording_id)"
-            ),
-            "unresolved_recordings_stratified": _sample_recs(
-                "rr.status = 'unresolved'", "md5(rr.local_recording_id)"
-            ),
-            "non_latin_script_sample": _sample_recs(
-                "rr.script_bucket = 'non_latin'", "md5(rr.local_recording_id)"
-            ),
-            "distinct_version_qualifier_sample": _sample_recs(
-                "rr.qualifier_bucket = 'distinct_version_qualifier'", "md5(rr.local_recording_id)"
-            ),
+            "audit_protocol": {
+                "labels": [
+                    "exact_correct",
+                    "canonical_family_correct_only",
+                    "wrong_assignment",
+                    "appropriately_abstained_ambiguous_or_conflicting",
+                    "missed_resolvable_entity",
+                    "genuinely_absent_from_musicbrainz",
+                ],
+                "instructions": (
+                    "Review sampled artists, named albums, and recordings across confidence categories "
+                    "and difficult strata (homonyms, collaborations, non-Latin scripts, version qualifiers, "
+                    "and single-play long tail) using MusicBrainz web records without circularly relying on "
+                    "pipeline outputs. Record aggregate error rates and Wilson 95% CIs per stratum."
+                ),
+            },
+            "artists": {
+                "verified_top": _sample_artists("ra.status = 'verified'", "ap.plays DESC, ra.local_artist_id"),
+                "verified_long_tail": _sample_artists("ra.status = 'verified' AND ap.plays <= 3", "md5(ra.local_artist_id)"),
+                "probable_alias_or_credit": _sample_artists("ra.status = 'probable'", "md5(ra.local_artist_id)"),
+                "ambiguous_homonyms": _sample_artists("ra.status = 'ambiguous'", "ap.plays DESC, md5(ra.local_artist_id)"),
+                "conflicting": _sample_artists("ra.status = 'conflicting'", "ap.plays DESC, md5(ra.local_artist_id)"),
+                "unresolved": _sample_artists("ra.status = 'unresolved'", "md5(ra.local_artist_id)"),
+                "non_latin_script": _sample_artists("ra.script_bucket = 'non_latin'", "md5(ra.local_artist_id)"),
+            },
+            "albums": {
+                "verified_exact_release": _sample_albums("ralb.status = 'verified' AND ralb.match_scope = 'exact_release'", "ap.plays DESC, md5(ralb.local_album_id)"),
+                "verified_release_group": _sample_albums("ralb.status = 'verified' AND ralb.match_scope = 'release_group'", "ap.plays DESC, md5(ralb.local_album_id)"),
+                "probable": _sample_albums("ralb.status = 'probable'", "md5(ralb.local_album_id)"),
+                "ambiguous": _sample_albums("ralb.status = 'ambiguous'", "ap.plays DESC, md5(ralb.local_album_id)"),
+                "conflicting": _sample_albums("ralb.status = 'conflicting'", "ap.plays DESC, md5(ralb.local_album_id)"),
+                "unresolved": _sample_albums("ralb.status = 'unresolved'", "md5(ralb.local_album_id)"),
+            },
+            "recordings": {
+                "top_verified": _sample_recs("rr.status = 'verified'", "rr.qualifying_plays DESC, rr.local_recording_id"),
+                "random_verified_long_tail": _sample_recs("rr.status = 'verified' AND rr.qualifying_plays <= 3", "md5(rr.local_recording_id)"),
+                "random_probable_canonical": _sample_recs("rr.status = 'probable'", "md5(rr.local_recording_id)"),
+                "conflicting": _sample_recs("rr.status = 'conflicting'", "rr.qualifying_plays DESC, md5(rr.local_recording_id)"),
+                "ambiguous": _sample_recs("rr.status = 'ambiguous'", "rr.qualifying_plays DESC, md5(rr.local_recording_id)"),
+                "unresolved_stratified": _sample_recs("rr.status = 'unresolved'", "md5(rr.local_recording_id)"),
+                "non_latin_script": _sample_recs("rr.script_bucket = 'non_latin'", "md5(rr.local_recording_id)"),
+                "distinct_version_qualifier": _sample_recs("rr.qualifier_bucket = 'distinct_version_qualifier'", "md5(rr.local_recording_id)"),
+            },
         }
-        atomic_write_json(res_p / "manual-validation-sample.json", sample, mode=0o600)
+        atomic_write_json(sample_out_path, sample, mode=0o600)
+
+    sample_counts = {
+        section: {k: len(v) for k, v in items.items()}
+        for section, items in (
+            ("artists", sample["artists"]),
+            ("albums", sample["albums"]),
+            ("recordings", sample["recordings"]),
+        )
+    }
 
     report = {
         "snapshot_id": snapshot_id,
+        "catalog_fingerprint": catalog_fingerprint,
         "generation_id": gen_manifest["generation_id"],
         "source_history_sha256": gen_manifest["source_history_sha256"],
         "conservation": gen_manifest.get("conservation"),
@@ -1084,8 +1521,8 @@ def evaluate_enrichment(
         "duration_enrichment": duration_analysis,
         "missing_album_investigation": missing_album_investigation,
         "enrichment_depth": enrichment_depth,
-        "manual_validation_sample_counts": {k: len(v) for k, v in sample.items() if isinstance(v, list)},
+        "manual_validation_sample_counts": sample_counts,
         "elapsed_seconds": round(time.monotonic() - t0, 2),
     }
-    atomic_write_json(res_p / "evaluation-report.json", report, mode=0o600)
+    atomic_write_json(report_out_path, report, mode=0o600)
     return report

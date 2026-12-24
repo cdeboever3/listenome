@@ -1,14 +1,15 @@
 """Export local-only artwork resolution hints from DuckDB catalog + verified resolved albums.
 
 Safety, provenance, and licensing guarantees:
-- Exports ONLY `status = 'verified'` album matches (strictly excludes `conflicting`, `ambiguous`,
-  `probable`, `unresolved`, and `missing_source_album`).
+- Strictly enforces physical private-root containment, rejects symlinks on output and ancestors,
+  and refuses to overwrite repository files, source listening histories, manifests, or generations.
+- Verifies catalog fingerprint and generation integrity before exporting.
+- Exports ONLY `status = 'verified'` named album matches (strictly excludes placeholder albums,
+  `conflicting`, `ambiguous`, `probable`, `unresolved`, and `missing_source_album`).
 - Preserves exact release MBID, release group MBID, resolution status, confidence, match method,
-  snapshot ID, and supplementary CC-BY-NC-SA-3.0 CAA metadata license provenance.
-- Explicitly flags `caaApprovalVerifiedLocally: false` because upstream CAA approval depends on
-  edit closure; online CAA listing approval verification is retained.
-- Tracks `exactReleaseHasOfficialFront` separately so exact verified official releases are never
-  pushed behind other official releases in the fallback order.
+  snapshot ID, catalog fingerprint, and supplementary CC-BY-NC-SA-3.0 CAA metadata provenance.
+- Explicitly flags `caaApprovalVerifiedLocally: false` and `optInOnly: true` (scripts/enrich-artwork.ts
+  does NOT auto-activate exported hints by default while artwork cache/refresh items remain deferred).
 """
 
 from __future__ import annotations
@@ -24,7 +25,15 @@ from . import ARTWORK_HINTS_SCHEMA_VERSION
 from .config import LICENSE_TIERS
 from .duckdb_runtime import DuckDBLimits, open_private_duckdb
 from .generations import load_verified_generation
-from .storage import LocalCatalogStore, atomic_write_json, ensure_not_inside_repo, validate_disjoint_roots
+from .storage import (
+    LocalCatalogStore,
+    atomic_write_json,
+    compute_catalog_fingerprint,
+    ensure_not_inside_repo,
+    ensure_safe_contained_path,
+    ensure_safe_private_output_file,
+    validate_disjoint_roots,
+)
 
 # Mirrors the exact comment exclusion guard in scripts/artwork-enrichment.ts
 _UNSUITABLE_COMMENT_RE = re.compile(
@@ -52,23 +61,51 @@ def export_artwork_hints(
 ) -> dict[str, Any]:
     """Build local-only artwork-hints.json keyed by Listenome canonical album ID."""
     t0 = time.monotonic()
-    res_p = Path(resolution_dir).resolve()
-    out_p = Path(output_path).resolve()
-    priv_root = Path(private_root).expanduser().resolve() if private_root is not None else res_p.parent
+    res_raw = Path(resolution_dir).expanduser()
+    if res_raw.is_symlink():
+        raise ValueError(f"Resolution directory must not be a symlink: {res_raw}")
+
+    priv_raw = Path(private_root).expanduser() if private_root is not None else res_raw.parent
+    if priv_raw.is_symlink():
+        raise ValueError(f"Private root must not be a symlink: {priv_raw}")
+    priv_root = priv_raw.resolve()
+
     validate_disjoint_roots(store.root, priv_root)
+    res_p = ensure_safe_contained_path(priv_root, res_raw, label="resolution directory", allow_root=True)
     validate_disjoint_roots(store.root, res_p)
-    validate_disjoint_roots(store.root, out_p.parent)
     ensure_not_inside_repo(priv_root)
+
+    hist_p: Path | None = None
+    forbidden: list[Path] = []
+    if history_path is not None:
+        hist_raw = Path(history_path).expanduser()
+        if hist_raw.is_symlink() or hist_raw.parent.is_symlink() or not hist_raw.is_file():
+            raise FileNotFoundError(f"Source history file missing or unsafe: {hist_raw}")
+        hist_p = hist_raw.resolve()
+        forbidden.append(hist_p)
+
+    # Validate output_path BEFORE any mkdir, chmod, or write!
+    # Blocks symlinks, repo writes, escaping private_root, overwriting history/manifests/generations.
+    out_p = ensure_safe_private_output_file(
+        priv_root,
+        output_path,
+        label="artwork hints output",
+        forbidden_paths=forbidden,
+    )
+    validate_disjoint_roots(store.root, out_p.parent)
 
     db_path = store.root / "duckdb" / snapshot_id / "catalog.duckdb"
     if not db_path.is_file() or db_path.is_symlink():
         raise FileNotFoundError(f"Catalog DuckDB not found at {db_path}")
 
+    catalog_fingerprint = compute_catalog_fingerprint(store, snapshot_id, verify_parquet_digests=True)
     gen_dir, gen_manifest = load_verified_generation(
         res_p,
         expected_snapshot_id=snapshot_id,
-        expected_history_path=Path(history_path).resolve() if history_path is not None else None,
-        require_history_match=(history_path is not None),
+        expected_catalog_fingerprint=catalog_fingerprint,
+        expected_history_path=hist_p,
+        private_root=priv_root,
+        require_history_match=(hist_p is not None),
         verify_output_digests=True,
     )
     resolved_albums_pq = gen_dir / "resolved_albums.parquet"
@@ -93,7 +130,7 @@ def export_artwork_hints(
         has_caa = ("ref", "caa_front_covers") in existing
         has_rel_dates = ("ref", "release_first_dates_cc0") in existing
 
-        # STRICTLY export verified album matches only (never conflicting, ambiguous, or probable!)
+        # STRICTLY export verified NAMED album matches only (never placeholders, conflicting, ambiguous, or probable!)
         verified_albums = con.execute(
             """
             SELECT
@@ -113,6 +150,7 @@ def export_artwork_hints(
             FROM ah.resolved_albums ralb
             JOIN ah.resolved_artists ra ON ra.local_artist_id = ralb.local_artist_id
             WHERE ralb.status = 'verified'
+              AND NOT ralb.is_placeholder
               AND ralb.conflict_candidate_mbid IS NULL
               AND ralb.resolved_release_group_mbid IS NOT NULL
               AND ralb.confidence = 'high'
@@ -123,10 +161,12 @@ def export_artwork_hints(
         excluded_counts = dict(
             con.execute(
                 """
-                SELECT status, COUNT(*)
+                SELECT
+                    CASE WHEN is_placeholder THEN 'placeholder_excluded' ELSE status END AS reason,
+                    COUNT(*)
                 FROM ah.resolved_albums
-                WHERE status <> 'verified'
-                GROUP BY status;
+                WHERE status <> 'verified' OR is_placeholder
+                GROUP BY 1;
                 """
             ).fetchall()
         )
@@ -148,7 +188,7 @@ def export_artwork_hints(
                 WITH target_rgs AS (
                     SELECT DISTINCT resolved_release_group_id AS rg_id
                     FROM ah.resolved_albums
-                    WHERE status = 'verified' AND resolved_release_group_id IS NOT NULL
+                    WHERE status = 'verified' AND NOT is_placeholder AND resolved_release_group_id IS NOT NULL
                 )
                 SELECT
                     c.release_group_id,
@@ -215,7 +255,6 @@ def export_artwork_hints(
             res_rel_mbid and any(c["releaseMbid"] == res_rel_mbid for c in caa_candidates)
         )
 
-        # Preserve full candidate ordering while guaranteeing exact verified official release is retained
         official_rel_mbids: list[str] = []
         seen: set[str] = set()
         for c in caa_candidates:
@@ -268,9 +307,11 @@ def export_artwork_hints(
     payload = {
         "version": ARTWORK_HINTS_SCHEMA_VERSION,
         "snapshotId": snapshot_id,
+        "catalogFingerprint": catalog_fingerprint,
         "generationId": gen_manifest["generation_id"],
         "sourceHistorySha256": gen_manifest["source_history_sha256"],
         "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "optInOnly": True,
         "caaMetadataIncluded": has_caa,
         "licensing": {
             "coreEntityMetadata": LICENSE_TIERS["cc0"]["spdx"],
@@ -287,6 +328,7 @@ def export_artwork_hints(
 
     return {
         "snapshot_id": snapshot_id,
+        "catalog_fingerprint": catalog_fingerprint,
         "output_path": str(out_p),
         "hinted_albums": len(albums_map),
         "excluded_by_status": excluded_counts,

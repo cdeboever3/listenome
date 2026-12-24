@@ -108,6 +108,7 @@ def test_streaming_extraction_checksums_license_separation_and_s3_plan(tmp_path:
     derived_sha = _make_tar_bz2(
         store.snapshot_path("musicbrainz-fullexport", "20261216-002810", "mbdump-derived.tar.bz2"),
         {
+            "SCHEMA_SEQUENCE": b"30\n",
             "COPYING": b"CC BY-NC-SA 3.0\n",
             "mbdump/tag": tag_row,
             "mbdump/artist_tag": artist_tag_row,
@@ -199,8 +200,10 @@ def test_streaming_extraction_checksums_license_separation_and_s3_plan(tmp_path:
     ext2 = extract_snapshot(store, snapshot_id, min_free_disk_gib=0.0, require_all_targets=False)
     assert all(a["extracted"] == 0 for a in ext2["archives"])
 
-    # 3. Build DuckDB and verify license-separated schemas and genre view
-    db_info = build_duckdb_catalog(store, snapshot_id, materialize_indexes=False)
+    # 3. Build DuckDB (partial synthetic subset requires explicit allow_incomplete=True)
+    with pytest.raises(ValueError, match="incomplete|partial"):
+        build_duckdb_catalog(store, snapshot_id, materialize_indexes=False)
+    db_info = build_duckdb_catalog(store, snapshot_id, materialize_indexes=False, allow_incomplete=True)
     con = duckdb.connect(db_info["duckdb_path"], read_only=True)
     try:
         genres = con.execute("SELECT genre_name, vote_count, license_spdx FROM ref.artist_genres").fetchall()
@@ -210,13 +213,11 @@ def test_streaming_extraction_checksums_license_separation_and_s3_plan(tmp_path:
     finally:
         con.close()
 
-    # 4. S3 sync planning (dry-run, zero AWS credentials) separates CC0 vs supplementary
+    # 4. S3 URI layout remains defined, while S3 sync execution/planning is explicitly disabled for M4.9C
     s3 = S3CatalogStore("listenome-ref-bucket", "catalog")
-    full_plan = s3.plan_sync(store, snapshot_id, include_snapshots=False, include_supplementary=True)
-    cc0_plan = s3.plan_sync(store, snapshot_id, include_snapshots=False, include_supplementary=False)
-    assert any("supplementary_cc_by_nc_sa" in o.s3_key for o in full_plan)
-    assert not any("supplementary_cc_by_nc_sa" in o.s3_key for o in cc0_plan)
-    summary = s3.execute_sync(cc0_plan, dry_run=True)
-    assert summary["dry_run"] is True
-    assert summary["object_count"] == len(cc0_plan)
+    assert s3.parquet_uri(snapshot_id, "cc0", "core", "artist").startswith("s3://listenome-ref-bucket/catalog/parquet/")
+    with pytest.raises(RuntimeError, match="disabled and deferred"):
+        s3.plan_sync(store, snapshot_id)
+    with pytest.raises(RuntimeError, match="disabled and deferred"):
+        s3.execute_sync([], dry_run=True)
     assert "artist" in MB_TABLES

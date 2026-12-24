@@ -13,7 +13,6 @@ import { output } from './files.ts'
 
 const cacheDir = join(output, 'artwork')
 const manifest = join(cacheDir, 'artwork.json')
-const defaultHintsPath = join(output, 'catalog-resolution', 'artwork-hints.json')
 
 async function atomicWrite(path: string, data: string | Buffer) {
   const temporary = join(dirname(path), '.' + randomUUID())
@@ -78,7 +77,7 @@ async function main() {
     'catalog-hints': { type: 'string' }, 'no-catalog-hints': { type: 'boolean' },
   } })
   if (values.help) {
-    console.log('npm run artwork -- [--preview | --online] [--limit 25] [--listener 1] [--release-ids-only] [--refresh-artwork] [--refresh] [--catalog-hints <path> | --no-catalog-hints]')
+    console.log('npm run artwork -- [--preview | --online] [--limit 25] [--listener 1] [--release-ids-only] [--refresh-artwork] [--refresh] [--catalog-hints <path>]')
     return
   }
   const limit = Number(values.limit)
@@ -103,9 +102,11 @@ async function main() {
   }
   try {
     const cache = await loadCache()
-    const hints = values['no-catalog-hints']
-      ? { albums: Object.create(null) as Record<string, LocalCatalogHint> }
-      : await loadHints(values['catalog-hints'] ?? defaultHintsPath)
+    // Local catalog hints remain opt-in only (not auto-loaded by default) while artwork
+    // cache/refresh edge cases remain deferred past M4.9C.
+    const hints = values['catalog-hints'] && !values['no-catalog-hints']
+      ? await loadHints(values['catalog-hints'])
+      : { albums: Object.create(null) as Record<string, LocalCatalogHint> }
     const canonicalReleases = albums.filter(album => album.identity.release).length
     const coverage = { albums: albums.length, canonicalReleases, matched: 0, ambiguous: 0, unresolved: 0, missingIdentity: 0, unattempted: 0 }
     const artwork = { available: 0, missing: 0, unchecked: 0 }

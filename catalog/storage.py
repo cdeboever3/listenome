@@ -1,4 +1,4 @@
-"""Local-first, S3-ready storage abstraction with strict boundary, symlink, and allowlist enforcement."""
+"""Local-first, S3-ready storage abstraction with strict boundary, symlink, and fingerprint enforcement."""
 
 from __future__ import annotations
 
@@ -9,13 +9,162 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# S3 synchronization and remote catalog access are explicitly disabled and deferred for M4.9C
+# pending post-M4.9C security review (including manifest snapshot-prefix enforcement and IAM scoping)
+# and AWS account provisioning.
+S3_SYNC_ENABLED = False
+
+_PROTECTED_PRIVATE_FILENAMES: frozenset[str] = frozenset(
+    {
+        "history.listenome.gz",
+        "accounts.json",
+        "diagnostics.json",
+        "current-generation.json",
+        "resolution-manifest.json",
+        "snapshot_manifest.json",
+        "table_inventory.json",
+        "license_manifest.json",
+        "latest.json",
+        "latest-acquired.json",
+    }
+)
+
+
+def _abs_lexical_path(path: str | Path) -> Path:
+    """Return absolute path with `.`/`..` collapsed lexically WITHOUT resolving symlinks."""
+    raw = os.path.expanduser(str(path))
+    return Path(os.path.abspath(raw))
+
+
+def reject_symlinks_to_boundary(path: str | Path, boundary: Path, *, label: str = "path") -> None:
+    """Reject if `path` or any ancestor component down to `boundary` is a symlink.
+
+    Never resolves `path` before inspecting components, so symlink escapes inside `boundary`
+    (or symlinks at `path` itself) are rejected before any mkdir/chmod/open/replace call.
+    """
+    if boundary.is_symlink():
+        raise ValueError(f"Unsafe symlink boundary rejected: {boundary}")
+    boundary_real = boundary.resolve()
+    cur = _abs_lexical_path(path)
+    while True:
+        if cur.is_symlink():
+            raise ValueError(f"Unsafe symlink in {label} rejected: {cur}")
+        if cur.exists():
+            try:
+                if cur.resolve() == boundary_real:
+                    break
+            except OSError:
+                pass
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+
+
+def ensure_not_inside_repo(path: str | Path) -> None:
+    """Ensure a catalog or private storage path is outside the Git repository."""
+    abs_p = _abs_lexical_path(path)
+    repo_real = REPO_ROOT.resolve()
+    for candidate in (abs_p, abs_p.resolve()):
+        if candidate == repo_real or candidate.is_relative_to(repo_real):
+            raise ValueError(
+                f"Storage path {candidate} must be outside the Git repository ({repo_real})."
+            )
+
+
+def ensure_safe_contained_path(
+    root: Path,
+    target: str | Path,
+    *,
+    label: str = "path",
+    allow_root: bool = False,
+) -> Path:
+    """Validate that `target` has no symlinks below `root`, stays physically inside `root`,
+    and is outside the Git repository.
+    """
+    if root.is_symlink():
+        raise ValueError(f"Root directory must not be a symlink: {root}")
+    root_real = root.resolve()
+    abs_t = _abs_lexical_path(target)
+
+    # Walk upward from abs_t to root_real WITHOUT resolving symlinks first
+    cur = abs_t
+    while True:
+        if cur.is_symlink():
+            raise ValueError(f"Unsafe symlink in {label} rejected: {cur}")
+        if cur.exists():
+            try:
+                if cur.resolve() == root_real:
+                    break
+            except OSError:
+                pass
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+
+    resolved = abs_t.resolve()
+    if resolved == root_real:
+        if not allow_root:
+            raise ValueError(f"{label} ({resolved}) must be a subpath inside {root_real}")
+    elif not resolved.is_relative_to(root_real):
+        raise ValueError(
+            f"{label} ({resolved}) must be physically contained inside {root_real}."
+        )
+    ensure_not_inside_repo(resolved)
+    return resolved
+
+
+def ensure_safe_private_output_file(
+    private_root: Path,
+    target: str | Path,
+    *,
+    label: str = "output file",
+    forbidden_paths: Sequence[Path] = (),
+) -> Path:
+    """Validate a private derived output file path before creating parent dirs or writing.
+
+    Guarantees:
+    - Rejects symlinks on target and every ancestor component back to `private_root`.
+    - Enforces physical containment inside `private_root` and outside `REPO_ROOT`.
+    - Refuses overwriting source listening histories, ledgers, manifests, or existing generation files.
+    """
+    resolved = ensure_safe_contained_path(private_root, target, label=label, allow_root=False)
+    if resolved.exists() and resolved.is_dir():
+        raise ValueError(f"Refusing to overwrite directory as {label}: {resolved}")
+
+    priv_real = private_root.resolve()
+    rel = resolved.relative_to(priv_real)
+    if "generations" in rel.parts:
+        raise ValueError(
+            f"Refusing to write {label} inside immutable generations directory: {resolved}"
+        )
+    if resolved.name in _PROTECTED_PRIVATE_FILENAMES or (
+        resolved.name.startswith("ledger-") and resolved.name.endswith(".ndjson.gz")
+    ):
+        raise ValueError(
+            f"Refusing to overwrite protected source or manifest file ({resolved.name}): {resolved}"
+        )
+
+    for fp in forbidden_paths:
+        if fp is not None:
+            fp_real = Path(fp).expanduser().resolve()
+            if resolved == fp_real:
+                raise ValueError(f"Refusing to overwrite protected source file: {resolved}")
+    return resolved
+
 
 def atomic_write_json(path: Path, data: Any, *, mode: int = 0o644) -> None:
-    """Write JSON atomically via temp file + rename."""
+    """Write JSON atomically via temp file + rename, rejecting symlink targets or parents."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write JSON to symlink path: {path}")
+    if path.parent.is_symlink():
+        raise ValueError(f"Refusing to write JSON inside symlinked directory: {path.parent}")
+    if path.exists() and path.is_dir():
+        raise ValueError(f"Refusing to overwrite directory with JSON file: {path}")
+
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     tmp_path = Path(tmp_name)
@@ -24,6 +173,8 @@ def atomic_write_json(path: Path, data: Any, *, mode: int = 0o644) -> None:
             json.dump(data, fh, indent=2, sort_keys=True)
             fh.write("\n")
         os.chmod(tmp_path, mode)
+        if path.is_symlink():
+            raise ValueError(f"Refusing to replace symlink path: {path}")
         tmp_path.replace(path)
     finally:
         if tmp_path.exists():
@@ -31,7 +182,9 @@ def atomic_write_json(path: Path, data: Any, *, mode: int = 0o644) -> None:
 
 
 def sha256_file(path: Path, chunk_size: int = 4 * 1024 * 1024) -> str:
-    """Stream SHA-256 digest of a file."""
+    """Stream SHA-256 digest of a regular non-symlink file."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing to hash symlink file: {path}")
     digest = hashlib.sha256()
     with path.open("rb") as fh:
         while True:
@@ -71,41 +224,17 @@ def free_disk_gib(path: Path) -> float:
     return usage.free / (1024**3)
 
 
-def _reject_symlink_chain(path: Path, *, stop_at: Path | None = None) -> None:
-    """Reject if `path` or any component down to `stop_at` is a symlink."""
-    cur = path
-    stop_real = stop_at.resolve() if stop_at is not None else None
-    while True:
-        if cur.is_symlink():
-            raise ValueError(f"Unsafe symlink path rejected: {cur}")
-        if stop_real is not None and cur.exists() and cur.resolve() == stop_real:
-            break
-        if cur.parent == cur:
-            break
-        cur = cur.parent
-        if stop_at is None:
-            break
-
-
-def ensure_not_inside_repo(path: Path) -> None:
-    """Ensure a catalog or private storage root is outside the Git repository."""
-    resolved = path.resolve()
-    repo_real = REPO_ROOT.resolve()
-    if resolved == repo_real or resolved.is_relative_to(repo_real):
-        raise ValueError(
-            f"Storage path {resolved} must be outside the Git repository ({repo_real})."
-        )
-
-
 def validate_disjoint_roots(catalog_dir: Path, private_dir: Path) -> tuple[Path, Path]:
     """Enforce that public catalog and private listening roots are physically disjoint and not symlinks."""
-    if catalog_dir.is_symlink():
-        raise ValueError(f"Catalog root must not be a symlink: {catalog_dir}")
-    if private_dir.is_symlink():
-        raise ValueError(f"Private root must not be a symlink: {private_dir}")
+    c_raw = Path(catalog_dir).expanduser()
+    p_raw = Path(private_dir).expanduser()
+    if c_raw.is_symlink():
+        raise ValueError(f"Catalog root must not be a symlink: {c_raw}")
+    if p_raw.is_symlink():
+        raise ValueError(f"Private root must not be a symlink: {p_raw}")
 
-    c_real = catalog_dir.resolve()
-    p_real = private_dir.resolve()
+    c_real = c_raw.resolve()
+    p_real = p_raw.resolve()
 
     if c_real == p_real or c_real.is_relative_to(p_real) or p_real.is_relative_to(c_real):
         raise ValueError(
@@ -119,6 +248,8 @@ def ensure_safe_subpath(root: Path, relative_path: str | Path) -> Path:
     rel = Path(relative_path)
     if rel.is_absolute() or ".." in rel.parts:
         raise ValueError(f"Unsafe relative path rejected: {relative_path!r}")
+    if root.is_symlink():
+        raise ValueError(f"Catalog root must not be a symlink: {root}")
     root_real = root.resolve()
     candidate = root_real / rel
 
@@ -127,17 +258,88 @@ def ensure_safe_subpath(root: Path, relative_path: str | Path) -> Path:
     for part in rel.parts:
         cur = cur / part
         if cur.is_symlink():
-            raise ValueError(f"Unsafe symlink inside catalog root rejected: {cur}")
+            raise ValueError(f"Unsafe symlink inside root rejected: {cur}")
 
     resolved = candidate.resolve()
     if not resolved.is_relative_to(root_real):
-        raise ValueError(f"Path escapes catalog root: {relative_path!r}")
+        raise ValueError(f"Path escapes root: {relative_path!r}")
     return resolved
+
+
+def compute_catalog_fingerprint(
+    local_store: LocalCatalogStore,
+    snapshot_id: str,
+    *,
+    verify_parquet_digests: bool = True,
+) -> str:
+    """Compute a deterministic cryptographic fingerprint for a catalog snapshot.
+
+    Incorporates:
+    - snapshot_id
+    - canonical snapshot_manifest.json contents (source hashes, inclusion_profile, metadata,
+      excluding volatile `catalog_fingerprint` / `validated_at_utc` self-reference keys)
+    - extraction_schema_version and extraction_complete flag
+    - sorted table inventory entries with verified Parquet SHA-256 digests and row counts
+    """
+    inv_path = local_store.manifest_path(snapshot_id, "table_inventory.json")
+    if not inv_path.is_file():
+        raise FileNotFoundError(f"Missing table inventory for catalog fingerprint: {inv_path}")
+    inventory = json.loads(inv_path.read_text(encoding="utf-8"))
+    if inventory.get("snapshot_id") != snapshot_id:
+        raise ValueError(f"Table inventory snapshot_id mismatch for {snapshot_id}")
+
+    manifest_path = local_store.manifest_path(snapshot_id, "snapshot_manifest.json")
+    manifest_canonical: dict[str, Any] | None = None
+    if manifest_path.is_file():
+        raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if raw_manifest.get("snapshot_id") != snapshot_id:
+            raise ValueError(f"Snapshot manifest snapshot_id mismatch for {snapshot_id}")
+        manifest_canonical = {
+            k: v
+            for k, v in raw_manifest.items()
+            if k not in ("catalog_fingerprint", "validated_at_utc")
+        }
+
+    tables_fp: list[dict[str, Any]] = []
+    for tname, meta in sorted(inventory.get("tables", {}).items()):
+        rel_pq = meta.get("relative_parquet_path")
+        recorded_sha = meta.get("parquet_sha256")
+        if not rel_pq or not recorded_sha:
+            raise ValueError(f"Incomplete inventory entry for table {tname!r}")
+        local_pq = ensure_safe_subpath(local_store.root, rel_pq)
+        if not local_pq.is_file():
+            raise FileNotFoundError(f"Registered Parquet table missing: {local_pq}")
+        actual_sha = sha256_file(local_pq) if verify_parquet_digests else str(recorded_sha).lower()
+        if verify_parquet_digests and actual_sha != str(recorded_sha).lower():
+            raise ValueError(
+                f"Parquet digest mismatch for {tname!r}: expected {recorded_sha}, got {actual_sha}"
+            )
+        tables_fp.append(
+            {
+                "table": tname,
+                "rows": int(meta.get("rows", 0)),
+                "license_tier": meta.get("license_tier"),
+                "relative_parquet_path": rel_pq,
+                "parquet_sha256": actual_sha,
+                "source_archive_sha256": meta.get("source_archive_sha256"),
+                "extraction_schema_version": meta.get("extraction_schema_version"),
+            }
+        )
+
+    payload = {
+        "snapshot_id": snapshot_id,
+        "extraction_schema_version": inventory.get("extraction_schema_version"),
+        "extraction_complete": inventory.get("extraction_complete"),
+        "manifest": manifest_canonical,
+        "tables": tables_fp,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 @dataclass(frozen=True)
 class SyncObject:
-    """Deterministic descriptor for a validated public catalog object ready for S3 sync."""
+    """Deterministic descriptor for a validated public catalog object ready for future S3 sync."""
 
     local_path: Path
     s3_key: str
@@ -166,7 +368,9 @@ class LocalCatalogStore:
         self.root = raw.resolve()
 
     def parquet_path(self, snapshot_id: str, license_tier: str, group: str, table: str) -> Path:
-        return ensure_safe_subpath(self.root, Path("parquet") / snapshot_id / license_tier / group / f"{table}.parquet")
+        return ensure_safe_subpath(
+            self.root, Path("parquet") / snapshot_id / license_tier / group / f"{table}.parquet"
+        )
 
     def parquet_uri(self, snapshot_id: str, license_tier: str, group: str, table: str) -> str:
         return str(self.parquet_path(snapshot_id, license_tier, group, table))
@@ -189,19 +393,48 @@ class LocalCatalogStore:
     def latest_acquired_path(self) -> Path:
         return ensure_safe_subpath(self.root, Path("manifests") / "latest-acquired.json")
 
-    def read_latest_snapshot_id(self, *, allow_acquired_fallback: bool = False) -> str | None:
+    def read_latest_snapshot_id(
+        self,
+        *,
+        allow_acquired_fallback: bool = False,
+        prefer_acquired: bool = False,
+    ) -> str | None:
+        """Read active snapshot pointer.
+
+        - `manifests/latest.json` is strictly trusted ONLY when `state == 'validated'`.
+        - When `prefer_acquired=True` or `allow_acquired_fallback=True` and `latest-acquired.json`
+          is newer than `latest.json` (e.g. a newly downloaded snapshot awaiting verify/extract/build-db),
+          returns the acquired snapshot ID without mutating `latest.json`.
+        """
         latest = self.latest_manifest_path()
-        if latest.exists():
+        val_sid: str | None = None
+        val_mtime: float = -1.0
+        if latest.is_file():
             data = json.loads(latest.read_text(encoding="utf-8"))
-            sid = data.get("snapshot_id")
-            if sid:
-                return sid
+            if data.get("state") == "validated" and data.get("snapshot_id"):
+                val_sid = str(data["snapshot_id"])
+                val_mtime = latest.stat().st_mtime
+
+        acq = self.latest_acquired_path()
+        acq_sid: str | None = None
+        acq_mtime: float = -1.0
+        if acq.is_file():
+            data = json.loads(acq.read_text(encoding="utf-8"))
+            if data.get("snapshot_id"):
+                acq_sid = str(data["snapshot_id"])
+                acq_mtime = acq.stat().st_mtime
+
+        if prefer_acquired:
+            if acq_sid and (val_sid is None or acq_mtime >= val_mtime):
+                return acq_sid
+            return val_sid
+
         if allow_acquired_fallback:
-            acq = self.latest_acquired_path()
-            if acq.exists():
-                data = json.loads(acq.read_text(encoding="utf-8"))
-                return data.get("snapshot_id")
-        return None
+            if acq_sid and (val_sid is None or (acq_sid != val_sid and acq_mtime >= val_mtime)):
+                return acq_sid
+            return val_sid
+
+        return val_sid
 
     def write_latest_snapshot_id(self, snapshot_id: str, extra: dict[str, Any] | None = None) -> None:
         payload: dict[str, Any] = {"snapshot_id": snapshot_id, "state": "validated"}
@@ -217,11 +450,11 @@ class LocalCatalogStore:
 
 
 class S3CatalogStore:
-    """S3-backed CatalogStore URI layout and allowlist-validated synchronization planner.
+    """S3-backed CatalogStore URI layout.
 
-    No AWS credentials are required to construct URIs or generate deterministic sync plans.
-    Synchronization plans are built EXCLUSIVELY from validated manifests and registered public
-    table inventories, rejecting symlinks, path traversal, and unexpected/unregistered files.
+    S3 synchronization and remote catalog execution are explicitly disabled and deferred for M4.9C
+    pending post-M4.9C security review (snapshot-prefix allowlisting, IAM scoping, and remote manifest
+    verification) and AWS account provisioning.
     """
 
     def __init__(self, bucket: str, prefix: str = "listenome-catalog") -> None:
@@ -256,191 +489,10 @@ class S3CatalogStore:
         verify_digests: bool = True,
         publish_latest_pointer: bool = True,
     ) -> list[SyncObject]:
-        """Build a deterministic allowlisted list of validated public catalog artifacts for S3.
-
-        Security & licensing guarantees:
-        - Rejects any symlink or path escaping `local_store.root`.
-        - Rejects any unexpected/unregistered file or symlink anywhere under `parquet/<snapshot_id>/`.
-        - Uses explicit registered `table_inventory.json` entries (never directory scanning).
-        - For CC0-only plans, emits a tier-filtered `table_inventory.cc0.json` excluding supplementary entries.
-        - Orders `manifests/latest.json` strictly LAST and only if it references `snapshot_id`.
-        """
-        manifest_file = local_store.manifest_path(snapshot_id, "snapshot_manifest.json")
-        inventory_file = local_store.manifest_path(snapshot_id, "table_inventory.json")
-        license_file = local_store.manifest_path(snapshot_id, "license_manifest.json")
-
-        if not manifest_file.exists():
-            raise FileNotFoundError(f"Missing snapshot manifest: {manifest_file}")
-        if not inventory_file.exists():
-            raise FileNotFoundError(f"Missing table inventory: {inventory_file}")
-
-        manifest_data = json.loads(manifest_file.read_text(encoding="utf-8"))
-        inventory_data = json.loads(inventory_file.read_text(encoding="utf-8"))
-        if manifest_data.get("snapshot_id") != snapshot_id:
-            raise ValueError(f"Snapshot manifest ID mismatch for {snapshot_id}")
-        if inventory_data.get("snapshot_id") != snapshot_id:
-            raise ValueError(f"Table inventory ID mismatch for {snapshot_id}")
-
-        allowed_tiers = {"cc0"} | ({"supplementary_cc_by_nc_sa"} if include_supplementary else set())
-        all_registered_parquet: set[Path] = set()
-        parquet_objects: list[SyncObject] = []
-
-        for tname, meta in sorted(inventory_data.get("tables", {}).items()):
-            tier = meta.get("license_tier")
-            if tier not in ("cc0", "supplementary_cc_by_nc_sa"):
-                raise ValueError(f"Unrecognized license tier {tier!r} for table {tname!r}")
-            rel_pq = meta.get("relative_parquet_path")
-            if not rel_pq:
-                raise ValueError(f"Missing relative_parquet_path for table {tname!r}")
-            local_pq = ensure_safe_subpath(local_store.root, rel_pq)
-            expected_prefix = (local_store.root / "parquet" / snapshot_id / tier).resolve()
-            if not local_pq.is_relative_to(expected_prefix):
-                raise ValueError(
-                    f"Registered table {tname!r} path {local_pq} is outside expected tier prefix {expected_prefix}"
-                )
-            all_registered_parquet.add(local_pq)
-
-            if tier not in allowed_tiers:
-                continue
-            if not local_pq.is_file():
-                raise FileNotFoundError(f"Registered Parquet table missing: {local_pq}")
-
-            actual_sha = sha256_file(local_pq) if verify_digests else meta.get("parquet_sha256")
-            recorded_sha = meta.get("parquet_sha256")
-            if verify_digests and recorded_sha and actual_sha != recorded_sha:
-                raise ValueError(
-                    f"Parquet digest mismatch for {tname!r}: expected {recorded_sha}, got {actual_sha}"
-                )
-
-            parquet_objects.append(
-                SyncObject(
-                    local_path=local_pq,
-                    s3_key=self._key(rel_pq),
-                    size_bytes=local_pq.stat().st_size,
-                    content_type="application/vnd.apache.parquet",
-                    license_tier=tier,
-                    artifact_kind="parquet",
-                    sha256=actual_sha,
-                )
-            )
-
-        # Reject ANY unexpected or unregistered file or symlink anywhere in parquet/<snapshot_id>/
-        parquet_root = ensure_safe_subpath(local_store.root, Path("parquet") / snapshot_id)
-        if parquet_root.exists():
-            for dirpath, dirnames, filenames in os.walk(parquet_root, followlinks=False):
-                dp = Path(dirpath)
-                for dname in dirnames:
-                    cand_dir = dp / dname
-                    if cand_dir.is_symlink():
-                        raise ValueError(f"Unexpected symlink directory in public parquet tree: {cand_dir}")
-                for fname in filenames:
-                    cand_file = dp / fname
-                    if cand_file.is_symlink():
-                        raise ValueError(f"Unexpected symlink file in public parquet tree: {cand_file}")
-                    if cand_file.resolve() not in all_registered_parquet:
-                        raise ValueError(
-                            f"Unexpected unregistered file in public parquet tree: {cand_file}. "
-                            "Refusing to construct S3 sync plan."
-                        )
-
-        # Snapshot archives (optional, strictly allowlisted from snapshot_manifest.json)
-        snapshot_objects: list[SyncObject] = []
-        if include_snapshots:
-            for src_name, src in sorted(manifest_data.get("sources", {}).items()):
-                for file_info in src.get("files", []):
-                    rel_path = file_info.get("relative_path")
-                    tier = file_info.get("license_tier")
-                    if not rel_path or tier not in ("cc0", "supplementary_cc_by_nc_sa"):
-                        raise ValueError(f"Invalid snapshot file entry in source {src_name!r}")
-                    if tier not in allowed_tiers:
-                        continue
-                    local_p = ensure_safe_subpath(local_store.root, rel_path)
-                    if not local_p.is_file():
-                        raise FileNotFoundError(f"Registered snapshot archive missing: {local_p}")
-                    expected_sha = file_info.get("sha256")
-                    actual_sha = sha256_file(local_p) if verify_digests else expected_sha
-                    if verify_digests and expected_sha and actual_sha != expected_sha:
-                        raise ValueError(f"Snapshot archive digest mismatch for {rel_path}")
-                    snapshot_objects.append(
-                        SyncObject(
-                            local_path=local_p,
-                            s3_key=self._key(rel_path),
-                            size_bytes=local_p.stat().st_size,
-                            content_type="application/octet-stream",
-                            license_tier=tier,
-                            artifact_kind="snapshot",
-                            sha256=actual_sha,
-                        )
-                    )
-
-        # Versioned manifests (tier-specific inventory for CC0-only plans!)
-        manifest_objects: list[SyncObject] = []
-        if include_supplementary:
-            manifest_pairs = [
-                ("snapshot_manifest.json", manifest_file),
-                ("table_inventory.json", inventory_file),
-            ]
-        else:
-            cc0_inv_file = local_store.manifest_path(snapshot_id, "table_inventory.cc0.json")
-            cc0_inv_payload = {
-                "pipeline_schema_version": inventory_data.get("pipeline_schema_version"),
-                "extraction_schema_version": inventory_data.get("extraction_schema_version"),
-                "snapshot_id": snapshot_id,
-                "license_filter": "cc0",
-                "tables": {
-                    k: v
-                    for k, v in inventory_data.get("tables", {}).items()
-                    if v.get("license_tier") == "cc0"
-                },
-                "updated_at_utc": inventory_data.get("updated_at_utc"),
-            }
-            atomic_write_json(cc0_inv_file, cc0_inv_payload)
-            manifest_pairs = [
-                ("snapshot_manifest.json", manifest_file),
-                ("table_inventory.cc0.json", cc0_inv_file),
-            ]
-        if license_file.exists():
-            manifest_pairs.append(("license_manifest.json", license_file))
-
-        for mname, mpath in sorted(manifest_pairs):
-            ensure_safe_subpath(local_store.root, mpath.relative_to(local_store.root))
-            manifest_objects.append(
-                SyncObject(
-                    local_path=mpath,
-                    s3_key=self._key("manifests", "snapshots", snapshot_id, mname),
-                    size_bytes=mpath.stat().st_size,
-                    content_type="application/json",
-                    license_tier="metadata",
-                    artifact_kind="manifest",
-                    sha256=sha256_file(mpath) if verify_digests else None,
-                )
-            )
-
-        # Order: data objects first (sorted), then versioned manifests (sorted), then latest.json LAST!
-        ordered: list[SyncObject] = (
-            sorted(snapshot_objects, key=lambda o: o.s3_key)
-            + sorted(parquet_objects, key=lambda o: o.s3_key)
-            + sorted(manifest_objects, key=lambda o: o.s3_key)
+        raise RuntimeError(
+            "S3 synchronization is disabled and deferred for M4.9C pending AWS provisioning and "
+            "post-M4.9C security hardening (including strict snapshots/ prefix containment for manifest entries)."
         )
-
-        if publish_latest_pointer:
-            latest = local_store.latest_manifest_path()
-            if latest.exists():
-                latest_data = json.loads(latest.read_text(encoding="utf-8"))
-                if latest_data.get("snapshot_id") == snapshot_id and latest_data.get("state") == "validated":
-                    ordered.append(
-                        SyncObject(
-                            local_path=latest,
-                            s3_key=self._key("manifests", "latest.json"),
-                            size_bytes=latest.stat().st_size,
-                            content_type="application/json",
-                            license_tier="metadata",
-                            artifact_kind="latest_pointer",
-                            sha256=sha256_file(latest) if verify_digests else None,
-                        )
-                    )
-
-        return ordered
 
     def execute_sync(
         self,
@@ -448,45 +500,7 @@ class S3CatalogStore:
         *,
         dry_run: bool = True,
     ) -> dict[str, Any]:
-        """Synchronize planned objects to S3 in exact order (latest pointer strictly last).
-
-        Defaults to dry_run=True (zero AWS calls).
-        """
-        summary: dict[str, Any] = {
-            "bucket": self.bucket,
-            "prefix": self.prefix,
-            "dry_run": dry_run,
-            "object_count": len(objects),
-            "total_bytes": sum(o.size_bytes for o in objects),
-            "by_license_tier": {},
-            "by_artifact_kind": {},
-            "publish_order_last_key": objects[-1].s3_key if objects else None,
-        }
-        for obj in objects:
-            summary["by_license_tier"][obj.license_tier] = (
-                summary["by_license_tier"].get(obj.license_tier, 0) + obj.size_bytes
-            )
-            summary["by_artifact_kind"][obj.artifact_kind] = (
-                summary["by_artifact_kind"].get(obj.artifact_kind, 0) + 1
-            )
-        if dry_run:
-            return summary
-
-        import boto3  # Imported lazily so local workflows have zero AWS dependency
-
-        client = boto3.client("s3")
-        uploaded = 0
-        for obj in objects:
-            extra_args: dict[str, Any] = {
-                "ContentType": obj.content_type,
-                "Metadata": {
-                    "license-tier": obj.license_tier,
-                    "artifact-kind": obj.artifact_kind,
-                },
-            }
-            if obj.sha256:
-                extra_args["Metadata"]["sha256"] = obj.sha256
-            client.upload_file(str(obj.local_path), self.bucket, obj.s3_key, ExtraArgs=extra_args)
-            uploaded += 1
-        summary["uploaded"] = uploaded
-        return summary
+        raise RuntimeError(
+            "S3 synchronization is disabled and deferred for M4.9C pending AWS provisioning and "
+            "post-M4.9C security hardening."
+        )

@@ -11,19 +11,62 @@ from pathlib import Path
 from typing import Any
 
 from . import PIPELINE_SCHEMA_VERSION, RESOLUTION_SCHEMA_VERSION
-from .storage import atomic_write_json, ensure_safe_subpath, sha256_file
+from .storage import (
+    atomic_write_json,
+    ensure_not_inside_repo,
+    ensure_safe_contained_path,
+    ensure_safe_subpath,
+    reject_symlinks_to_boundary,
+    sha256_file,
+)
 
 
-def begin_staging_generation(resolution_dir: Path) -> tuple[str, Path]:
-    """Create a fresh owner-only staging directory for an atomic resolution generation."""
-    resolution_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(resolution_dir, 0o700)
-    gens_root = resolution_dir / "generations"
+def _validate_resolution_dir(resolution_dir: Path, private_root: Path | None) -> Path:
+    if private_root is not None:
+        return ensure_safe_contained_path(
+            private_root,
+            resolution_dir,
+            label="resolution directory",
+            allow_root=True,
+        )
+    if resolution_dir.is_symlink():
+        raise ValueError(f"Resolution directory must not be a symlink: {resolution_dir}")
+    resolved = resolution_dir.resolve()
+    ensure_not_inside_repo(resolved)
+    return resolved
+
+
+def begin_staging_generation(
+    resolution_dir: Path,
+    *,
+    private_root: Path | None = None,
+) -> tuple[str, Path]:
+    """Create a fresh owner-only staging directory for an atomic resolution generation.
+
+    Validates `resolution_dir` and `generations/` (and all ancestors back to `private_root`)
+    for symlinks and physical containment BEFORE any mkdir, chmod, or file creation.
+    """
+    res_real = _validate_resolution_dir(resolution_dir, private_root)
+    boundary = private_root.resolve() if private_root is not None else res_real
+
+    # Validate resolution_dir and generations/ BEFORE mkdir/chmod!
+    gens_raw = resolution_dir / "generations"
+    reject_symlinks_to_boundary(resolution_dir, boundary, label="resolution directory")
+    reject_symlinks_to_boundary(gens_raw, boundary, label="generations directory")
+    if gens_raw.exists() and not gens_raw.is_dir():
+        raise ValueError(f"Expected generations directory, found non-directory: {gens_raw}")
+
+    res_real.mkdir(parents=True, exist_ok=True)
+    os.chmod(res_real, 0o700)
+
+    gens_root = ensure_safe_contained_path(res_real, res_real / "generations", label="generations directory")
     gens_root.mkdir(parents=True, exist_ok=True)
     os.chmod(gens_root, 0o700)
+    reject_symlinks_to_boundary(gens_root, boundary, label="generations directory")
+
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     gen_id = f"gen-{ts}-{uuid.uuid4().hex[:8]}"
-    staging = gens_root / f".staging-{gen_id}"
+    staging = ensure_safe_contained_path(gens_root, gens_root / f".staging-{gen_id}", label="staging generation dir")
     staging.mkdir(mode=0o700, parents=False, exist_ok=False)
     os.chmod(staging, 0o700)
     return gen_id, staging
@@ -35,18 +78,24 @@ def finalize_generation(
     staging_dir: Path,
     *,
     snapshot_id: str,
+    catalog_fingerprint: str,
     snapshot_manifest_sha256: str | None,
     source_history_path: Path,
     source_history_sha256: str,
     output_filenames: list[str],
     row_counts: dict[str, int],
     conservation: dict[str, Any],
+    private_root: Path | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute output digests, write manifest inside staging dir, atomically publish generation & pointer."""
+    res_real = _validate_resolution_dir(resolution_dir, private_root)
+    gens_root = ensure_safe_contained_path(res_real, res_real / "generations", label="generations directory")
+    ensure_safe_contained_path(gens_root, staging_dir, label="staging directory")
+
     output_files: dict[str, dict[str, Any]] = {}
     for fname in output_filenames:
-        fpath = staging_dir / fname
+        fpath = ensure_safe_subpath(staging_dir, fname)
         if not fpath.is_file() or fpath.is_symlink():
             raise FileNotFoundError(f"Expected staged output file missing or unsafe: {fpath}")
         os.chmod(fpath, 0o600)
@@ -63,6 +112,7 @@ def finalize_generation(
         "resolution_schema_version": RESOLUTION_SCHEMA_VERSION,
         "generation_id": gen_id,
         "snapshot_id": snapshot_id,
+        "catalog_fingerprint": catalog_fingerprint,
         "snapshot_manifest_sha256": snapshot_manifest_sha256,
         "source_history_sha256": source_history_sha256,
         "source_history_size_bytes": source_history_path.stat().st_size,
@@ -74,21 +124,25 @@ def finalize_generation(
     if extra:
         manifest.update(extra)
 
-    atomic_write_json(staging_dir / "resolution-manifest.json", manifest, mode=0o600)
+    atomic_write_json(ensure_safe_subpath(staging_dir, "resolution-manifest.json"), manifest, mode=0o600)
 
-    final_dir = resolution_dir / "generations" / gen_id
+    final_dir = ensure_safe_contained_path(gens_root, gens_root / gen_id, label="final generation dir")
+    if final_dir.exists() or final_dir.is_symlink():
+        raise ValueError(f"Final generation path already exists or is unsafe: {final_dir}")
     staging_dir.replace(final_dir)
     os.chmod(final_dir, 0o700)
 
+    pointer_path = ensure_safe_subpath(res_real, "current-generation.json")
     pointer = {
         "resolution_schema_version": RESOLUTION_SCHEMA_VERSION,
         "generation_id": gen_id,
         "snapshot_id": snapshot_id,
+        "catalog_fingerprint": catalog_fingerprint,
         "source_history_sha256": source_history_sha256,
         "relative_generation_dir": f"generations/{gen_id}",
         "published_at_utc": now,
     }
-    atomic_write_json(resolution_dir / "current-generation.json", pointer, mode=0o600)
+    atomic_write_json(pointer_path, pointer, mode=0o600)
     return manifest
 
 
@@ -102,7 +156,9 @@ def load_verified_generation(
     resolution_dir: Path,
     *,
     expected_snapshot_id: str,
+    expected_catalog_fingerprint: str | None = None,
     expected_history_path: Path | None = None,
+    private_root: Path | None = None,
     require_history_match: bool = True,
     verify_output_digests: bool = True,
 ) -> tuple[Path, dict[str, Any]]:
@@ -110,13 +166,14 @@ def load_verified_generation(
 
     Rejects:
     - missing pointer or manifest
-    - symlinked or out-of-root generation directories
+    - symlinked or out-of-root resolution/generation directories
     - snapshot_id mismatch
+    - catalog_fingerprint mismatch (mutated manifest, inventory, or catalog Parquets)
     - resolution_schema_version mismatch
     - missing or modified source history file (when require_history_match=True)
     - missing or tampered Parquet output files
     """
-    res_root = resolution_dir.resolve()
+    res_root = _validate_resolution_dir(resolution_dir, private_root)
     pointer_path = ensure_safe_subpath(res_root, "current-generation.json")
     if not pointer_path.is_file():
         raise FileNotFoundError(
@@ -147,6 +204,15 @@ def load_verified_generation(
             f"Resolution snapshot mismatch: generation was built against {manifest.get('snapshot_id')!r}, "
             f"but requested snapshot is {expected_snapshot_id!r}."
         )
+
+    if expected_catalog_fingerprint is not None:
+        recorded_fp = manifest.get("catalog_fingerprint")
+        if not recorded_fp or recorded_fp != expected_catalog_fingerprint:
+            raise ValueError(
+                f"Catalog fingerprint mismatch: generation was built against {str(recorded_fp)[:12]!r}, "
+                f"but active catalog fingerprint is {expected_catalog_fingerprint[:12]!r}. "
+                "Re-run `python3 -m catalog resolve` against the current validated catalog."
+            )
 
     if require_history_match:
         if expected_history_path is None:
