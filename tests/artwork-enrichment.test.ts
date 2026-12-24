@@ -319,3 +319,77 @@ test('a promotional representative and a booklet are skipped in favor of an appr
   assert.equal(result.artworkReleaseMbid, official)
   assert.equal(result.releaseMbid, release)
 })
+
+test('local catalog hint bypasses MusicBrainz API lookups and fetches CAA directly for representative release', async () => {
+  const official = 'e9b0f69e-ee3d-36ed-8c12-f8ee65f87e45'
+  const paths: string[] = []
+  const result = await enrichAlbum(identity, async url => {
+    paths.push(url.hostname + url.pathname)
+    assert.notEqual(url.hostname, 'musicbrainz.org')
+    if (url.pathname === '/release/' + official) return listing(official, [cover('local-rep')])
+    assert.equal(url.pathname, '/local-rep.jpg')
+    return jpeg()
+  }, async () => {}, undefined, {
+    identity,
+    confidence: 'exact-title-and-credit',
+    matchMethod: 'artist_and_rg_exact_unique',
+    matchScope: 'release_group',
+    releaseGroupMbid: group,
+    releaseStatus: 'Official',
+    caa: {
+      checkedAgainstLocalDump: true,
+      hasOfficialFront: true,
+      representativeOfficialReleaseMbid: official,
+      officialFrontReleaseMbids: [official],
+    },
+  })
+  assert.deepEqual(paths, ['coverartarchive.org/release/' + official, 'coverartarchive.org/local-rep.jpg'])
+  assert.equal(result.resolutionSource, 'local-catalog')
+  assert.equal(result.releaseGroupMbid, group)
+  assert.equal(result.artworkSelection, 'release-group')
+  assert.equal(result.artworkReleaseMbid, official)
+  assert.equal(result.artworkStatus, 'available')
+})
+
+test('local catalog hint with confirmed CAA miss performs zero external requests', async () => {
+  let requests = 0
+  const result = await enrichAlbum(identity, async () => {
+    requests++
+    throw Error('unexpected network call')
+  }, noWrite, undefined, {
+    identity,
+    confidence: 'exact-title-and-credit',
+    matchMethod: 'artist_and_rg_exact_unique',
+    matchScope: 'release_group',
+    releaseGroupMbid: group,
+    caa: {
+      checkedAgainstLocalDump: true,
+      hasOfficialFront: false,
+      officialFrontReleaseMbids: [],
+    },
+  })
+  assert.equal(requests, 0)
+  assert.equal(result.matchStatus, 'matched')
+  assert.equal(result.resolutionSource, 'local-catalog')
+  assert.equal(result.artworkStatus, 'missing')
+})
+
+test('stale local catalog hint with mismatched identity is ignored', async () => {
+  const mbPaths: string[] = []
+  const result = await enrichAlbum(identity, async url => {
+    if (url.hostname === 'musicbrainz.org') {
+      mbPaths.push(url.pathname)
+      if (url.pathname === '/ws/2/release-group') return Response.json({ count: 1, 'release-groups': [exact] })
+      return Response.json({ releases: [] })
+    }
+    return new Response(null, { status: 404 })
+  }, noWrite, undefined, {
+    identity: { ...identity, title: 'Different Album' },
+    confidence: 'exact-title-and-credit',
+    matchMethod: 'artist_and_rg_exact_unique',
+    matchScope: 'release_group',
+    releaseGroupMbid: group,
+  })
+  assert.equal(mbPaths[0], '/ws/2/release-group')
+  assert.equal(result.resolutionSource, 'musicbrainz-api')
+})

@@ -7,11 +7,27 @@ const mbidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const mbid = (value: unknown) => typeof value === 'string' && mbidPattern.test(value) ? value.toLowerCase() : undefined
 
 export type AlbumIdentity = { title: string; artist: string; release?: string; artistMbid?: string }
+export type LocalCatalogHint = {
+  identity: AlbumIdentity
+  confidence: 'canonical-id' | 'exact-title-and-credit'
+  matchMethod: string
+  matchScope: 'exact_release' | 'release_group'
+  releaseGroupMbid: string
+  releaseMbid?: string
+  releaseStatus?: string | null
+  caa?: {
+    checkedAgainstLocalDump: boolean
+    hasOfficialFront: boolean
+    representativeOfficialReleaseMbid?: string
+    officialFrontReleaseMbids: string[]
+  }
+}
 export type ArtworkRecord = {
   identity: AlbumIdentity
   matchStatus: 'matched' | 'unresolved' | 'ambiguous'
   artworkStatus: 'available' | 'missing' | 'unchecked'
   confidence?: 'canonical-id' | 'exact-title-and-credit'
+  resolutionSource?: 'musicbrainz-api' | 'local-catalog'
   reason?: 'missing-identity' | 'no-exact-match' | 'multiple-or-truncated' | 'provider-error'
   releaseGroupMbid?: string
   releaseMbid?: string
@@ -189,6 +205,15 @@ export function cachedRecord(identity: AlbumIdentity, record?: ArtworkRecord) {
       identity.release === previous.release && identity.artistMbid === previous.artistMbid) return record
 }
 
+export function matchingCatalogHint(identity: AlbumIdentity, hint?: LocalCatalogHint) {
+  if (!hint?.identity || !mbid(hint.releaseGroupMbid)) return undefined
+  const prev = hint.identity
+  if (identity.title !== prev.title || identity.artist !== prev.artist ||
+      identity.release !== prev.release || identity.artistMbid !== prev.artistMbid) return undefined
+  if (hint.confidence !== 'canonical-id' && hint.confidence !== 'exact-title-and-credit') return undefined
+  return hint
+}
+
 export function isArtworkPath(file: string) {
   const filename = file.startsWith('images/') ? file.slice('images/'.length) : ''
   return artworkImageName.exec(filename)?.[0] === filename
@@ -277,8 +302,33 @@ async function downloadCover(
   }
 }
 
-async function selectArtwork(record: ArtworkRecord, request: Request) {
+async function selectArtwork(record: ArtworkRecord, request: Request, hint?: LocalCatalogHint) {
   const { releaseGroupMbid: group, releaseMbid: release } = record
+
+  async function fromRelease(id: string, selection: NonNullable<ArtworkRecord['artworkSelection']> = 'official-release') {
+    const listing = await archiveListing('release', id, request)
+    if (listing) return downloadCover(listing, selection, request)
+  }
+
+  // When verified local Cover Art Archive dump metadata is available, skip MusicBrainz API
+  // status/browse lookups and avoid querying CAA for groups confirmed to lack official front art.
+  if (hint?.caa?.checkedAgainstLocalDump && group && hint.releaseGroupMbid === group) {
+    if (!hint.caa.hasOfficialFront) return undefined
+    const rep = mbid(hint.caa.representativeOfficialReleaseMbid)
+    if (rep) {
+      const image = await fromRelease(rep, 'release-group')
+      if (image) return image
+    }
+    const localOfficial = (hint.caa.officialFrontReleaseMbids ?? [])
+      .map(mbid)
+      .filter((id): id is string => !!id && id !== rep)
+    for (const id of [...new Set(localOfficial)].slice(0, 3)) {
+      const image = await fromRelease(id, 'official-release')
+      if (image) return image
+    }
+    return undefined
+  }
+
   if (group) {
     const representative = await archiveListing('release-group', group, request)
     if (representative?.covers.length) {
@@ -290,11 +340,6 @@ async function selectArtwork(record: ArtworkRecord, request: Request) {
         if (image) return image
       }
     }
-  }
-
-  async function fromRelease(id: string) {
-    const listing = await archiveListing('release', id, request)
-    if (listing) return downloadCover(listing, 'official-release', request)
   }
 
   if (release && record.releaseStatus === 'Official') {
@@ -314,28 +359,50 @@ export async function enrichAlbum(
   request: Request,
   store: (file: string, data: Buffer) => Promise<void>,
   previous?: ArtworkRecord,
+  catalogHint?: LocalCatalogHint,
 ): Promise<ArtworkRecord> {
   const checkedAt = new Date().toISOString()
   let record: ArtworkRecord = { identity, matchStatus: 'unresolved', artworkStatus: 'unchecked', checkedAt }
   let writing = false
+  const hint = matchingCatalogHint(identity, catalogHint)
   try {
     if (previous?.matchStatus === 'matched') {
-      const { confidence, releaseGroupMbid, releaseStatus, matchCheckedAt } = previous
+      const { confidence, releaseGroupMbid, releaseStatus, matchCheckedAt, resolutionSource } = previous
       // Legacy group-search records used releaseMbid for the image source.
       const releaseMbid = confidence === 'canonical-id' ? mbid(previous.releaseMbid ?? identity.release) : undefined
-      record = { ...record, matchStatus: 'matched', confidence, releaseMbid, releaseGroupMbid, releaseStatus,
-        matchCheckedAt: matchCheckedAt ?? previous.checkedAt }
-      if (releaseMbid && (releaseStatus === undefined || !releaseGroupMbid)) {
+      record = {
+        ...record,
+        matchStatus: 'matched',
+        confidence,
+        resolutionSource: resolutionSource ?? (hint ? 'local-catalog' : 'musicbrainz-api'),
+        releaseMbid,
+        releaseGroupMbid: releaseGroupMbid ?? hint?.releaseGroupMbid,
+        releaseStatus: releaseStatus !== undefined ? releaseStatus : hint?.releaseStatus,
+        matchCheckedAt: matchCheckedAt ?? previous.checkedAt,
+      }
+      if (releaseMbid && (record.releaseStatus === undefined || !record.releaseGroupMbid)) {
         const details = await releaseDetails(releaseMbid, request)
         record.releaseGroupMbid ??= mbid(details?.['release-group']?.id)
         record.releaseStatus = details?.status ?? null
       }
+    } else if (hint) {
+      record = {
+        ...record,
+        matchStatus: 'matched',
+        confidence: hint.confidence,
+        resolutionSource: 'local-catalog',
+        releaseMbid: hint.matchScope === 'exact_release' ? mbid(hint.releaseMbid ?? identity.release) : undefined,
+        releaseGroupMbid: mbid(hint.releaseGroupMbid),
+        releaseStatus: hint.releaseStatus ?? null,
+        matchCheckedAt: checkedAt,
+      }
     } else {
       record = { ...record, ...await resolveAlbum(identity, request) }
       if (record.matchStatus !== 'matched') return record
+      record.resolutionSource = 'musicbrainz-api'
       record.matchCheckedAt = checkedAt
     }
-    const image = await selectArtwork(record, request)
+    const image = await selectArtwork(record, request, hint)
     if (!image) return { ...record, artworkStatus: 'missing', artworkPolicy: representativeArtworkPolicy }
     writing = true
     await store(image.file, image.bytes)

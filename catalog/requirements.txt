@@ -1,0 +1,9 @@
+# Pinned Python dependencies for Listenome reference catalog pipeline (M4.9)
+# Core local pipeline (no AWS credentials required)
+duckdb==2.0.1
+pyarrow==22.0.0
+zstandard==0.23.0
+Unidecode==1.4.0
+
+# Test runner
+pytest==8.4.2

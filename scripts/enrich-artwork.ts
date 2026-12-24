@@ -5,14 +5,15 @@ import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { restore } from '../src/data/snapshot.ts'
 import {
-  artworkFetcher, cachedRecord, enrichAlbum, hasAlbumIdentity, isArtworkPath, priorityAlbums, ProviderCooldown,
-  representativeArtworkPolicy,
+  artworkFetcher, cachedRecord, enrichAlbum, hasAlbumIdentity, isArtworkPath, matchingCatalogHint,
+  priorityAlbums, ProviderCooldown, representativeArtworkPolicy,
 } from './artwork-enrichment.ts'
-import type { ArtworkRecord } from './artwork-enrichment.ts'
+import type { ArtworkRecord, LocalCatalogHint } from './artwork-enrichment.ts'
 import { output } from './files.ts'
 
 const cacheDir = join(output, 'artwork')
 const manifest = join(cacheDir, 'artwork.json')
+const defaultHintsPath = join(output, 'catalog-resolution', 'artwork-hints.json')
 
 async function atomicWrite(path: string, data: string | Buffer) {
   const temporary = join(dirname(path), '.' + randomUUID())
@@ -38,6 +39,23 @@ async function loadCache(): Promise<Record<string, ArtworkRecord>> {
   }
 }
 
+async function loadHints(path: string): Promise<{ snapshotId?: string; albums: Record<string, LocalCatalogHint> }> {
+  try {
+    if (!(await lstat(path)).isFile()) return { albums: Object.create(null) }
+    const data = JSON.parse(await readFile(path, 'utf8'))
+    if (data.version !== 1 || !data.albums || typeof data.albums !== 'object' || Array.isArray(data.albums)) {
+      throw Error('Invalid local catalog hints manifest')
+    }
+    return {
+      snapshotId: typeof data.snapshotId === 'string' ? data.snapshotId : undefined,
+      albums: Object.assign(Object.create(null), data.albums),
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return { albums: Object.create(null) }
+  }
+}
+
 async function ready(record?: ArtworkRecord) {
   if (!record || record.reason === 'provider-error') return false
   if (record.artworkStatus !== 'available') return record.matchStatus !== 'matched' || record.artworkStatus === 'missing'
@@ -51,9 +69,10 @@ async function main() {
     preview: { type: 'boolean' }, refresh: { type: 'boolean' }, help: { type: 'boolean' },
     'refresh-artwork': { type: 'boolean' },
     listener: { type: 'string' }, 'release-ids-only': { type: 'boolean' },
+    'catalog-hints': { type: 'string' }, 'no-catalog-hints': { type: 'boolean' },
   } })
   if (values.help) {
-    console.log('npm run artwork -- [--preview | --online] [--limit 25] [--listener 1] [--release-ids-only] [--refresh-artwork] [--refresh]')
+    console.log('npm run artwork -- [--preview | --online] [--limit 25] [--listener 1] [--release-ids-only] [--refresh-artwork] [--refresh] [--catalog-hints <path> | --no-catalog-hints]')
     return
   }
   const limit = Number(values.limit)
@@ -78,12 +97,29 @@ async function main() {
   }
   try {
     const cache = await loadCache()
+    const hints = values['no-catalog-hints']
+      ? { albums: Object.create(null) as Record<string, LocalCatalogHint> }
+      : await loadHints(values['catalog-hints'] ?? defaultHintsPath)
     const canonicalReleases = albums.filter(album => album.identity.release).length
     const coverage = { albums: albums.length, canonicalReleases, matched: 0, ambiguous: 0, unresolved: 0, missingIdentity: 0, unattempted: 0 }
     const artwork = { available: 0, missing: 0, unchecked: 0 }
+    const localCatalog = {
+      snapshotId: hints.snapshotId ?? null,
+      matchedInScope: 0,
+      caaOfficialFrontAvailable: 0,
+      caaConfirmedMissing: 0,
+    }
     const candidates: typeof albums = []
     for (const album of albums) {
-      if (candidates.length >= limit) break
+      const hint = matchingCatalogHint(album.identity, hints.albums[album.id])
+      if (hint) {
+        localCatalog.matchedInScope++
+        if (hint.caa?.checkedAgainstLocalDump) {
+          if (hint.caa.hasOfficialFront) localCatalog.caaOfficialFrontAvailable++
+          else localCatalog.caaConfirmedMissing++
+        }
+      }
+      if (candidates.length >= limit) continue
       if (!hasAlbumIdentity(album.identity)) continue
       if (values['release-ids-only'] && !album.identity.release) continue
       const record = cachedRecord(album.identity, cache[album.id])
@@ -114,13 +150,14 @@ async function main() {
       const request = artworkFetcher('Listenome/0.1.0 (https://github.com/cdeboever3/listenome)')
       for (const { id, identity } of candidates) {
         const previous = cachedRecord(identity, cache[id])
+        const hint = matchingCatalogHint(identity, hints.albums[id])
         const record = await enrichAlbum(identity, request, async (file, bytes) => {
           const path = join(cacheDir, file)
           const directory = dirname(path)
           await mkdir(directory, { recursive: true, mode: 0o700 })
           if (await realpath(directory) !== directory) throw Error('Unsafe images directory')
           await atomicWrite(path, bytes)
-        }, values.refresh && !refreshArtwork ? undefined : previous).catch(error => {
+        }, values.refresh && !refreshArtwork ? undefined : previous, hint).catch(error => {
           if (error instanceof ProviderCooldown) return undefined
           throw error
         })
@@ -157,7 +194,7 @@ async function main() {
       else if (record?.artworkStatus === 'missing') artwork.missing++
       else artwork.unchecked++
     }
-    console.log(JSON.stringify({ mode: values.online ? 'online' : 'offline', planned: candidates.length, errors, deferred, coverage, artwork }, null, 2))
+    console.log(JSON.stringify({ mode: values.online ? 'online' : 'offline', planned: candidates.length, errors, deferred, coverage, artwork, localCatalog }, null, 2))
     if (errors || deferred) process.exitCode = 1
   } finally {
     if (values.online) await unlink(lock)

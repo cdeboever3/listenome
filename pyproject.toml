@@ -1,0 +1,23 @@
+[project]
+name = "listenome-catalog"
+version = "0.1.0"
+description = "Local-first MusicBrainz reference catalog and entity harmonization pipeline for Listenome"
+requires-python = ">=3.12"
+dependencies = [
+    "duckdb==2.0.1",
+    "pyarrow==22.0.0",
+    "zstandard==0.23.0",
+    "Unidecode==1.4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.4.2",
+]
+s3 = [
+    "boto3==1.43.95",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/catalog"]
+pythonpath = ["."]
