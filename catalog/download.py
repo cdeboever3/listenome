@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import bz2
 import email.utils
+import errno
 import json
 import os
 import re
+import stat
 import tarfile
 import time
 import urllib.request
@@ -29,9 +31,14 @@ from .storage import (
     atomic_write_json,
     ensure_safe_subpath,
     free_disk_gib,
+    is_same_or_descendant_path,
     reject_symlinks_to_boundary,
     sha256_file,
 )
+
+
+class UnsafeDownloadPathError(ValueError):
+    """Non-retryable filesystem safety violation on a download destination or partial file."""
 
 _CANONICAL_DIR_RE = re.compile(r'href="(musicbrainz-canonical-dump-\d{8}-\d{6}/)"')
 _CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$")
@@ -139,10 +146,27 @@ def _validate_content_range(
     return start, end, total
 
 
+def _assert_safe_part_stat(part: Path) -> None:
+    """Reject symlinked, non-regular, or multiply linked (hard-linked) partial download files."""
+    if part.is_symlink():
+        raise UnsafeDownloadPathError(f"Refusing symlinked partial download file: {part}")
+    try:
+        st = os.lstat(part)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode):
+        raise UnsafeDownloadPathError(f"Refusing symlinked partial download file: {part}")
+    if not stat.S_ISREG(st.st_mode):
+        raise UnsafeDownloadPathError(f"Refusing non-regular partial download file: {part}")
+    if st.st_nlink > 1:
+        raise UnsafeDownloadPathError(
+            f"Refusing multiply linked partial download file (nlink={st.st_nlink}): {part}"
+        )
+
+
 def _quarantine_corrupt_part(part: Path, reason: str) -> Path:
     """Move a corrupt partial file aside so fresh retry cannot get stuck."""
-    if part.is_symlink():
-        raise ValueError(f"Refusing to quarantine symlinked partial file: {part}")
+    _assert_safe_part_stat(part)
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     quarantined = part.with_name(f"{part.name}.corrupt.{ts}")
     idx = 1
@@ -155,31 +179,73 @@ def _quarantine_corrupt_part(part: Path, reason: str) -> Path:
 
 
 def _assert_safe_download_paths(dest: Path, part: Path, *, boundary: Path | None = None) -> None:
-    """Reject symlinked destination, partial, or parent directory before any file operation."""
+    """Reject symlinked destination/partial/parent or multiply linked partial before any file operation."""
     if boundary is not None:
-        reject_symlinks_to_boundary(dest, boundary, label="download destination")
-        reject_symlinks_to_boundary(part, boundary, label="download partial")
+        try:
+            reject_symlinks_to_boundary(dest, boundary, label="download destination")
+            reject_symlinks_to_boundary(part, boundary, label="download partial")
+        except ValueError as exc:
+            raise UnsafeDownloadPathError(str(exc)) from exc
     else:
         if dest.parent.is_symlink():
-            raise ValueError(f"Refusing symlinked download directory: {dest.parent}")
+            raise UnsafeDownloadPathError(f"Refusing symlinked download directory: {dest.parent}")
         if dest.is_symlink():
-            raise ValueError(f"Refusing symlinked destination archive: {dest}")
+            raise UnsafeDownloadPathError(f"Refusing symlinked destination archive: {dest}")
         if part.is_symlink():
-            raise ValueError(f"Refusing symlinked partial download file: {part}")
+            raise UnsafeDownloadPathError(f"Refusing symlinked partial download file: {part}")
+    _assert_safe_part_stat(part)
+    if dest.exists() and not dest.is_symlink():
+        st_dest = os.lstat(dest)
+        if not stat.S_ISREG(st_dest.st_mode):
+            raise UnsafeDownloadPathError(f"Refusing non-regular destination archive: {dest}")
 
 
 def _open_part_nofollow(part: Path, mode: str):
-    """Open partial download file strictly with O_NOFOLLOW so symlinks can never be followed."""
-    if part.is_symlink():
-        raise ValueError(f"Refusing symlinked partial download file: {part}")
+    """Open partial download file strictly with O_NOFOLLOW and descriptor-level hard-link validation.
+
+    Never passes O_TRUNC to `os.open()`: validates `fstat(fd)` (`S_ISREG`, `st_nlink == 1`, and
+    matching path identity) BEFORE truncating (`ftruncate`) or writing any bytes.
+    """
+    _assert_safe_part_stat(part)
     flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     if mode == "wb":
-        flags |= os.O_TRUNC
+        pass  # Defer truncation until AFTER fstat(fd) validates st_nlink == 1!
     elif mode == "ab":
         flags |= os.O_APPEND
     else:
         raise ValueError(f"Unsupported open mode: {mode!r}")
-    fd = os.open(str(part), flags, 0o644)
+
+    try:
+        fd = os.open(str(part), flags, 0o644)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise UnsafeDownloadPathError(f"Refusing symlinked partial download file: {part}") from exc
+        raise
+
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            raise UnsafeDownloadPathError(f"Refusing non-regular partial download descriptor: {part}")
+        if fst.st_nlink != 1:
+            raise UnsafeDownloadPathError(
+                f"Refusing multiply linked partial download file (fd nlink={fst.st_nlink}): {part}"
+            )
+        lst = os.lstat(part)
+        if (
+            not stat.S_ISREG(lst.st_mode)
+            or (lst.st_dev, lst.st_ino) != (fst.st_dev, fst.st_ino)
+            or lst.st_nlink != 1
+        ):
+            raise UnsafeDownloadPathError(
+                f"Refusing partial download file modified or multiply linked during open: {part}"
+            )
+        if mode == "wb":
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+    except BaseException:
+        os.close(fd)
+        raise
+
     return os.fdopen(fd, mode)
 
 
@@ -343,6 +409,8 @@ def download_file_resumable(
                 "attempts": attempt + 1,
                 "elapsed_seconds": round(time.monotonic() - t0, 2),
             }
+        except UnsafeDownloadPathError:
+            raise
         except ValueError as exc:
             if "symlink" in str(exc).lower():
                 raise
@@ -691,7 +759,7 @@ def verify_snapshot_checksums(
                 all_ok = False
                 results.append({"source": src_name, "file": fname, "ok": False, "reason": str(exc)})
                 continue
-            if not path.is_relative_to(snapshots_root):
+            if not is_same_or_descendant_path(path, snapshots_root):
                 all_ok = False
                 results.append({
                     "source": src_name,

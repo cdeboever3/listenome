@@ -123,10 +123,16 @@ def build_duckdb_catalog(
         local_store, snapshot_id, inventory, allow_incomplete=allow_incomplete
     )
     tables: dict[str, dict[str, Any]] = inventory["tables"]
+    final_state = "validated" if is_complete else "validated_partial"
 
-    # Verify every Parquet digest and compute catalog fingerprint BEFORE building DuckDB
+    # Verify every Parquet digest and compute the target post-validation catalog fingerprint
+    # BEFORE building DuckDB so ref.catalog_info, snapshot_manifest.json, and manifests/latest.json
+    # publish the exact same fingerprint on the very first completed build.
     catalog_fingerprint = compute_catalog_fingerprint(
-        local_store, snapshot_id, verify_parquet_digests=(parquet_store is None)
+        local_store,
+        snapshot_id,
+        verify_parquet_digests=(parquet_store is None),
+        manifest_state_override=(final_state if manifest_data is not None else None),
     )
 
     db_path = ensure_safe_subpath(local_store.root, Path("duckdb") / snapshot_id / "catalog.duckdb")
@@ -564,19 +570,20 @@ def build_duckdb_catalog(
         tmp_db.replace(db_path)
 
     # Mark snapshot validated and advance manifests/latest.json ONLY when complete!
-    final_state = "validated" if is_complete else "validated_partial"
     manifest_path = local_store.manifest_path(snapshot_id, "snapshot_manifest.json")
     if manifest_data is not None and manifest_path.is_file():
         manifest_data["state"] = final_state
         manifest_data["validated_at_utc"] = now
         manifest_data["catalog_fingerprint"] = catalog_fingerprint
         atomic_write_json(manifest_path, manifest_data)
-        # Recompute fingerprint after state transition so stored fingerprint matches current manifest on disk
-        catalog_fingerprint = compute_catalog_fingerprint(
+        verified_fp = compute_catalog_fingerprint(
             local_store, snapshot_id, verify_parquet_digests=False
         )
-        manifest_data["catalog_fingerprint"] = catalog_fingerprint
-        atomic_write_json(manifest_path, manifest_data)
+        if verified_fp != catalog_fingerprint:
+            raise RuntimeError(
+                f"Post-validation catalog fingerprint drift detected for {snapshot_id}: "
+                f"expected {catalog_fingerprint}, got {verified_fp}"
+            )
 
     if is_complete and promote_latest and parquet_store is None:
         local_store.write_latest_snapshot_id(

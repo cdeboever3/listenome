@@ -108,15 +108,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_s3.add_argument("--cc0-only", action="store_true")
     p_s3.add_argument("--execute", action="store_true")
 
+    p_prep = sub.add_parser(
+        "prepare-listener-history",
+        help="Prepare a reproducible single- or subset-listener .listenome.gz without modifying source history",
+    )
+    p_prep.add_argument("--source-history", help="Path to canonical history.listenome.gz (default: <private-dir>/history.listenome.gz)")
+    p_prep.add_argument("--listener-id", action="append", required=True, help="Listener ID to include (repeatable, e.g. --listener-id owner)")
+    p_prep.add_argument("--output", required=True, help="Destination private .listenome.gz path inside <private-dir>")
+    p_prep.add_argument("--manifest", help="Optional aggregate preparation manifest JSON path inside <private-dir>")
+
     p_res = sub.add_parser("resolve", help="Run local provider-independent entity resolution on private histories")
     p_res.add_argument("--snapshot-id", help="Snapshot ID (default: latest validated)")
     p_res.add_argument("--history", help="Path to history.listenome.gz (default: <private-dir>/history.listenome.gz)")
     p_res.add_argument("--out-dir", help="Output directory (default: <private-dir>/catalog-resolution)")
+    p_res.add_argument("--listener-id", action="append", help="Require input history to contain ONLY these listener ID(s) (repeatable)")
+    p_res.add_argument("--all-listeners", action="store_true", help="Explicitly permit resolving a multi-listener history file")
 
     p_eval = sub.add_parser("evaluate", help="Evaluate enrichment coverage, concordance, duration & album analysis")
     p_eval.add_argument("--snapshot-id", help="Snapshot ID (default: latest validated)")
     p_eval.add_argument("--history", help="Path to history.listenome.gz")
     p_eval.add_argument("--resolution-dir", help="Directory containing resolution generations")
+    p_eval.add_argument("--listener-id", action="append", help="Require input history to contain ONLY these listener ID(s) (repeatable)")
+    p_eval.add_argument("--all-listeners", action="store_true", help="Explicitly permit evaluating a multi-listener history file")
 
     p_art = sub.add_parser("export-artwork-hints", help="Export local artwork hints JSON (opt-in experimental)")
     p_art.add_argument("--snapshot-id", help="Snapshot ID (default: latest validated)")
@@ -227,6 +240,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             "and post-M4.9C security review."
         )
 
+    if args.command == "prepare-listener-history":
+        from .history_subset import prepare_listener_history
+
+        src_history = args.source_history or str(paths.private_dir / "history.listenome.gz")
+        res = prepare_listener_history(
+            src_history,
+            args.output,
+            listener_ids=args.listener_id,
+            private_root=paths.private_dir,
+            catalog_root=paths.catalog_dir,
+            manifest_path=args.manifest,
+        )
+        _print_json(res)
+        return 0
+
     if args.command == "resolve":
         from .resolve import resolve_listening_history
 
@@ -234,7 +262,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         history_path = args.history or str(paths.private_dir / "history.listenome.gz")
         out_dir = args.out_dir or str(paths.resolution_dir)
         res = resolve_listening_history(
-            store, sid, history_path, out_dir, private_root=paths.private_dir, limits=limits
+            store,
+            sid,
+            history_path,
+            out_dir,
+            private_root=paths.private_dir,
+            limits=limits,
+            expected_listener_ids=args.listener_id,
+            allow_multiple_listeners=bool(args.all_listeners),
         )
         _print_json(res)
         return 0
@@ -246,7 +281,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         history_path = args.history or str(paths.private_dir / "history.listenome.gz")
         res_dir = args.resolution_dir or str(paths.resolution_dir)
         res = evaluate_enrichment(
-            store, sid, history_path, res_dir, private_root=paths.private_dir, limits=limits
+            store,
+            sid,
+            history_path,
+            res_dir,
+            private_root=paths.private_dir,
+            limits=limits,
+            expected_listener_ids=args.listener_id,
+            allow_multiple_listeners=bool(args.all_listeners),
         )
         _print_json(res)
         return 0

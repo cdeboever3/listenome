@@ -13,10 +13,11 @@ import math
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from .duckdb_runtime import DuckDBLimits, open_private_duckdb
 from .generations import load_verified_generation
+from .history_subset import validate_history_listener_scope
 from .normalize import fold_text, strip_benign_remaster_suffix, valid_mbid, version_qualifiers
 from .resolve import _load_history_json, resolve_history_in_memory
 from .storage import (
@@ -480,13 +481,22 @@ def evaluate_enrichment(
     private_root: str | Path | None = None,
     limits: DuckDBLimits | None = None,
     run_masked_benchmark: bool = True,
+    expected_listener_ids: Sequence[str] | None = None,
+    allow_multiple_listeners: bool = True,
 ) -> dict[str, Any]:
-    """Produce an auditable aggregate evaluation report across all listening histories."""
+    """Produce an auditable aggregate evaluation report across the scoped listening history."""
     t0 = time.monotonic()
     hist_raw = Path(history_path).expanduser()
     if hist_raw.is_symlink() or hist_raw.parent.is_symlink() or not hist_raw.is_file():
         raise FileNotFoundError(f"Source history file missing or unsafe: {hist_raw}")
     hist_p = hist_raw.resolve()
+
+    if expected_listener_ids is not None or not allow_multiple_listeners:
+        validate_history_listener_scope(
+            _load_history_json(hist_p),
+            expected_listener_ids=expected_listener_ids,
+            allow_multiple_listeners=allow_multiple_listeners,
+        )
 
     res_raw = Path(resolution_dir).expanduser()
     if res_raw.is_symlink():

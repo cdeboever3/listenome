@@ -23,6 +23,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import tarfile
 import urllib.request
 from pathlib import Path
@@ -33,8 +34,12 @@ import pyarrow.parquet as pq
 import pytest
 
 from catalog import cli
+from catalog import download as download_mod
 from catalog.artwork_hints import export_artwork_hints
+from catalog.config import CatalogPaths
 from catalog.download import (
+    UnsafeDownloadPathError,
+    _open_part_nofollow,
     download_file_resumable,
     reconcile_legacy_snapshot_manifest,
     verify_snapshot_checksums,
@@ -45,7 +50,16 @@ from catalog.extract import extract_snapshot, stream_csv_to_parquet
 from catalog.generations import load_verified_generation
 from catalog.normalize import version_qualifiers
 from catalog.resolve import _sql_version_qualifiers, resolve_listening_history
-from catalog.storage import REPO_ROOT, LocalCatalogStore, S3CatalogStore, atomic_write_json
+from catalog.storage import (
+    REPO_ROOT,
+    LocalCatalogStore,
+    S3CatalogStore,
+    atomic_write_json,
+    compute_catalog_fingerprint,
+    ensure_not_inside_repo,
+    ensure_safe_private_output_file,
+    validate_disjoint_roots,
+)
 from tests.catalog.test_entity_resolution import _build_fixture_catalog, _write_canonical_table, _write_mb_table
 
 
@@ -531,6 +545,25 @@ def test_p1_d_live_rec_vs_plain_track_partial_canonical_and_duration_thresholds(
         },
         inv,
     )
+    # Include canonical_musicbrainz_data with a clean CSV recording_name ("Studio Track") pointing to
+    # the live mb_core.recording 1000 ("Studio Track (Live)") so canonical fallback is exercised too!
+    _write_canonical_table(
+        store, sid, "canonical_musicbrainz_data",
+        {
+            "id": [1],
+            "artist_credit_id": [1],
+            "artist_mbids": ["{a0000001-0000-0000-0000-000000000001}"],
+            "artist_credit_name": ["Radiohead"],
+            "release_mbid": ["c0000001-0000-0000-0000-000000000100"],
+            "release_name": ["In Rainbows"],
+            "recording_mbid": ["d0000001-0000-0000-0000-000000001000"],
+            "recording_name": ["Studio Track"],
+            "combined_lookup": ["radioheadstudiotrack"],
+            "score": [100],
+            "year": [2007],
+        },
+        inv,
+    )
     atomic_write_json(store.manifest_path(sid, "table_inventory.json"), {"snapshot_id": sid, "tables": inv})
     build_duckdb_catalog(store, sid, materialize_indexes=False, allow_incomplete=True)
 
@@ -570,8 +603,9 @@ def test_p1_d_live_rec_vs_plain_track_partial_canonical_and_duration_thresholds(
     gen_dir, _ = load_verified_generation(res_dir, expected_snapshot_id=sid, expected_history_path=hist_path)
     rec = {r["local_recording_id"]: r for r in pq.read_table(gen_dir / "resolved_recordings.parquet").to_pylist()}
 
-    # 1. Plain title MUST NOT match "(Live)" recording even when track title is plain!
+    # 1. Plain title MUST NOT match "(Live)" recording even when track title & canonical CSV name are plain!
     assert rec["r-live"]["status"] == "unresolved"
+    assert rec["r-live"]["canonical_recording_mbid"] is None
     # 2. 65s/65s/237s + partial canonical mapping MUST stay ambiguous!
     assert rec["r-partial"]["status"] == "ambiguous"
     assert rec["r-partial"]["supported_observed_length_ms"] is None
@@ -904,3 +938,474 @@ def test_p1_e_masked_artist_cannot_leak_via_unmasked_recording_spotify_uri(tmp_p
     assert id_free_art["denominator_gold_count"] == 1
     assert id_free_art["abstained"] == 1
     assert id_free_art["correct"] == 0
+
+
+# =============================================================================
+# M4.9C Targeted Blockers: Filesystem Identity (macOS case-insensitivity & hardlinks),
+# Canonical Core-Metadata Validation, and First-Build Fingerprint Consistency
+# =============================================================================
+def _is_case_insensitive_fs(base: Path) -> bool:
+    probe = base / "_CaseProbe_Dir"
+    probe.mkdir(exist_ok=True)
+    alt = base / "_caseprobe_dir"
+    try:
+        return alt.exists() and os.path.samefile(probe, alt)
+    finally:
+        probe.rmdir()
+
+
+def test_m49c_filesystem_identity_case_insensitive_roots_repo_protected_and_dir_aliases(tmp_path: Path) -> None:
+    is_ci = _is_case_insensitive_fs(tmp_path)
+
+    # 1. Overlapping roots via case alias (both existing and not-yet-created subdirectories)
+    cat = tmp_path / "catalog"
+    cat.mkdir()
+    if is_ci:
+        cat_upper = tmp_path / "CATALOG"
+        with pytest.raises(ValueError, match="disjoint"):
+            validate_disjoint_roots(cat, cat_upper)
+        with pytest.raises(ValueError, match="disjoint"):
+            validate_disjoint_roots(cat, cat_upper / "nested-private")
+        with pytest.raises(ValueError, match="disjoint"):
+            CatalogPaths.from_args(cat, cat_upper)
+        # Non-existent case-overlapping roots on a case-insensitive filesystem
+        with pytest.raises(ValueError, match="disjoint"):
+            validate_disjoint_roots(tmp_path / "newroot", tmp_path / "NEWROOT" / "sub")
+
+    # 2. Repository alias (case-variant of REPO_ROOT on case-insensitive FS)
+    repo_real = REPO_ROOT.resolve()
+    repo_upper = repo_real.parent / repo_real.name.upper()
+    if repo_upper.exists() and os.path.samefile(repo_real, repo_upper):
+        with pytest.raises(ValueError, match="Git repository"):
+            ensure_not_inside_repo(repo_upper)
+        with pytest.raises(ValueError, match="Git repository"):
+            ensure_not_inside_repo(repo_upper / "public" / "unsafe-hints.json")
+        with pytest.raises(ValueError, match="Git repository"):
+            CatalogPaths.from_args(repo_upper / "cat", tmp_path / "priv-ok")
+
+    # 3. Protected files (case variants & hard-link aliases) and existing directory aliases
+    priv = tmp_path / "private"
+    priv.mkdir()
+    hist = priv / "history.listenome.gz"
+    hist.write_bytes(b"source-history-bytes")
+    custom_hist = priv / "chris-only.listenome.gz"
+    custom_hist.write_bytes(b"chris-history-bytes")
+    gens_dir = priv / "catalog-resolution" / "generations"
+    gens_dir.mkdir(parents=True)
+    existing_dir = priv / "existing_dir"
+    existing_dir.mkdir()
+
+    # Case-variant protected filenames (blocked on ALL filesystems via casefold!)
+    with pytest.raises(ValueError, match="protected"):
+        ensure_safe_private_output_file(priv, priv / "HISTORY.LISTENOME.GZ")
+    with pytest.raises(ValueError, match="protected"):
+        ensure_safe_private_output_file(priv, priv / "LEDGER-1.NDJSON.GZ")
+    with pytest.raises(ValueError, match="protected"):
+        ensure_safe_private_output_file(priv, priv / "catalog-resolution" / "Current-Generation.JSON")
+
+    # Case-variant generations directory alias
+    with pytest.raises(ValueError, match="generations"):
+        ensure_safe_private_output_file(priv, priv / "catalog-resolution" / "GENERATIONS" / "evil.json")
+    if is_ci:
+        with pytest.raises(ValueError, match="generations"):
+            ensure_safe_private_output_file(priv, priv / "CATALOG-RESOLUTION" / "GENERATIONS" / "evil.json")
+        # Case-variant of custom forbidden source history
+        with pytest.raises(ValueError, match="protected"):
+            ensure_safe_private_output_file(
+                priv, priv / "CHRIS-ONLY.LISTENOME.GZ", forbidden_paths=[custom_hist]
+            )
+        # Case-variant of existing directory
+        with pytest.raises(ValueError, match="directory"):
+            ensure_safe_private_output_file(priv, priv / "EXISTING_DIR")
+        # Case-variant of private_root itself containing protected file
+        with pytest.raises(ValueError, match="protected"):
+            ensure_safe_private_output_file(priv, tmp_path / "PRIVATE" / "HISTORY.LISTENOME.GZ")
+
+    # Hard-link alias to a protected file (works on both case-sensitive and case-insensitive POSIX)
+    hl_hist = priv / "disguised-hints.json"
+    os.link(hist, hl_hist)
+    with pytest.raises(ValueError, match="protected"):
+        ensure_safe_private_output_file(priv, hl_hist)
+    hl_custom = priv / "disguised-custom.json"
+    os.link(custom_hist, hl_custom)
+    with pytest.raises(ValueError, match="protected"):
+        ensure_safe_private_output_file(priv, hl_custom, forbidden_paths=[custom_hist])
+    assert hist.read_bytes() == b"source-history-bytes"
+    assert custom_hist.read_bytes() == b"chris-history-bytes"
+
+
+def test_m49c_reject_multiply_linked_download_partial_precheck_and_descriptor_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    priv = tmp_path / "private"
+    priv.mkdir()
+    victim = priv / "victim.dat"
+    original_bytes = b"precious-private-data-must-not-be-truncated-or-overwritten"
+    victim.write_bytes(original_bytes)
+
+    cat = tmp_path / "catalog"
+    cat.mkdir()
+    dest = cat / "archive.tar.bz2"
+    part = cat / "archive.tar.bz2.part"
+    os.link(victim, part)
+
+    def fail_if_network(*args, **kwargs):
+        raise AssertionError("Network must NEVER be called for multiply linked .part!")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail_if_network)
+
+    # 1. Pre-check rejects multiply linked .part before any network call or destructive write
+    with pytest.raises(UnsafeDownloadPathError, match="multiply linked"):
+        download_file_resumable(
+            "https://example.test/archive.tar.bz2",
+            dest,
+            retry_backoff_seconds=0.0,
+            boundary=cat,
+        )
+    assert victim.read_bytes() == original_bytes
+    assert not dest.exists()
+
+    # 2. Descriptor-level validation inside _open_part_nofollow rejects BOTH "wb" (truncate)
+    #    and "ab" (append) even if the pre-open stat check is bypassed (simulating TOCTOU race)!
+    monkeypatch.setattr(download_mod, "_assert_safe_part_stat", lambda _p: None)
+    with pytest.raises(UnsafeDownloadPathError, match="multiply linked"):
+        _open_part_nofollow(part, "wb")
+    assert victim.read_bytes() == original_bytes  # NOT truncated to 0 bytes!
+
+    with pytest.raises(UnsafeDownloadPathError, match="multiply linked"):
+        _open_part_nofollow(part, "ab")
+    assert victim.read_bytes() == original_bytes
+
+
+def test_m49c_canonical_fallback_validates_mb_core_metadata_independently_of_csv(tmp_path: Path) -> None:
+    store = LocalCatalogStore(tmp_path / "catalog")
+    sid = "mb-canoncore__canon-canoncore"
+    inv: dict[str, Any] = {}
+
+    _write_mb_table(
+        store, sid, "artist",
+        [
+            {"id": 1, "gid": "a0000001-0000-0000-0000-000000000001", "name": "Radiohead", "sort_name": "Radiohead", "ended": False},
+            {"id": 2, "gid": "a0000001-0000-0000-0000-000000000002", "name": "Other Artist", "sort_name": "Other Artist", "ended": False},
+        ],
+        inv,
+    )
+    _write_mb_table(store, sid, "artist_gid_redirect", [], inv)
+    _write_mb_table(
+        store, sid, "artist_credit",
+        [
+            {"id": 1, "name": "Radiohead", "artist_count": 1},
+            {"id": 2, "name": "Other Artist", "artist_count": 1},
+        ],
+        inv,
+    )
+    _write_mb_table(
+        store, sid, "artist_credit_name",
+        [
+            {"artist_credit": 1, "position": 0, "artist": 1, "name": "Radiohead"},
+            {"artist_credit": 2, "position": 0, "artist": 2, "name": "Other Artist"},
+        ],
+        inv,
+    )
+    _write_mb_table(store, sid, "release_status", [{"id": 1, "name": "Official"}], inv)
+    _write_mb_table(store, sid, "release_group_primary_type", [{"id": 1, "name": "Album"}], inv)
+    _write_mb_table(store, sid, "release_group", [], inv)
+    _write_mb_table(store, sid, "release", [], inv)
+    _write_mb_table(store, sid, "release_gid_redirect", [], inv)
+    _write_mb_table(store, sid, "medium", [], inv)
+    _write_mb_table(store, sid, "track", [], inv)
+    _write_mb_table(
+        store, sid, "recording",
+        [
+            # 1. Core recording is "(Live)", while canonical CSV claims plain "Plain Song"
+            {"id": 1000, "gid": "d0000001-0000-0000-0000-000000001000", "name": "Plain Song (Live)", "artist_credit": 1, "length": 230000, "video": False},
+            # 2. Core recording belongs to Other Artist (ac=2), while canonical CSV claims Radiohead
+            {"id": 1001, "gid": "d0000001-0000-0000-0000-000000001001", "name": "Wrong Credit Song", "artist_credit": 2, "length": 210000, "video": False},
+            # 3. Core recording has a completely different title, while canonical CSV claims "Target Title"
+            {"id": 1002, "gid": "d0000001-0000-0000-0000-000000001002", "name": "Unrelated Core Title", "artist_credit": 1, "length": 220000, "video": False},
+            # 4. Legitimate control: both core recording and canonical CSV agree (unremastered lookup)
+            {"id": 1003, "gid": "d0000001-0000-0000-0000-000000001003", "name": "Valid Song", "artist_credit": 1, "length": 240000, "video": False},
+        ],
+        inv,
+    )
+    _write_mb_table(store, sid, "recording_gid_redirect", [], inv)
+    _write_canonical_table(
+        store, sid, "canonical_musicbrainz_data",
+        {
+            "id": [1, 2, 3, 4],
+            "artist_credit_id": [1, 1, 1, 1],
+            "artist_mbids": ["{a0000001-0000-0000-0000-000000000001}"] * 4,
+            "artist_credit_name": ["Radiohead"] * 4,
+            "release_mbid": ["c0000001-0000-0000-0000-000000000100"] * 4,
+            "release_name": ["In Rainbows"] * 4,
+            "recording_mbid": [
+                "d0000001-0000-0000-0000-000000001000",
+                "d0000001-0000-0000-0000-000000001001",
+                "d0000001-0000-0000-0000-000000001002",
+                "d0000001-0000-0000-0000-000000001003",
+            ],
+            "recording_name": ["Plain Song", "Wrong Credit Song", "Target Title", "Valid Song"],
+            "combined_lookup": [
+                "radioheadplainsong",
+                "radioheadwrongcreditsong",
+                "radioheadtargettitle",
+                "radioheadvalidsong",
+            ],
+            "score": [100, 100, 100, 100],
+            "year": [2007, 2007, 2007, 2007],
+        },
+        inv,
+    )
+    atomic_write_json(store.manifest_path(sid, "table_inventory.json"), {"snapshot_id": sid, "tables": inv})
+    build_duckdb_catalog(store, sid, materialize_indexes=False, allow_incomplete=True)
+
+    priv = tmp_path / "private"
+    hist_path = priv / "history.listenome.gz"
+    _save_hist(
+        hist_path,
+        _base_history(
+            artists=[{"id": "a1", "name": "Radiohead", "ownerId": "l1"}],
+            albums=[{"id": "alb1", "artistId": "a1", "name": "Unknown album"}],
+            recordings=[
+                {"id": "r-ver", "artistId": "a1", "name": "Plain Song"},
+                {"id": "r-cred", "artistId": "a1", "name": "Wrong Credit Song"},
+                {"id": "r-title", "artistId": "a1", "name": "Target Title"},
+                {"id": "r-ok", "artistId": "a1", "name": "Valid Song - 2017 Remaster"},
+            ],
+            tracks=[
+                {"id": "t1", "artistId": "a1", "albumId": "alb1", "recordingId": "r-ver", "name": "Plain Song"},
+                {"id": "t2", "artistId": "a1", "albumId": "alb1", "recordingId": "r-cred", "name": "Wrong Credit Song"},
+                {"id": "t3", "artistId": "a1", "albumId": "alb1", "recordingId": "r-title", "name": "Target Title"},
+                {"id": "t4", "artistId": "a1", "albumId": "alb1", "recordingId": "r-ok", "name": "Valid Song - 2017 Remaster"},
+            ],
+            rows=[
+                [1700000000000, 0, 230000, "", True, "likely", ["0:1"], []],
+                [1700000001000, 1, 210000, "", True, "likely", ["0:2"], []],
+                [1700000002000, 2, 220000, "", True, "likely", ["0:3"], []],
+                [1700000003000, 3, 240000, "", True, "likely", ["0:4"], []],
+            ],
+        ),
+    )
+
+    res_dir = priv / "catalog-resolution"
+    resolve_listening_history(store, sid, hist_path, res_dir, private_root=priv)
+    gen_dir, _ = load_verified_generation(res_dir, expected_snapshot_id=sid, expected_history_path=hist_path)
+    rec = {r["local_recording_id"]: r for r in pq.read_table(gen_dir / "resolved_recordings.parquet").to_pylist()}
+
+    assert rec["r-ver"]["status"] == "unresolved"
+    assert rec["r-ver"]["canonical_recording_mbid"] is None
+    assert rec["r-cred"]["status"] == "unresolved"
+    assert rec["r-cred"]["canonical_recording_mbid"] is None
+    assert rec["r-title"]["status"] == "unresolved"
+    assert rec["r-title"]["canonical_recording_mbid"] is None
+    assert rec["r-ok"]["status"] == "probable"
+    assert rec["r-ok"]["match_method"] == "canonical_data_unremastered"
+    assert rec["r-ok"]["canonical_recording_mbid"] == "d0000001-0000-0000-0000-000000001003"
+
+
+def test_m49c_catalog_fingerprint_consistent_on_first_completed_build_and_repeat_build(tmp_path: Path) -> None:
+    store = LocalCatalogStore(tmp_path / "catalog")
+    sid = "mb-fp__canon-none"
+    inv: dict[str, Any] = {}
+
+    # Write ALL expected core tables for inclusion_profile={core: True, derived: False, caa: False, canonical: False}
+    from catalog.extract import expected_tables_for_profile
+
+    profile = {"core": True, "derived": False, "caa": False, "canonical": False}
+    for tname in sorted(expected_tables_for_profile(profile)):
+        _write_mb_table(store, sid, tname, [], inv)
+
+    atomic_write_json(
+        store.manifest_path(sid, "table_inventory.json"),
+        {
+            "snapshot_id": sid,
+            "extraction_schema_version": 2,
+            "extraction_complete": True,
+            "inclusion_profile": profile,
+            "tables": inv,
+        },
+    )
+    # Manifest starts in state="extracted" (exact pre-first-build state!)
+    atomic_write_json(
+        store.manifest_path(sid, "snapshot_manifest.json"),
+        {
+            "snapshot_id": sid,
+            "state": "extracted",
+            "extraction_complete": True,
+            "inclusion_profile": profile,
+            "sources": {},
+        },
+    )
+
+    # First completed DuckDB build
+    res1 = build_duckdb_catalog(store, sid, materialize_indexes=False, allow_incomplete=False)
+    assert res1["state"] == "validated"
+    assert res1["extraction_complete"] is True
+
+    fp1 = res1["catalog_fingerprint"]
+    sm1 = json.loads(store.manifest_path(sid, "snapshot_manifest.json").read_text(encoding="utf-8"))
+    latest1 = json.loads(store.latest_manifest_path().read_text(encoding="utf-8"))
+    con1 = duckdb.connect(res1["duckdb_path"], read_only=True)
+    try:
+        db_fp1 = con1.execute("SELECT catalog_fingerprint FROM ref.catalog_info").fetchone()[0]
+    finally:
+        con1.close()
+    recomputed1 = compute_catalog_fingerprint(store, sid, verify_parquet_digests=True)
+
+    assert db_fp1 == fp1
+    assert sm1["catalog_fingerprint"] == fp1
+    assert latest1["catalog_fingerprint"] == fp1
+    assert recomputed1 == fp1
+
+    # Repeat build must produce the exact same stable fingerprint everywhere!
+    res2 = build_duckdb_catalog(store, sid, materialize_indexes=False, allow_incomplete=False)
+    fp2 = res2["catalog_fingerprint"]
+    sm2 = json.loads(store.manifest_path(sid, "snapshot_manifest.json").read_text(encoding="utf-8"))
+    latest2 = json.loads(store.latest_manifest_path().read_text(encoding="utf-8"))
+    con2 = duckdb.connect(res2["duckdb_path"], read_only=True)
+    try:
+        db_fp2 = con2.execute("SELECT catalog_fingerprint FROM ref.catalog_info").fetchone()[0]
+    finally:
+        con2.close()
+
+    assert fp2 == fp1
+    assert db_fp2 == fp1
+    assert sm2["catalog_fingerprint"] == fp1
+    assert latest2["catalog_fingerprint"] == fp1
+
+
+def test_m49c_owner_only_history_subset_and_multi_listener_cli_guard(tmp_path: Path) -> None:
+    from catalog.history_subset import prepare_listener_history
+
+    store, sid = _build_fixture_catalog(tmp_path)
+    priv = tmp_path / "private"
+    priv.mkdir()
+    src_hist_path = priv / "history.listenome.gz"
+    history = {
+        "version": 2,
+        "listeners": [
+            {"id": "owner", "name": "Owner", "timeZone": "America/Los_Angeles"},
+            {"id": "other", "name": "Other Listener", "timeZone": "UTC"},
+        ],
+        "accounts": [
+            {"id": "acc-owner-sp", "listenerId": "owner", "provider": "spotify"},
+            {"id": "acc-owner-lf", "listenerId": "owner", "provider": "lastfm"},
+            {"id": "acc-other-sp", "listenerId": "other", "provider": "spotify"},
+        ],
+        "imports": [
+            {"id": "import-0", "accountId": "acc-other-sp", "format": "spotify-standard", "version": "1", "synthetic": True},
+            {"id": "import-1", "accountId": "acc-owner-sp", "format": "spotify-extended", "version": "1", "synthetic": True},
+            {"id": "import-2", "accountId": "acc-owner-lf", "format": "lastfm-pages", "version": "1", "synthetic": True},
+        ],
+        "coverage": [
+            {"accountId": "acc-other-sp", "startMs": 1600000000000, "endMs": 1610000000000, "status": "observed"},
+            {"accountId": "acc-owner-sp", "startMs": 1500000000000, "endMs": 1700000000000, "status": "observed"},
+        ],
+        "rules": [
+            {"id": "rule-other", "priority": 1, "listenerId": "other", "category": "shared"},
+            {"id": "rule-owner", "priority": 1, "listenerId": "owner", "artistId": "a-owner", "category": "personal"},
+        ],
+        "artists": [
+            {"id": "a-other", "name": "Ghost", "ownerId": "other"},
+            {"id": "a-owner", "name": "Radiohead", "ownerId": "owner", "identifiers": {"musicbrainz": "a74b1b7f-71a5-4011-9441-d0b5e4122711"}},
+        ],
+        "albums": [
+            {"id": "alb-other", "artistId": "a-other", "name": "Unknown album"},
+            {"id": "alb-owner", "artistId": "a-owner", "name": "In Rainbows", "identifiers": {"musicbrainz": "e9b0f69e-ee3d-36ed-8c12-f8ee65f87e45"}},
+        ],
+        "recordings": [
+            {"id": "r-other", "artistId": "a-other", "name": "Other Song"},
+            {"id": "r-owner", "artistId": "a-owner", "name": "15 Step", "identifiers": {"musicbrainz": "c0000001-0000-0000-0000-000000000001"}},
+        ],
+        "tracks": [
+            {"id": "t-other", "artistId": "a-other", "albumId": "alb-other", "recordingId": "r-other", "name": "Other Song"},
+            {"id": "t-owner", "artistId": "a-owner", "albumId": "alb-owner", "recordingId": "r-owner", "name": "15 Step"},
+        ],
+        "rows": [
+            [1700000000000, 0, 180000, "", True, "likely", ["0:1"], [], []],
+            [1700000001000, 1, 237000, "", True, "likely", ["1:1", "2:1"], ["cross-start"], []],
+            [1700000002000, -1, None, "", True, "assumed", ["2:2"], [], []],
+        ],
+        "diagnostics": {
+            "owner": {"raw": 2, "repeats": 0, "spotifyOverlap": 0, "cross": 1, "ambiguous": 0, "canonical": 2, "sources": []},
+            "other": {"raw": 1, "repeats": 0, "spotifyOverlap": 0, "cross": 0, "ambiguous": 0, "canonical": 1, "sources": []},
+        },
+    }
+    _save_hist(src_hist_path, history)
+    orig_src_bytes = src_hist_path.read_bytes()
+
+    # 1. Default CLI `resolve` on multi-listener history MUST refuse unless --all-listeners is explicitly set!
+    with pytest.raises(ValueError, match="multi-listener history"):
+        cli.main([
+            "--catalog-dir", str(store.root),
+            "--private-dir", str(priv),
+            "resolve",
+            "--snapshot-id", sid,
+            "--history", str(src_hist_path),
+            "--out-dir", str(priv / "all-res"),
+        ])
+
+    # 2. Prepare owner-only subset; verify canonical source is untouched and all fields/indices preserved
+    owner_out = priv / "owner-evaluation" / "owner-history.listenome.gz"
+    owner_manifest = priv / "owner-evaluation" / "owner-history-manifest.json"
+    prep = prepare_listener_history(
+        src_hist_path,
+        owner_out,
+        listener_ids=["owner"],
+        private_root=priv,
+        catalog_root=store.root,
+        manifest_path=owner_manifest,
+    )
+    assert src_hist_path.read_bytes() == orig_src_bytes
+    assert prep["selected_listener_ids"] == ["owner"]
+    assert prep["subset_listener_count"] == 1
+    assert prep["qualifying_plays"] == 2
+    assert prep["identified_qualifying_plays"] == 1
+    assert prep["unidentified_qualifying_plays"] == 1
+    assert prep["observed_ms_total"] == 237000
+    assert prep["unknown_duration_plays"] == 1
+    assert prep["coverage_intervals"] == 1
+    assert prep["attribution_rules"] == 1
+    assert prep["conservation_verified"] is True
+
+    with gzip.open(owner_out, "rt", encoding="utf-8") as fh:
+        sub = json.load(fh)
+    assert [l["id"] for l in sub["listeners"]] == ["owner"]
+    assert [a["id"] for a in sub["accounts"]] == ["acc-owner-sp", "acc-owner-lf"]
+    assert [i["id"] for i in sub["imports"]] == ["import-1", "import-2"]
+    assert sub["tracks"][0]["id"] == "t-owner"
+    # Remapped trackIdx=0 (was 1) and refs=["0:1", "1:1"] (were ["1:1", "2:1"])
+    assert sub["rows"][0][1] == 0
+    assert sub["rows"][0][6] == ["0:1", "1:1"]
+    assert sub["rows"][1][1] == -1
+    assert sub["rows"][1][6] == ["1:2"]
+    assert list(sub["diagnostics"].keys()) == ["owner"]
+
+    # 3. CLI `resolve` with `--listener-id owner` succeeds on owner-only history and rejects mismatched listener ID!
+    with pytest.raises(ValueError, match="listener scope mismatch"):
+        cli.main([
+            "--catalog-dir", str(store.root),
+            "--private-dir", str(priv),
+            "resolve",
+            "--snapshot-id", sid,
+            "--history", str(owner_out),
+            "--out-dir", str(priv / "owner-evaluation" / "catalog-resolution"),
+            "--listener-id", "other",
+        ])
+
+    rc = cli.main([
+        "--catalog-dir", str(store.root),
+        "--private-dir", str(priv),
+        "resolve",
+        "--snapshot-id", sid,
+        "--history", str(owner_out),
+        "--out-dir", str(priv / "owner-evaluation" / "catalog-resolution"),
+        "--listener-id", "owner",
+    ])
+    assert rc == 0
+    gen_dir, _ = load_verified_generation(
+        priv / "owner-evaluation" / "catalog-resolution",
+        expected_snapshot_id=sid,
+        expected_history_path=owner_out,
+    )
+    assert pq.read_table(gen_dir / "resolved_artists.parquet").num_rows == 1

@@ -75,7 +75,7 @@ class CatalogPaths:
         catalog_dir: str | Path | None = None,
         private_dir: str | Path | None = None,
     ) -> CatalogPaths:
-        from .storage import validate_disjoint_roots
+        from .storage import ensure_not_inside_repo, validate_disjoint_roots
 
         repo_root = Path(__file__).resolve().parent.parent
         default_catalog = repo_root.parent / "listenome-catalog"
@@ -83,6 +83,8 @@ class CatalogPaths:
         c_raw = Path(catalog_dir or os.environ.get("LISTENOME_CATALOG_DIR") or default_catalog).expanduser()
         p_raw = Path(private_dir or os.environ.get("LISTENOME_PRIVATE_DIR") or default_private).expanduser()
         c_resolved, p_resolved = validate_disjoint_roots(c_raw, p_raw)
+        ensure_not_inside_repo(c_resolved)
+        ensure_not_inside_repo(p_resolved)
         return cls(catalog_dir=c_resolved, private_dir=p_resolved)
 
     @property

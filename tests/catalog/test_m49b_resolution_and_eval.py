@@ -161,6 +161,8 @@ def test_p1_2_compilation_artist_credit_check_and_exact_release_priority(tmp_pat
         [
             # Recording 1000 is by GUEST ARTIST (not Artist One!) on Split Album
             {"id": 1000, "gid": "d0000001-0000-0000-0000-000000001000", "name": "Guest Track", "artist_credit": 2, "length": 200000, "video": False},
+            # Recording 1003 is ALSO by GUEST ARTIST, but its release-track credit is compatibly set to Artist One!
+            {"id": 1003, "gid": "d0000001-0000-0000-0000-000000001003", "name": "Mismatched Credit Track", "artist_credit": 2, "length": 205000, "video": False},
             # Recording 1001 is on release 100 (exact edition), 1002 is another version on release 101
             {"id": 1001, "gid": "d0000001-0000-0000-0000-000000001001", "name": "Shared Title", "artist_credit": 1, "length": 210000, "video": False},
             {"id": 1002, "gid": "d0000001-0000-0000-0000-000000001002", "name": "Shared Title", "artist_credit": 1, "length": 250000, "video": False},
@@ -172,9 +174,29 @@ def test_p1_2_compilation_artist_credit_check_and_exact_release_priority(tmp_pat
         store, sid, "track",
         [
             {"id": 300, "gid": "e0000001-0000-0000-0000-000000000300", "recording": 1000, "medium": 200, "position": 1, "name": "Guest Track", "artist_credit": 2, "length": 200000},
+            # Compatible track credit (artist_credit=1, Artist One) pointing to INCOMPATIBLE recording credit (artist_credit=2, Guest Artist)!
+            {"id": 303, "gid": "e0000001-0000-0000-0000-000000000303", "recording": 1003, "medium": 200, "position": 3, "name": "Mismatched Credit Track", "artist_credit": 1, "length": 205000},
             {"id": 301, "gid": "e0000001-0000-0000-0000-000000000301", "recording": 1001, "medium": 200, "position": 2, "name": "Shared Title", "artist_credit": 1, "length": 210000},
             {"id": 302, "gid": "e0000001-0000-0000-0000-000000000302", "recording": 1002, "medium": 201, "position": 1, "name": "Shared Title", "artist_credit": 1, "length": 250000},
         ],
+        inv,
+    )
+    # Populate canonical_musicbrainz_data with a stale/divergent row claiming Artist One for Guest Artist's recording 1003!
+    _write_canonical_table(
+        store, sid, "canonical_musicbrainz_data",
+        {
+            "id": [1, 2],
+            "artist_credit_id": [1, 1],
+            "artist_mbids": ["{a0000001-0000-0000-0000-000000000001}", "{a0000001-0000-0000-0000-000000000001}"],
+            "artist_credit_name": ["Artist One", "Artist One"],
+            "release_mbid": ["c0000001-0000-0000-0000-000000000100", "c0000001-0000-0000-0000-000000000100"],
+            "release_name": ["Split Album", "Split Album"],
+            "recording_mbid": ["d0000001-0000-0000-0000-000000001000", "d0000001-0000-0000-0000-000000001003"],
+            "recording_name": ["Guest Track", "Mismatched Credit Track"],
+            "combined_lookup": ["artistoneguesttrack", "artistonemismatchedcredittrack"],
+            "score": [100, 100],
+            "year": [2020, 2020],
+        },
         inv,
     )
     atomic_write_json(store.manifest_path(sid, "table_inventory.json"), {"snapshot_id": sid, "tables": inv})
@@ -190,18 +212,28 @@ def test_p1_2_compilation_artist_credit_check_and_exact_release_priority(tmp_pat
             "accounts": [{"id": "acc1", "listenerId": "l1", "provider": "spotify"}],
             "imports": [{"id": "import-1", "accountId": "acc1", "format": "spotify-extended", "version": "1", "synthetic": True}],
             "artists": [{"id": "a1", "name": "Artist One", "ownerId": "l1"}],
-            "albums": [{"id": "alb1", "artistId": "a1", "name": "Split Album", "identifiers": {"musicbrainz": "c0000001-0000-0000-0000-000000000100"}}],
+            "albums": [
+                {"id": "alb1", "artistId": "a1", "name": "Split Album", "identifiers": {"musicbrainz": "c0000001-0000-0000-0000-000000000100"}},
+                # Release-group-only album (no release MBID) to test RG matching path too!
+                {"id": "alb1-rg", "artistId": "a1", "name": "Split Album"},
+            ],
             "recordings": [
                 {"id": "r-guest", "artistId": "a1", "name": "Guest Track"},
+                {"id": "r-mismatch-exact", "artistId": "a1", "name": "Mismatched Credit Track"},
+                {"id": "r-mismatch-rg", "artistId": "a1", "name": "Mismatched Credit Track"},
                 {"id": "r-exact-rel", "artistId": "a1", "name": "Shared Title"},
             ],
             "tracks": [
                 {"id": "t1", "artistId": "a1", "albumId": "alb1", "recordingId": "r-guest", "name": "Guest Track"},
                 {"id": "t2", "artistId": "a1", "albumId": "alb1", "recordingId": "r-exact-rel", "name": "Shared Title"},
+                {"id": "t3", "artistId": "a1", "albumId": "alb1", "recordingId": "r-mismatch-exact", "name": "Mismatched Credit Track"},
+                {"id": "t4", "artistId": "a1", "albumId": "alb1-rg", "recordingId": "r-mismatch-rg", "name": "Mismatched Credit Track"},
             ],
             "rows": [
                 [1700000000000, 0, 200000, "", True, "likely", ["0:1"], []],
                 [1700000001000, 1, 210000, "", True, "likely", ["0:2"], []],
+                [1700000002000, 2, 205000, "", True, "likely", ["0:3"], []],
+                [1700000003000, 3, 205000, "", True, "likely", ["0:4"], []],
             ],
         },
     )
@@ -211,8 +243,15 @@ def test_p1_2_compilation_artist_credit_check_and_exact_release_priority(tmp_pat
     gen_dir, _ = load_verified_generation(res_dir, expected_snapshot_id=sid, expected_history_path=hist_path)
     rec = {r["local_recording_id"]: r for r in pq.read_table(gen_dir / "resolved_recordings.parquet").to_pylist()}
 
-    # MUST NOT select Guest Artist's recording under Artist One!
+    # MUST NOT select Guest Artist's recording under Artist One (nor restore via canonical fallback)!
     assert rec["r-guest"]["status"] == "unresolved"
+    assert rec["r-guest"]["canonical_recording_mbid"] is None
+    # Compatible track credit MUST NOT override incompatible recording credit on exact release OR release group,
+    # and canonical fallback MUST NOT restore it!
+    assert rec["r-mismatch-exact"]["status"] == "unresolved"
+    assert rec["r-mismatch-exact"]["canonical_recording_mbid"] is None
+    assert rec["r-mismatch-rg"]["status"] == "unresolved"
+    assert rec["r-mismatch-rg"]["canonical_recording_mbid"] is None
     # MUST prioritize exact verified release 100 -> picks recording 1001 cleanly!
     assert rec["r-exact-rel"]["status"] == "verified"
     assert rec["r-exact-rel"]["match_method"] == "artist_exact_release_track"

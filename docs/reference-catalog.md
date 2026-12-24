@@ -58,21 +58,37 @@ Do not execute full extraction or six-history resolution until independent revie
    ```
    - Verifies `extraction_complete == true`, complete table inventory for `inclusion_profile`, and every Parquet SHA-256 digest.
    - Computes deterministic `catalog_fingerprint`, stores it in `ref.catalog_info`, `snapshot_manifest.json`, and advances `manifests/latest.json` (`state: validated`) strictly after `CHECKPOINT` + atomic rename succeed.
-4. **Resolve the six local listening histories (atomic generation, ~1–5 min)**:
-   ```bash
-   python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 resolve \
-     --snapshot-id mb-20261216-002810__canon-20261217-080002
-   ```
-   - Writes exclusively into an owner-only (`0700`/`0600`) staging directory under `../listenome-private/catalog-resolution/generations/`.
-   - Verifies strict 1-to-1 entity cardinality and exact analytical conservation before atomically publishing `current-generation.json` bound to `catalog_fingerprint`, `source_history_sha256`, and all Parquet output digests.
+4. **Prepare & resolve owner-only listening history first (Gate 2 — do NOT run until Gate 2 is approved)**:
+   - The default `../listenome-private/history.listenome.gz` contains 6 listeners. The CLI `resolve` command refuses to process multi-listener histories unless `--all-listeners` is explicitly passed.
+   - Prepare the reproducible owner-only input (read-only against canonical `history.listenome.gz`):
+     ```bash
+     python3 -m catalog prepare-listener-history \
+       --listener-id owner \
+       --output ../listenome-private/owner-evaluation/owner-history.listenome.gz \
+       --manifest ../listenome-private/owner-evaluation/owner-history-manifest.json
+     ```
+   - Resolve the owner-only history into dedicated private output paths (after Gate 2 approval):
+     ```bash
+     python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 resolve \
+       --snapshot-id mb-20261216-002810__canon-20261217-080002 \
+       --history ../listenome-private/owner-evaluation/owner-history.listenome.gz \
+       --out-dir ../listenome-private/owner-evaluation/catalog-resolution \
+       --listener-id owner
+     ```
+   - Writes exclusively into an owner-only (`0700`/`0600`) staging directory under `../listenome-private/owner-evaluation/catalog-resolution/generations/`.
+   - Verifies strict 1-to-1 entity cardinality, exact listener scope (`owner` only), and exact analytical conservation before atomically publishing `current-generation.json` bound to `catalog_fingerprint`, `source_history_sha256`, and all Parquet output digests.
    - Records `peak_rss_mib` and stage timings in `resolution-manifest.json`.
-5. **Run independent evaluation & generate private stratified manual audit sample**:
+5. **Run independent evaluation & generate private stratified manual audit sample (owner-only, after Gate 2 approval)**:
    ```bash
    python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 evaluate \
-     --snapshot-id mb-20261216-002810__canon-20261217-080002
+     --snapshot-id mb-20261216-002810__canon-20261217-080002 \
+     --history ../listenome-private/owner-evaluation/owner-history.listenome.gz \
+     --resolution-dir ../listenome-private/owner-evaluation/catalog-resolution \
+     --listener-id owner
    ```
-   - Verifies `catalog_fingerprint` and generation output digests before reading.
-   - Outputs strictly aggregate, anonymized metrics to `evaluation-report.json` and writes the private `0600` stratified audit sample (`artists`, `albums`, `recordings`) to `manual-validation-sample.json`.
+   - Verifies `catalog_fingerprint`, listener scope, and generation output digests before reading.
+   - Outputs strictly aggregate, anonymized metrics to `../listenome-private/owner-evaluation/catalog-resolution/evaluation-report.json` and writes the private `0600` stratified audit sample (`artists`, `albums`, `recordings`) to `../listenome-private/owner-evaluation/catalog-resolution/manual-validation-sample.json`.
+   - Full multi-listener execution (`--all-listeners` against `../listenome-private/history.listenome.gz`) remains gated behind owner-only review sign-off.
 6. **Inspect status and storage footprint**:
    ```bash
    python3 -m catalog status --snapshot-id mb-20261216-002810__canon-20261217-080002
