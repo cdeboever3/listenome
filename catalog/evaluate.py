@@ -686,7 +686,15 @@ def evaluate_enrichment(
                     SUM(CASE WHEN rr.match_scope = 'canonical_recording' AND rr.status IN ('verified', 'probable') THEN ar.plays ELSE 0 END) AS canonical_plays,
                     SUM(CASE WHEN rr.status = 'conflicting' THEN ar.plays ELSE 0 END) AS conflicting_plays,
                     SUM(CASE WHEN rr.status = 'verified' THEN ar.obs_ms ELSE 0 END) AS verified_obs_ms,
-                    SUM(CASE WHEN rr.status = 'probable' THEN ar.obs_ms ELSE 0 END) AS probable_obs_ms
+                    SUM(CASE WHEN rr.status = 'probable' THEN ar.obs_ms ELSE 0 END) AS probable_obs_ms,
+                    SUM(CASE WHEN rr.match_scope = 'exact_recording' AND rr.status = 'verified' THEN 1 ELSE 0 END) AS exact_verified_recs,
+                    SUM(CASE WHEN rr.match_scope = 'exact_recording' AND rr.status = 'probable' THEN 1 ELSE 0 END) AS exact_probable_recs,
+                    SUM(CASE WHEN rr.match_scope = 'canonical_recording' AND rr.status = 'verified' THEN 1 ELSE 0 END) AS canonical_verified_recs,
+                    SUM(CASE WHEN rr.match_scope = 'canonical_recording' AND rr.status = 'probable' THEN 1 ELSE 0 END) AS canonical_probable_recs,
+                    SUM(CASE WHEN rr.match_scope = 'exact_recording' AND rr.status = 'verified' THEN ar.plays ELSE 0 END) AS exact_verified_plays,
+                    SUM(CASE WHEN rr.match_scope = 'exact_recording' AND rr.status = 'probable' THEN ar.plays ELSE 0 END) AS exact_probable_plays,
+                    SUM(CASE WHEN rr.match_scope = 'canonical_recording' AND rr.status = 'verified' THEN ar.plays ELSE 0 END) AS canonical_verified_plays,
+                    SUM(CASE WHEN rr.match_scope = 'canonical_recording' AND rr.status = 'probable' THEN ar.plays ELSE 0 END) AS canonical_probable_plays
                 FROM active_recs ar
                 JOIN ev.resolved_recordings rr ON rr.local_recording_id = ar.local_recording_id;
                 """
@@ -826,7 +834,11 @@ def evaluate_enrichment(
                     "unique_verified": rec_ver,
                     "unique_probable": rec_prob,
                     "exact_recording_matches": int(rec_rows[4] or 0),
+                    "exact_recording_verified": int(rec_rows[18] or 0),
+                    "exact_recording_probable": int(rec_rows[19] or 0),
                     "canonical_recording_matches": int(rec_rows[5] or 0),
+                    "canonical_recording_verified": int(rec_rows[20] or 0),
+                    "canonical_recording_probable": int(rec_rows[21] or 0),
                     "unique_ambiguous": int(rec_rows[6] or 0),
                     "unique_conflicting": int(rec_rows[7] or 0),
                     "unique_unresolved": int(rec_rows[8] or 0),
@@ -837,7 +849,11 @@ def evaluate_enrichment(
                     "play_weighted_verified": rec_ver_plays,
                     "play_weighted_probable": rec_prob_plays,
                     "play_weighted_exact": int(rec_rows[13] or 0),
+                    "play_weighted_exact_verified": int(rec_rows[22] or 0),
+                    "play_weighted_exact_probable": int(rec_rows[23] or 0),
                     "play_weighted_canonical": int(rec_rows[14] or 0),
+                    "play_weighted_canonical_verified": int(rec_rows[24] or 0),
+                    "play_weighted_canonical_probable": int(rec_rows[25] or 0),
                     "play_weighted_conflicting": int(rec_rows[15] or 0),
                     "play_weighted_verified_of_all_pct": _pct(rec_ver_plays, all_plays),
                     "play_weighted_verified_or_probable_of_all_pct": _pct(rec_ver_plays + rec_prob_plays, all_plays),
@@ -925,10 +941,35 @@ def evaluate_enrichment(
             """
         ).fetchall()
 
+        imported_mbid_namespaces = [
+            {
+                "namespace": r[0] or "none",
+                "status": r[1],
+                "match_scope": r[2],
+                "unique_recordings": int(r[3]),
+                "plays": int(r[4] or 0),
+            }
+            for r in con.execute(
+                """
+                SELECT
+                    source_recording_mbid_namespace,
+                    status,
+                    match_scope,
+                    COUNT(*) AS unique_recs,
+                    SUM(qualifying_plays) AS plays
+                FROM ev.resolved_recordings
+                WHERE qualifying_plays > 0
+                GROUP BY 1, 2, 3
+                ORDER BY 5 DESC, 4 DESC;
+                """
+            ).fetchall()
+        ]
+
         stratified = {
             "recordings_by_provider": _stratify_recordings("provider_scope"),
             "recordings_by_script": _stratify_recordings("script_bucket"),
             "recordings_by_version_qualifier": _stratify_recordings("qualifier_bucket"),
+            "recordings_by_imported_mbid_namespace": imported_mbid_namespaces,
             "recordings_by_popularity_tier": [
                 {
                     "stratum": r[0],
@@ -1471,8 +1512,9 @@ def evaluate_enrichment(
                 "instructions": (
                     "Review sampled artists, named albums, and recordings across confidence categories "
                     "and difficult strata (homonyms, collaborations, non-Latin scripts, version qualifiers, "
-                    "and single-play long tail) using MusicBrainz web records without circularly relying on "
-                    "pipeline outputs. Record aggregate error rates and Wilson 95% CIs per stratum."
+                    "and single-play long tail) using local MusicBrainz catalog evidence only (no external "
+                    "transmission of private listening metadata) without circularly relying on pipeline "
+                    "assignment labels. Record aggregate error rates and Wilson 95% CIs per stratum."
                 ),
             },
             "artists": {

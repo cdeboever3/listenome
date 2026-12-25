@@ -850,14 +850,33 @@ def test_p1_e_and_p2_c_evaluation_benchmarks_duration_concordance_and_raw_namesp
     resolve_listening_history(store, sid, hist_path, res_dir, private_root=priv)
     ev = evaluate_enrichment(store, sid, hist_path, res_dir, private_root=priv)
 
-    # 1. Exact vs Canonical separation: wrong exact (...0001 vs ...0099) MUST be counted as exact_wrong!
+    # 1. Exact vs Canonical separation: release-group evidence (...0001 on In Rainbows) MUST NOT be
+    #    over-promoted to exact_recording; it abstains on exact identity while recovering the canonical family!
     id_free = ev["masked_identifier_benchmark"]["identifier_free_recovery"]
     rec_exact = id_free["recordings"]["exact_identity"]
     rec_canon = id_free["recordings"]["canonical_family"]
-    assert rec_exact["wrong"] >= 1
-    assert rec_exact["precision_pct"] < 100.0
+    assert rec_exact["wrong"] == 0
+    assert rec_exact["abstained"] >= 1
     assert rec_canon["correct"] == 1
     assert rec_canon["denominator_canonical_gold_count"] == 1
+    # Also directly verify that _score_recordings_strict counts a wrong exact MBID as exact_wrong
+    # even when canonical_recording_mbid matches the gold canonical family!
+    from catalog.evaluate import _score_recordings_strict
+    strict_check = _score_recordings_strict(
+        {"r1": ("c0000001-0000-0000-0000-000000000099", "c0000001-0000-0000-0000-000000000001")},
+        {"r1"},
+        [
+            {
+                "local_recording_id": "r1",
+                "status": "verified",
+                "resolved_recording_mbid": "c0000001-0000-0000-0000-000000000001",
+                "canonical_recording_mbid": "c0000001-0000-0000-0000-000000000001",
+            }
+        ],
+    )
+    assert strict_check["exact_identity"]["wrong"] == 1
+    assert strict_check["exact_identity"]["precision_pct"] == 0.0
+    assert strict_check["canonical_family"]["correct"] == 1
     # Provider-assisted recovery is cleanly separated!
     prov_rec = ev["masked_identifier_benchmark"]["provider_assisted_recovery"]
     assert prov_rec["executed"] is True

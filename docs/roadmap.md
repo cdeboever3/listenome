@@ -55,8 +55,9 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 
 ## M4.9 — Local reference catalog
 
-- The [validated snapshot and owner run](reference-catalog.md) passed the focused Gate 2 checks at `13f0f5c`. Private resolution preserved the canonical history and reconciled owner events, plays and duration categories.
-- Hold the remaining five histories pending owner review. First distinguish imported track and recording identifiers, calibrate exact recording claims against version and edition evidence, and rerun the paired masked benchmarks. Keep review examples, sample labels and mappings outside Git.
+- The [validated snapshot and owner run](reference-catalog.md) passed Gate 2 at `13f0f5c` and completed empirical entity-resolution calibration (resolution schema v3). Private resolution preserved the validated catalog, baseline evaluation, canonical history hashes, and exact analytical conservation.
+- Calibration distinguished imported release-track vs recording MBID namespaces, stopped promoting release-group evidence to exact recording claims, enabled true canonical family self-membership with version/duration guards, and reduced conflicting artist plays by 44.6%. Paired identifier-free exact concordance rose from 46.1% to 86.6% (0 verified exact disagreements) while canonical-family recovery rose from 43.2% to 64.6% (97.0% concordance; 81.9% recovery / 96.7% concordance provider-assisted).
+- Feature readiness: individual artists, canonical recording families, and release groups are ready as default M5 identity levels; exact-recording and exact-release analytics remain experimental. Recommended next step: run the five remaining listeners as a private evaluation batch before starting M5. Keep private evaluation reports and review samples outside Git.
 - No canonical identity migration, online artwork lookup, external synchronization, deployment or M5 work is authorized.
 
 ## M5 — People and discovery
