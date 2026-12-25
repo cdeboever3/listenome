@@ -285,9 +285,9 @@ Read-only DuckDB counts on the validated snapshot (`mb-20261216-002810__canon-20
 
 ### Explicitly deferred capabilities
 
-1. **Larger unattended artwork batches & non-hinted album lookups**:
-   - M4.95 resolved the previously deferred `enrich-artwork.ts` stale-hint refresh and `503` provenance issues, added SHA-256 history validation and release-group deduplication, and benchmarked an authorized 100-cover owner batch with zero MusicBrainz API calls and zero provider errors (see [artwork.md](artwork.md#m495-catalog-backed-retrieval-fixes-and-100-cover-benchmark)).
-   - Larger batches (500, 1,000, or all remaining eligible owner albums) remain strictly opt-in and await owner approval; `artwork-hints.json` still requires explicit `--catalog-hints <path>` activation.
+1. **Optional overnight artwork catalog completion & non-hinted album lookups**:
+   - M4.95 resolved the previously deferred `enrich-artwork.ts` stale-hint refresh and `503` provenance issues, added SHA-256 history validation and release-group deduplication, and completed the authorized 100-cover benchmark plus 500-cover owner expansion batch (654 valid cached albums, 42.32% of named-album plays, 54.9% of On This Day year memories, 0 MusicBrainz API calls, 0 provider errors; see [artwork.md](artwork.md#m495-catalog-backed-retrieval-fixes-and-100-cover-benchmark)).
+   - Populating the remaining 9,277 eligible owner release groups (~9.1–9.5 hours) remains strictly opt-in under owner control; `artwork-hints.json` continues to require explicit `--catalog-hints <path>` activation.
 2. **S3 synchronization & remote catalog views (`sync-s3`, `build-db --s3-bucket`)**:
    - Explicitly disabled (`S3_SYNC_ENABLED = False`). Before enabling post-M4.9: enforce strict `snapshots/` prefix containment for manifest-declared archive entries in `plan_sync`, validate IAM least-privilege policies, verify remote manifest digests, and test against provisioned AWS credentials.
 3. **Production canonical identity migration, new databases, hosted services, and M5 UI**:
