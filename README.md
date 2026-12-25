@@ -31,9 +31,11 @@ Run `npm run artwork` for offline coverage. Review the [scope, cache and provide
 
 ## Compare libraries
 
-Open [Compare in the demo](http://127.0.0.1:5173/?demo=1#/compare). The header selects the listener receiving suggestions. Choose a friend with **Compare with**. Open a mirrored row for totals and profile links, or follow a suggested recording into the friend's library. See [methodology and evaluation](docs/compare.md).
+Open [Compare in the demo](http://127.0.0.1:5173/?demo=1#/compare). The header selects the listener receiving suggestions. Choose a friend with **Compare with**. Open a mirrored row for totals and profile links, or browse the collection from your friend's library. See [methodology and evaluation](docs/compare.md) and the [offline curator](docs/editorial.md).
 
 For private comparisons, start `npm run dev` in the Python environment from `pyproject.toml` with the [validated catalog and matching resolution generation](docs/reference-catalog.md#5-reproducibility--catalog-refresh-procedures) in place. The server uses `python` from PATH or the executable specified by `LISTENOME_PYTHON`. Open the prepared history and select Compare. Reload after a catalog refresh. A stale or missing generation, a manually selected private file or a missing Python dependency leaves single-listener features available. No artwork download is required.
+
+After each new resolution generation, run `python -m catalog musical-context` to add relationships and albums for shared songs. Two more commands only plan: `python -m catalog similarity` and `node --max-old-space-size=6144 scripts/editorial.ts prepare`. Neither contacts a service. Acquisition and submission each need the digest of a reviewed plan.
 
 ## Explore
 

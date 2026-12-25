@@ -2,12 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { History, CanonicalEvent } from '../src/domain/model.ts'
 import type { Overlay } from '../src/data/harmonization.ts'
-import { demoOverlay, decodeOverlay } from '../src/data/harmonization.ts'
-import { compareRows, collection, computePairwiseCoverageContext } from '../src/analytics/compare.ts'
+import { decodeOverlay } from '../src/data/harmonization.ts'
+import { albumsWithSharedSongs, compareRows, collection, computePairwiseCoverageContext } from '../src/analytics/compare.ts'
 import { discover } from '../src/analytics/discovery.ts'
 import { initialQuery } from '../src/app/query.ts'
-import { reconcile } from '../src/analytics/reconcile.ts'
-import { generateLibrary } from '../src/data/synthetic.ts'
 
 const ids = ['a', 'b', 'c', 'd', 'e', 'f']
 function plays(listenerId: string, tracks: (string|null)[]): CanonicalEvent[] {
@@ -60,7 +58,7 @@ test('qualified play denominators survive missing identities, non-overlap and ve
   assert.equal(strict.items.artist.size,0)
   assert.equal(strict.items.recording.size,1)
   assert.equal(collection(data,overlay,{ ...x, view:'complete' }).plays,5)
-  assert.deepEqual(discover(a,b),[])
+  assert.deepEqual(discover(a,b,overlay),[])
 })
 test('unknown duration can establish presence but cannot create a preference or a recommendation', () => {
   const a = collection(data,overlay,{...x,metric:'duration'}), b = collection(data,overlay,{...y,metric:'duration'})
@@ -87,28 +85,16 @@ test('projection rejects incompatible sources, schema and missing local keys', (
   payload.provenance.resolution_schema_version = 2
   assert.throws(() => decodeOverlay(data,payload,'hash'), /Stale/)
 })
-test('recommendations require support beyond popularity, preserve evidence and abstain on collisions', () => {
-  const history = reconcile(generateLibrary()).history
-  const demo = demoOverlay(history)
-  const [a,b] = history.listeners.slice(0,2).map(l => collection(history,demo,initialQuery(history,l)))
-  const results = discover(a,b)
-  assert.deepEqual(results.map(r => [r.kind,r.artist.name]),[
-    ['artist','Lower Concourse'],['deeper','Rainhouse'],['genre','Twin Circuit'],
-  ])
-  assert.deepEqual(discover(a,b),results)
-  assert.ok(results[0].anchor?.labels.includes(results[0].genre!))
-  assert.equal(results[0].here,undefined)
-  assert.ok(!a.items.recording.has(results[1].recording!.key))
-  assert.ok(results[1].artist.families.has(results[1].recording!.key))
-  const noTags = { ...demo, genres:new Map() }
-  const bare = history.listeners.slice(0,2).map(l => collection(history,noTags,initialQuery(history,l)))
-  assert.deepEqual(discover(bare[0],bare[1]).map(x => x.kind), ['deeper'])
-  a.unmatchedNames.add('lower concourse')
-  a.unmatchedNames.add('twin circuit')
-  const known = a.items.artist.get('rainhouse')!
-  for (const k of b.items.artist.get('rainhouse')!.families) known.titles!.add(b.items.recording.get(k)!.name.toLowerCase())
-  assert.deepEqual(discover(a,b),[])
-  known.titles!.clear()
-  known.localRecordings!.add('unresolved')
-  assert.deepEqual(discover(a,b),[])
+test('albums around shared songs carry song evidence and never an album play count', () => {
+  const fact = (group: string) => ({ group, title: group, credit: 'Someone', year: 2001, kind: 'Album' })
+  const known: Overlay = { ...overlay, context: { links: new Map(), artists: new Map(), tagReach: new Map(),
+    songAlbums: new Map([['family',[fact('first'),fact('later')]],['elsewhere',[fact('unrelated')]]]) } }
+  const a = collection(data,known,x), b = collection(data,known,y)
+  // Neither side names a comparable album, yet both played one song that appears on two.
+  assert.equal(compareRows(a,b,'album','shared').length,0)
+  const rows = albumsWithSharedSongs(a,b,known)
+  assert.deepEqual(rows.map(r => [r.fact.group,r.songs.length,r.songs[0].others]),[['first',1,1]])
+  assert.deepEqual([rows[0].songs[0].a.plays,rows[0].songs[0].b.plays],[3,4])
+  assert.deepEqual(Object.keys(rows[0]).sort(),['fact','score','songs'])
+  assert.deepEqual(albumsWithSharedSongs(a,b,overlay),[])
 })

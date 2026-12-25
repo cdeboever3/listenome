@@ -22,7 +22,7 @@
 .pair-overview strong:first-child { margin-left: 6px; }
 .pair-overview label { margin-left: auto; font-size: 13px; cursor: pointer; }
 .pair-overview input { accent-color: var(--left); vertical-align: middle; }
-.pair-jump { display: none; }
+.pair-jump { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
 .pair .quality { margin: 0 0 26px; }
 .pair .quality > p { margin-top: 10px; max-width: 115ch; }
 .pair-layout {
@@ -77,24 +77,30 @@
 .pair-pagination button { display: grid; place-items: center; width: 40px; height: 40px; }
 .pair-link { text-align: left; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .pair-link svg.lucide { display: inline; vertical-align: middle; width: 14px; }
-.pair-pick { display: flex; gap: 18px; padding-block: 22px; border-top: 1px solid var(--faint); }
-.pair-pick .cover { width: clamp(85px,8vw,150px); flex: none; align-self: flex-start; }
-.pair-pick small { color: var(--muted); font-size: 12px; font-weight: 650; }
-.pair-pick h3 { margin: 5px 0 8px; font-size: clamp(25px,2vw,32px); letter-spacing: -.025em; }
-.pair-pick h3 button { font: inherit; letter-spacing: inherit; text-decoration: none; }
-.pair-link:hover, .pair-pick h3 button:hover { color: var(--focus); text-decoration: underline; }
-.pair-pick p + p { margin-top: 10px; color: var(--muted); font-size: 13px; }
-.pair-first { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--line); }
-.pair-first > div { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; padding: 14px 0; border-top: 1px solid var(--faint); }
+.pair-link:hover { color: var(--focus); text-decoration: underline; }
+.pair-first > div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 14px 0; border-top: 1px solid var(--faint); }
+.pair-first > div strong { grid-column: 1/-1; }
+.song-album {
+  width: 100%; display: grid; grid-template-columns: 64px minmax(0,1fr) minmax(0,1.1fr); gap: 16px;
+  align-items: center; text-align: left; padding-block: 10px; border-top: 1px solid var(--faint);
+}
+.song-album:hover, .song-album[aria-expanded=true] { background: var(--soft); }
+.song-album .cover, .cover-gap { width: 64px; margin: 0; }
+.cover-gap { aspect-ratio: 1; display: grid; place-items: center; background: var(--soft); color: var(--muted); font: 440 28px/1 var(--heading); }
+.song-album strong { font-weight: 640; }
+.song-album small { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.song-album-why b { font-weight: 550; font-size: 13.5px; }
+.song-album-songs { background: var(--soft); padding: 4px 14px 14px; font-size: 13px; }
+.song-album-songs table { width: 100%; border-collapse: collapse; }
+.song-album-songs th, .song-album-songs td { padding: 7px 8px 7px 0; text-align: left; font-weight: 450; border-bottom: 1px solid var(--line); vertical-align: top; }
+.song-album-songs thead th { color: var(--muted); }
+.song-album-songs th small { display: block; color: var(--muted); }
+.song-album-songs p { margin-top: 10px; color: var(--muted); }
 @media (max-width: 1080px) {
   .pair-layout { grid-template-columns: minmax(0, 1fr); }
   .pair-layout > section + section { border: none; padding: 0; }
-  .pair-pick .cover { width: 125px; }
-  .pair-jump { display: flex; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
   .pair-overview label { margin-left: 0; }
   .pair-overview > div { width: 100%; }
-  .pair-first > div { grid-template-columns: 1fr 1fr; }
-  .pair-first > div strong { grid-column: 1/-1; }
 }
 @media (max-width: 675px) {
   .app[data-area=compare] .controls .choice { min-width: 0; }
@@ -106,14 +112,16 @@
   .pair-arm.right b { align-self: flex-end; }
   .pair-arm > span { flex: none; width: 100%; height: 10px; }
   .pair-tools .switch { width: 100%; }
+  .song-album-songs .pair-link svg { display: none; }
   .pair-tools .switch button { padding-inline: 4px; font-size: 12px; flex: 1; }
-  .pair-pick .cover { width: 24vw; }
+  .song-album { grid-template-columns: 52px minmax(0,1fr); gap: 4px 12px; }
+  .song-album .cover, .cover-gap { width: 52px; grid-row: 1/3; }
+  .song-album-why { grid-column: 2; }
   .pair-search { font-size: 12px; }
   .pair-search input { width: 118px; }
   .pair-first button { font-size: 13px; }
 }
 .pair-overview strong { white-space: nowrap; }
-.pair-pick p .pair-link { font-size: inherit; }
 @media (max-width: 460px) {
   .pair-overview strong:first-child { margin: 0; }
   .pair-overview > div { font-size: 13px; }

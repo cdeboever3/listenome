@@ -95,11 +95,22 @@ M5 consumes validated generations as a disposable read-only overlay on the activ
 - **Default analytical join levels**: Individual artists (`match_scope = 'exact_artist'`, `verified + probable` with `verified`-only toggle), canonical recording families (`COALESCE(canonical_recording_mbid, resolved_recording_mbid)`, `verified + probable` required for identifier-free exports), and named release groups (`resolved_release_group_mbid` where source album metadata exists). Exact recording and exact release IDs remain experimental.
 - **No browser DuckDB or new database**: Projecting the verified generation into a compact in-memory overlay (served only on loopback dev routes with `no-store`, mirroring `history.listenome.gz`) avoids shipping DuckDB-Wasm or duplicating private data in a new database. See [the reference catalog closure record](reference-catalog.md#4-reusable-local-reference-data--minimal-m5-data-interfaces).
 
+## Metadata policy
+
+**Listening providers supply recorded listening observations. Independent reference catalogs supply musical metadata and relationships. Listenome supplies analytical interpretation.**
+
+- Spotify and Last.fm exports tell us what was played, when and under which names. Keep their identifiers as evidence for matching identities.
+- Genre, similarity, relationships, artwork and recommendations come from MusicBrainz, the Cover Art Archive and, once approved, ListenBrainz. Never depend on a listening provider's genres, popularity, related artists, images or recommendations.
+- A fact from a catalog never becomes a listening claim. An album that contains a played song is not a played album.
+- Adding or replacing a listening provider must not change how music is described or suggested.
+
 ## Compare
 
 The Vite development middleware runs the local Python projector on demand behind the same loopback and browser checks as the prepared snapshot. The browser binds that snapshot to its compressed digest in a WeakMap. The [overlay](reference-catalog.md#m5-implementation) is available only in that session. Demo identities and tags are fictional. Opening a file manually cannot enable the prepared overlay.
 
 `src/analytics/compare.ts` derives each distribution from canonical track totals in the count report, retaining counts and time components. `src/analytics/discovery.ts` takes two such collections in recipient and friend order. [Methodology and evaluation](compare.md) cover weighting, denominator conservation, ranking, time and missingness. Local profile and diary navigation carries the corresponding listener's full range, metric and view. A profile with unavailable time can open in Plays. Compare's own selection, search, expanded row and paging return through the existing in-memory explorer entries.
+
+The overlay also carries [musical context](reference-catalog.md#8-musical-context-for-compare) and, when available, ListenBrainz similarity. Both are optional and local. `/__listenome/local-editorial` serves a published [curated collection](editorial.md) under the same loopback checks as the other private routes, after confirming its SHA-256. The browser accepts it only for the open history and current rules. Code that contacts a model service lives in `scripts/` and stays out of the web bundle.
 
 ## Private storage and scaling
 

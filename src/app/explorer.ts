@@ -21,6 +21,10 @@ export type CompareState = {
   find: string
   page: number
   expanded: string
+  /** Albums named in both histories, or albums that contain songs both played. */
+  basis: 'played' | 'songs'
+  /** Show the ranking instead of a precomputed collection. */
+  automatic: boolean
 }
 type Explorer = {
   comparison: CompareState
@@ -60,7 +64,7 @@ export const featuredLimit = 24
 
 function defaults(data: History, area: Area = 'history'): Explorer {
   return {
-    comparison: { peer: '', lens: 'artist', order: 'shared', strict: false, find: '', page: 0, expanded: '' },
+    comparison: { peer: '', lens: 'artist', order: 'shared', strict: false, find: '', page: 0, expanded: '', basis: 'played', automatic: false },
     area,
     entity: null,
     destination: null,

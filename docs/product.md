@@ -13,7 +13,7 @@ Organize the application around what the listener wants to do. Show only working
 | History | Explore a listening life over time | Timeline, Artist heatmap, Artist ranks, Listening activity, years, months and daily diaries |
 | Library | Inspect a collection | Searchable artist, album and track rankings, spotlight and profiles |
 | On This Day | Rediscover music | Recorded years, music highlights, anniversaries and links to diaries |
-| Compare | Explore another collection | Shared favorites, distinctive artists and recordings, genres, suggestions and first recorded days |
+| Compare | Explore another collection | Shared favorites, distinctive artists and songs, albums around shared songs, genres, a discovery collection and first recorded days |
 
 History is the landing page. An album, track or artist can be reached from any relevant context. Keep the period scope on profiles opened from a diary, summary or anniversary. Keep the previous range available on return. Discovery lives within Compare. The workflows below include future work.
 
@@ -82,11 +82,13 @@ Playback is not a reliable indicator of personal preference. Repeated bedtime li
 
 ## M5 — Shared musical interests and friend-powered discovery
 
-[Compare](compare.md) puts the selected listener and a friend side by side. Start with their shared favorites, switch to the music that matters more to one of them, or look for music with plays in only one library. Explore artists, recording families, genres and observed album groups. First recorded dates open each listener's diary independently.
+[Compare](compare.md) puts the selected listener and a friend side by side. Start with their shared favorites, switch to the music that matters more to one of them, or look for music with plays in only one library. Explore artists, songs, genres and albums. When a history lacks album names, start from the songs both people played. First recorded dates open each listener's diary independently.
 
-The friend's shelf offers three paths into their library. Try an artist connected to a shared favorite, go deeper with a specific recording, or follow a genre both listeners return to. Each suggestion links to the actual listening evidence. Missing matches leave room for earlier listening or incomplete records.
+**From a friend's library** is an editorial collection. One large pick leads, followed by a varied set of covers, headlines and short notes. A suggestion may share a musician with a favorite, sound close to one, go deeper into a familiar artist or follow a specific genre. A friend's essential is presented as exactly that. Each pick says where to start and can show its evidence. Missing matches leave room for earlier listening or incomplete records.
 
-The current experience compares one pair at a time. Group views, common-period analysis, relationship graphs, population recommendations and AI-assisted exploration remain future work.
+Listening providers supply what was played. Independent catalogs supply what we know about the music. Listenome interprets the two. See the [metadata policy](architecture.md#metadata-policy). A [curator model](editorial.md) may later choose and describe picks in advance, after the owner approves what is sent.
+
+The current experience compares one pair at a time. Group views, common-period analysis, relationship graphs and AI-assisted exploration remain future work.
 
 ## Future catalog-enabled capabilities (M4.9 foundation)
 

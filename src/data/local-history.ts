@@ -9,3 +9,6 @@ export const artworkImageName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export const localCompareRoute = '/__listenome/local-compare'
 export const maxOverlayBytes = 48 * 1024 * 1024
+
+export const localEditorialRoute = '/__listenome/local-editorial'
+export const maxEditorialBytes = 8 * 1024 * 1024

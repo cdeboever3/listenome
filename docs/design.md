@@ -24,7 +24,7 @@ We considered a sleeve gallery, a year-by-year top-three list and a small artist
 
 ## Compare
 
-[Side by side](compare.md) centers the music between mirrored shares. Keep both values visible at rest, move them above the bars on phones and preserve names when artwork is missing. The friend’s shelf sits alongside the chart on desktop. A jump control reaches it directly when the layout stacks. Pair-specific filters and open evidence survive a profile visit. Linked first recorded days come after the music. The [design comparison](compare.md#what-connects-two-libraries) records the scatterplot, composition and genre alternatives.
+[Side by side](compare.md) centers the music between mirrored shares. Keep both values visible at rest, move them above the bars on phones and preserve names when artwork is missing. First recorded days sit beside the chart. The friend’s library follows as a full-width collection with one large lead, then a grid. A jump control reaches it from the top. Covers carry the page. A title card stands in when no cover is available, and a caption names a cover from a different album. Keep category labels quiet and scores inside Why this pick. Pair-specific filters and open evidence survive a profile visit. The [design comparison](compare.md#what-connects-two-libraries) records the scatterplot, composition and genre alternatives.
 
 ## Visualization principles
 

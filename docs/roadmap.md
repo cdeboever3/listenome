@@ -76,6 +76,15 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Python and TypeScript tests, lint, typecheck, production build and synthetic Playwright checks passed. Desktop, tablet and phone captures in both themes are in the ignored screenshots directory.
 - Owner review should assess the usefulness of suggestions, the chart and the treatment of incomplete evidence. Group UI, aligned historical periods, listening attribution, external recommendations and graph or AI discovery remain outside M5. Next step is owner acceptance before consolidation.
 
+### M5 refinement — Musical relationships and editorial discovery (awaiting acceptance)
+
+- Recordings are now Songs. Albums can start from songs both people played, without claiming album playback.
+- Suggestions use documented MusicBrainz relationships and specific tags. Broad genres no longer count as similarity. See the [comparison of strategies](compare.md#comparing-sources-of-evidence).
+- Discovery is a full-width collection with a temporary saved list.
+- ListenBrainz offers no bulk similarity file. A [resumable acquisition](reference-catalog.md#listenbrainz-similarity) is ready and has not run.
+- The [offline curator](editorial.md) is ready with a fictional collection and a dry run for all 30 directions. No real data has been sent.
+- **Owner decisions.** The visual design, the ListenBrainz acquisition, the curator's exact payload, service and cost, covers for suggested albums, and whether saved picks should last.
+
 ## M6 — Private Cloudflare deployment and sharing (requires explicit approval)
 
 - Decide storage and query strategy from measured workloads: static assets, Worker API, D1 and/or R2 as appropriate. Implement auth, authorization, per-listener consent and private defaults before uploading real data.

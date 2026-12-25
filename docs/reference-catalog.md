@@ -298,3 +298,39 @@ Read-only DuckDB counts on the validated snapshot (`mb-20261216-002810__canon-20
    - Explicitly disabled (`S3_SYNC_ENABLED = False`). Before enabling post-M4.9: enforce strict `snapshots/` prefix containment for manifest-declared archive entries in `plan_sync`, validate IAM least-privilege policies, verify remote manifest digests, and test against provisioned AWS credentials.
 3. **Production canonical identity migration, new databases, hosted services, and M5 UI**:
    - No canonical identity rewrite, no external database or cloud deployment, and no M5 UI/application features are included in M4.9.
+
+## 8. Musical context for Compare
+
+`python -m catalog musical-context` reads the local MusicBrainz tables and writes one private file under `../listenome-private/musical-context/`. It holds relationships between artists in the prepared libraries, studio albums for matched songs, artist facts and tag reach. It takes about 14 seconds and makes no network request. The current file is 5.2 MB with 40,111 links, 47,798 songs with albums and 13,387 artists.
+
+The file is bound to the history digest, resolution generation, snapshot and catalog fingerprint. Compare ignores it when any of them changes. Rebuild after each new resolution generation. Relationships and album facts are CC0. Tags remain CC BY-NC-SA 3.0.
+
+### ListenBrainz similarity
+
+Checked on 2026-12-25 against the official [dumps](https://data.metabrainz.org/pub/musicbrainz/listenbrainz/), [documentation](https://listenbrainz.readthedocs.io/en/latest/users/listenbrainz-dumps.html) and [server source](https://github.com/metabrainz/listenbrainz-server) at `d350db8`.
+
+| Question | Finding |
+| --- | --- |
+| Is there a bulk similarity file? | No. The dump code writes no similarity table, and none appears in the public directories. |
+| Do the smaller database dumps include it? | No. Their public tables cover users, feedback, pins and user relationships. The documentation describes separate database dumps, but we found none in the current directory. |
+| How large are full dumps? | Listens 107 GB, Spark 111 GB, statistics 18 GB. Computing similarity ourselves would need the listens. |
+| What does the score mean? | It counts artist pairs in the same listening session, capped at five per user, with featured artists at a quarter weight. Pairs must exceed 10. The score grows with audience size and is not a probability. |
+| Which algorithm? | `session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30`, matching the production schedule. Six variants are offered. |
+| How often does it change? | [Weekly](https://listenbrainz.readthedocs.io/en/latest/general/data-update-intervals.html) |
+| Does it match our identities? | Yes. It uses artist MBIDs. |
+| License | ListenBrainz states that listen data is CC0 |
+
+The official [dataset endpoint](https://labs.api.listenbrainz.org/) returns up to 100 neighbors for an artist, about 21.5 KB in 0.95 s. Asking for several artists at once credited each shared neighbor to only one of them, so we ask for one at a time. The endpoint publishes no rate limit.
+
+**Proposed acquisition.** `python -m catalog similarity` prints a plan and makes no request. It ranks artists by public MusicBrainz popularity, so private listening never shapes the request list.
+
+| Artists | Anchor and candidate pairs answered | Time at one request per second |
+| --- | --- | --- |
+| 5,000 | 77% | 1.4 hours |
+| 10,000 | 85% | 2.8 hours |
+| **20,000, proposed** | **91%** | **5.6 hours, about 430 MB transferred** |
+| 50,000 | 96% | 14 hours |
+
+Asking only for the 1,258 artists we need would take 21 minutes and reveal the group's combined taste to the service. We do not recommend it.
+
+After approval, `python -m catalog similarity --online --approve <plan digest>` saves each answer, resumes after interruption, backs off when asked and stops after five consecutive errors. It publishes a versioned cache only when complete. Scores are divided by each artist's strongest neighbor and discounted for artists who appear beside everybody.

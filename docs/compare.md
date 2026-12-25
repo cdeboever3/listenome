@@ -4,7 +4,7 @@ Choose a listener in the header and a friend in **Compare with**. The first list
 
 ## What connects two libraries?
 
-The summary counts distinct matches present in both libraries regardless of duration. The mirrored chart answers a different question, how much room each artist, recording, album or genre occupies in each library. A hundred incidental matches can tell a different story from a few long-standing favorites.
+The summary counts distinct matches present in both libraries regardless of duration. The mirrored chart answers a different question, how much room each artist, song, album or genre occupies in each library. A hundred incidental matches can tell a different story from a few long-standing favorites.
 
 **Side by side** uses a common zero-based linear scale for each visible page. Names, values, position and color identify each side. Expand a row to inspect totals, the observed span and local profile links. A family or group can include several local versions. The link opens the version associated with the most-played supporting track, breaking ties by track ID and preferring a version with time evidence for Hours. Profiles show that local identity's own numbers. Genre rows open contributing artists in order of allocated share. Covers represent named albums observed in the corresponding library, using the existing local artwork provider. A missing image leaves room for the title.
 
@@ -25,6 +25,16 @@ We compared four designs against the need to name music, show direction and pres
 - `computePairwiseCoverageContext` reports shared distinct counts and the intersection of the active endpoint spans. The side distributions retain separate spans, partial, missing and confirmed quiet days and status counts by level. Endpoints do not certify continuous coverage. **First on record** shows up to four shared artists with five plays on each side and links to their earliest qualifying local days. It makes no aligned-period comparison or claim of influence.
 - `compareRows` ranks shared favorites by the lesser share. This rewards substantial listening on both sides. **More from** takes positive percentage-point gaps in the specified direction. **One library only** requires one absent key and sorts by the observed share. A dash means no match under the active rules. All ties use ascending stable key. Counts and gaps are descriptive. There is no pair score.
 
+### Songs and albums
+
+The interface says *song*. Internally it is still a canonical recording family, which groups matched versions of one recording. Live takes and remixes usually stay separate. Chart help explains this.
+
+**Played albums** needs named albums in both histories. When one lacks them, Albums shows **From shared songs** instead. With names on both sides, a switch offers either view.
+
+`albumsWithSharedSongs` takes each song both people played and finds its official studio albums and EPs in MusicBrainz. Compilations, live releases, soundtracks and other secondary types are left out. A song counts once, on its earliest studio album, or on an EP when there is no album. The row says how many other albums contain it. Albums rank by the smaller of the two shares for each song, added together. Open an album to see its songs and each person's plays of those songs.
+
+The catalog supplies the album. A row never carries an album play count, and never says either person heard that edition. Across the 15 pairs none has named albums on both sides, while 87% of shared songs can be placed. That gives 18–830 albums per pair with a median of 93.
+
 ### Genres
 
 MusicBrainz contributors supply the community tags. The local `ref.artist_genres` view requires positive net votes and a case-insensitive match to the official genre vocabulary. This excludes arbitrary tags such as places. Take at most five labels per individual artist, highest votes first with genre name breaking ties. Give each retained label equal weight within that artist, dividing its plays and time by the number of labels. Vote counts select labels but need not represent the proportions of an artist's music in each style. Do not allocate the missing portion. Genre shares plus the untagged fraction sum to one for a positive denominator.
@@ -35,15 +45,39 @@ Core identities use the M4.9 CC0 data. The genre associations are a local select
 
 ## How suggestions earn a place
 
-`discover(recipient, friend)` always uses qualifying plays, even in Hours. Both histories need 100 plays. Each candidate requires eight friend plays and at least 0.1% of the friend's library. Unmatched same-name credits in the recipient's history veto a suggestion, as do matches hidden by the strict artist filter. Text can suppress a guess but never establishes shared identity.
+`discover(recipient, friend, overlay)` always uses plays, even in Hours. Both histories need 100. A candidate needs eight friend plays and 0.05% of the friend's library. An unmatched artist of the same name in the recipient's history removes it. So does a match hidden by the strict filter.
 
-1. **Worth exploring.** Require two or fewer recipient plays or at most 0.05% of recipient plays, and a friend share at least four times as large. For a candidate genre, subtract the candidate on both sides. Each side must still have five allocated plays and 0.2% of its total. A connecting artist with this tag needs five plays and 0.1% on each side. Choose the strongest by smaller share, then stable ID.
-2. **Go deeper.** The recipient needs five plays and a matched family. The friend's matched family count must exceed the recipient's count of *all distinct local recordings* by at least two and reach 1.5 times that count. This conservative bound allows for unresolved recordings. Rank by geometric mean artist share multiplied by log(1 + suggested track plays) and log(friend breadth / local breadth).
-3. **A genre you share.** Use the same independent genre and rarity checks as in the first category. A common anchor artist is optional. Allow unused candidates from the first category. Show concrete genre shares.
+| Evidence | Meaning | Label |
+| --- | --- | --- |
+| Documented link | MusicBrainz records a shared member, side project, collaboration, production, writing or performance credit | Musical connection |
+| ListenBrainz similarity | The two artists often share a listening session. Used only when a local cache exists | Similar artist |
+| Specific tags | At least two shared tags that each reach at most 1% of tagged artists, or one very rare tag with further agreement | Similar artist |
+| Depth | The recipient knows a few songs and the friend knows many more | Go deeper |
+| Shared genre | Both return to other artists with a specific tag | Shared genre |
+| None | A friend's top-15 artist with at least 0.4% of plays, presented without an invented reason | A friend's essential |
 
-Artist and genre ordering multiplies the square root of the positive artist share gap by the square root of the geometric mean of independent genre shares. Divide by the square root of the artist's tag count to discount diffuse evidence. A shared anchor multiplies this by 1 + min(1, √(100 × recipient anchor share)). Use the best label, retaining vote order on ties. Choose up to two per category, distinct labels within each category, one appearance per artist across categories. When only two anchored candidates and no unanchored candidates exist, reserve one for the genre view. Ties use stable IDs.
+- **Interest.** A reason weighs more when it leads to an artist the recipient plays often.
+- **Specific people.** A link loses weight as its connecting person reaches more artists in the libraries. A shared band member counts more than a session player. One guest credit counts less than eight productions.
+- **Combining.** Different kinds of evidence reinforce each other. More of the same kind adds almost nothing. The friend's affinity then scales the result.
+- **Novelty.** Twenty recipient plays, or more than two plays above 0.05%, make an artist familiar. A familiar artist can appear only under Go deeper.
+- **Variety.** At most three connections, three similar artists, two deeper picks, one genre and two essentials. A familiar artist supports one suggestion as its main reason, except for Go deeper. Empty categories stay empty.
+- **Starting points.** Prefer a song the friend plays and the recipient does not, with studio versions first. An album comes from the catalog unless the friend's export names it.
 
-Whenever possible, link the most-played friend family with three or more plays, a consistent artist match and no family match anywhere in the recipient library. Veto matching folded titles under that artist, including unresolved versions. A deeper suggestion requires such a track. No history can establish that someone has never heard the music.
+**Why this pick** shows the supporting facts, their relative strength and plays. Strength orders evidence. It is not the probability of liking an artist. Rules live in [discovery.ts](../src/analytics/discovery.ts) and wording in [discoveryText.ts](../src/app/discoveryText.ts).
+
+A [curated collection](editorial.md) can replace the automatic shelf after review. **Save for later** keeps a list until the page reloads. Browser storage would leave private choices behind, so a lasting list needs a separate decision.
+
+### Which relationships help?
+
+| Relationship among artists in the six libraries | Coverage | Use |
+| --- | --- | --- |
+| Band members and shared members | 1,454 direct links | Strongest and easiest to explain |
+| Collaborations and joint credits | Common | Strong when official. Mashups, bootlegs and live banter first produced false links and are excluded. |
+| Producers | 14,104 of 46,437 songs | Strong for a sustained partnership. Weak for people who work with everyone. |
+| Writers and composers | 8,823–14,358 songs per role | Useful, but a cover version can make a trivial link |
+| Instruments and vocals | 9,673 and 8,731 songs | Good supporting detail, seldom enough alone |
+| Supporting musicians, founders, subgroups | 49, 15 and 12 links | Rare and specific |
+| Marriage, family, teaching | Present | Excluded |
 
 ## Private evaluation and reproducibility
 
@@ -52,15 +86,32 @@ Run `node scripts/compare.ts` in the catalog environment after [local preparatio
 | Check on the six prepared histories | Result |
 | --- | --- |
 | Shared artists per pair | 158–1,395 default, 125–1,207 verified only |
-| Shared recording families | 24–1,892 |
+| Shared songs | 24–1,892 |
 | Pairs with album evidence on both sides | 0 of 15. Only one history has named albums. Synthetic pairs exercise the positive case. |
-| Suggestions | 164 in 30 directions, 3–6 per direction. 158 include a specific recording. |
-| Artist / depth / genre | 54 / 50 / 60 suggestions in 28 / 26 / 30 directions |
-| Artist and genre suggestions | 77 with no matched recipient plays and 37 with limited exposure. 52 of 114 outside the friend's overall top ten. |
-| Popularity control | For each direction take the same number of highest-played friend artists meeting the same minimum support, rarity, share-gap and name checks. 64 of 114 suggestions fell outside that list. Selections differed in 28 of 30 directions. |
 
-Independent implementation review identified six early depth picks whose titles already appeared under the same artist and six artist picks with additional unresolved same-name plays. The vetoes and conservative breadth test above address these cases. The audit tests evidence and differentiation from popularity. Only listener review can tell us how interesting the results are. Short histories can exaggerate shares, broad tags can dominate, and conservative matching can omit good candidates.
+### Comparing sources of evidence
 
-One local Node 26.5.0 run took 832 ms for the 6,131,044-byte compressed projection, 1,380 ms to load and decode history and overlay, and 2,866 ms for all six default and verified collections including checks. Individual default scans took 22–1,158 ms. All pair diagnostics and both recommendation directions took 253 ms. The audit held twelve collections and reported 909 MiB JS heap at sampling time. These are local process measurements, not browser latency or peak memory. The largest synchronous scan may pause the interface. Consider a worker if histories grow.
+Every strategy saw the same 30 directions.
+
+| Strategy | Suggestions | Different artists | Outside friend's top ten | Links / similar / deeper / genre / essential |
+| --- | --- | --- | --- | --- |
+| Earlier genre method | 164 | 77 | 77 | 113 of its 114 tag-based picks relied on a broad tag |
+| MusicBrainz links | 190 | 117 | 99 | 90 / 0 / 45 / 0 / 55 |
+| Specific tags | 202 | 121 | 115 | 0 / 87 / 45 / 11 / 59 |
+| ListenBrainz similarity | Not evaluated | | | The dataset has not been acquired |
+| **Hybrid** | **280** | **178** | **188** | 90 / 83 / 45 / 10 / 52 |
+| Curator model | Not evaluated | | | No real data has been sent |
+
+Hybrid gives 6–11 suggestions per direction. 252 have a song and 266 an album. It shares 66 suggestions with the earlier method.
+
+Counts cannot show quality. The implementer also read all 53 hybrid suggestions for six contrasting directions and rated 15 strong, 33 fair and 5 weak. This was one unblinded reading, not a listener study. In the same directions, all 22 tag-based picks from the earlier method relied on broad tags such as rock or electronic.
+
+- **Works well.** Shared members, side projects, long collaborations and a producer both people know. These explain something and lead somewhere specific.
+- **Still weak.** A single guest or writing credit, including covers. Two fairly loose tags. Seasonal songs as a starting point.
+- **Fixed after reading results.** Mashup links, touring players shown as members, legal names in place of familiar ones, and artists with 50–110 plays shown as new in a very large library.
+
+Tags carry most of the Similar artist suggestions and are the least convincing evidence. [ListenBrainz](reference-catalog.md#listenbrainz-similarity) is the best candidate to improve them.
+
+In one Node 26.5.0 run the projection took about 1.1 s, decoding 1.4 s, all twelve collections 2.8 s and all pair diagnostics 2.8 s. The compressed projection was 11.8 MB and the heap 877 MiB.
 
 The production Chromium suite writes synthetic `screenshots/Compare-{light,dark}-{desktop,tablet,mobile}.png` locally. It covers touch and keyboard, profile and diary return, filters, layout and themes. The dev-server fixture separately exercises stale-source rejection and private navigation. Live private browser capture and network enrichment are outside this review.

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { createServer } from 'vite'
 import { localHistoryPlugin } from '../../scripts/local-history.ts'
-import { localArtworkRoute, localCompareRoute, localHistoryRoute } from '../../src/data/local-history.ts'
+import { localArtworkRoute, localCompareRoute, localEditorialRoute, localHistoryRoute } from '../../src/data/local-history.ts'
 import { snapshot } from '../../src/data/snapshot.ts'
 import type { History } from '../../src/domain/model.ts'
 
@@ -237,8 +237,8 @@ test('private comparison checks snapshot binding and keeps both listeners out of
     await page.reload()
     await expect(page.locator('.pair-row')).toHaveCount(1)
     await page.getByRole('button',{name:'Albums',exact:true}).click()
-    await expect(page.getByText(/need named albums/)).toBeVisible()
-    await page.getByRole('button',{name:'Recordings',exact:true}).click()
+    await expect(page.getByText(/No albums to compare yet/)).toBeVisible()
+    await page.getByRole('button',{name:'Songs',exact:true}).click()
     await page.getByLabel('Search comparison').fill('Fixture')
     await page.locator('.pair-row').click()
     expect(new URL(page.url()).hash).toBe('#/compare')
@@ -249,6 +249,26 @@ test('private comparison checks snapshot binding and keeps both listeners out of
     expect(new URL(page.url()).hash).toBe('#/library')
     await page.goBack()
     await expect(page.getByLabel('Search comparison')).toHaveValue('Fixture')
+
+    // Only the page itself can read a published collection, and only while it matches its digest.
+    const editorial = () => page.evaluate(async route => {
+      const res = await fetch(route,{mode:'same-origin'})
+      return [res.status, await res.text()]
+    }, localEditorialRoute)
+    expect(await editorial()).toEqual([204,''])
+    const folder = join(dirname(path),'recommendations'), id = '0123456789abcdef', release = '{"private":true}'
+    await mkdir(join(folder,'releases'),{recursive:true})
+    await writeFile(join(folder,'releases',id+'.json'),release)
+    const pointer = (release_id: string) => writeFile(join(folder,'current.json'),
+      JSON.stringify({release_id,sha256:createHash('sha256').update(release).digest('hex')}))
+    await pointer(id)
+    expect(await editorial()).toEqual([200,release])
+    expect((await page.request.get(new URL(localEditorialRoute,origin).href)).status()).toBe(204)
+    await pointer('../current')
+    expect(await editorial()).toEqual([204,''])
+    await pointer(id)
+    await writeFile(join(folder,'releases',id+'.json'),release+' ')
+    expect(await editorial()).toEqual([204,''])
   } finally {
     await server.close()
   }

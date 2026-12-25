@@ -1,0 +1,167 @@
+{
+ "release_version": 1,
+ "generated_at_utc": "2026-01-01T00:00:00.000Z",
+ "bindings": {
+  "source_history_sha256": "demo",
+  "generation_id": "demo",
+  "snapshot_id": "demo",
+  "catalog_fingerprint": "demo",
+  "similarity_version": "fictional-1",
+  "engine_version": "hybrid-1",
+  "packet_version": 1,
+  "prompt_version": "curator-1",
+  "output_version": 1,
+  "backend": "fixture",
+  "model": "handwritten"
+ },
+ "directions": [
+  {
+   "recipient": "mira-ellis",
+   "friend": "rowan-vale",
+   "input_sha256": "7ce1f3b04480cd0de294f1488e18f2bb693cafb1bef6bbf0d5deb1a898a4577b",
+   "status": "curated",
+   "picks": [
+    {
+     "artist": "hollow-pier",
+     "category": "connection",
+     "headline": "Night Ferry’s Tessa Maro, closer to shore",
+     "description": "Tessa Maro has been a member of both Hollow Pier and Night Ferry. You already return to Night Ferry’s slow, dim songs. Hollow Pier sets that mood among strings and creaking rooms instead of synths.",
+     "start": {
+      "kind": "song",
+      "key": "recording-hollow-pier-1-1",
+      "title": "Undertow Waltz"
+     },
+     "familiar": [
+      "night-ferry"
+     ],
+     "evidence": [
+      "link:shared-member:hollow-pier:night-ferry:Tessa Maro"
+     ],
+     "confidence": "high",
+     "limitations": "The catalog doesn’t say how much Tessa Maro shaped either band’s sound.",
+     "claims": [
+      {
+       "text": "Tessa Maro has been a member of both Hollow Pier and Night Ferry",
+       "basis": "documented"
+      },
+      {
+       "text": "Hollow Pier sets a similar mood with strings instead of synths",
+       "basis": "interpretation"
+      }
+     ]
+    },
+    {
+     "artist": "ana-calloway",
+     "category": "connection",
+     "headline": "Velvet Coast, down to one voice",
+     "description": "Ana Calloway has been a member of Velvet Coast, one of your regular bands. On her own the haze clears and the words come forward. The album is a quiet place to begin.",
+     "start": {
+      "kind": "album",
+      "key": "ana-calloway-1",
+      "title": "Unlit Rooms"
+     },
+     "familiar": [
+      "velvet-coast"
+     ],
+     "evidence": [
+      "link:member:ana-calloway:velvet-coast:"
+     ],
+     "confidence": "high",
+     "limitations": "The contrast in sound is our reading.",
+     "claims": [
+      {
+       "text": "Ana Calloway has been a member of Velvet Coast",
+       "basis": "documented"
+      },
+      {
+       "text": "Her solo songs are clearer and more focused on words",
+       "basis": "interpretation"
+      }
+     ]
+    },
+    {
+     "artist": "twin-circuit",
+     "category": "connection",
+     "headline": "A Field Index producer plugs in",
+     "description": "Jonah Pell of Field Index has producer credits with Twin Circuit, including “Phantom Current”. Expect bright synths in place of open fields. The care over small sounds may feel familiar.",
+     "start": {
+      "kind": "song",
+      "key": "recording-twin-circuit-2-1",
+      "title": "Loopback"
+     },
+     "familiar": [
+      "field-index"
+     ],
+     "evidence": [
+      "link:produced:field-index:twin-circuit:Jonah Pell"
+     ],
+     "confidence": "medium",
+     "limitations": "One producer links two rather different styles.",
+     "claims": [
+      {
+       "text": "Jonah Pell of Field Index has producer credits with Twin Circuit",
+       "basis": "documented"
+      },
+      {
+       "text": "Twin Circuit favors bright synths",
+       "basis": "interpretation"
+      }
+     ]
+    },
+    {
+     "artist": "low-tide-assembly",
+     "category": "similar",
+     "headline": "For the quiet between Soft Meridian songs",
+     "description": "Listeners often play Low Tide Assembly in the same session as Soft Meridian and Glass Orchard. All three leave plenty of space around a melody. This one drifts further from the song and closer to the shoreline.",
+     "start": {
+      "kind": "album",
+      "key": "low-tide-assembly-1",
+      "title": "Shallow Maps"
+     },
+     "familiar": [
+      "soft-meridian",
+      "glass-orchard"
+     ],
+     "evidence": [
+      "similarity:soft-meridian",
+      "similarity:glass-orchard"
+     ],
+     "confidence": "medium",
+     "limitations": "Shared sessions show habit, not a musical relationship.",
+     "claims": [
+      {
+       "text": "Often played in the same session as Soft Meridian and Glass Orchard",
+       "basis": "documented"
+      },
+      {
+       "text": "All three leave space around a melody",
+       "basis": "interpretation"
+      }
+     ]
+    },
+    {
+     "artist": "quartz-avenue",
+     "category": "essential",
+     "headline": "Your friend’s loudest night out",
+     "description": "Quartz Avenue is one of your friend’s essentials. We found no strong link to your library, and that’s the appeal. Come for the brass and stay for the second set.",
+     "start": {
+      "kind": "song",
+      "key": "recording-quartz-avenue-1-1",
+      "title": "Second Set"
+     },
+     "familiar": [],
+     "evidence": [],
+     "confidence": "low",
+     "limitations": "Nothing in the recipient’s library points here.",
+     "claims": [
+      {
+       "text": "Quartz Avenue is one of the friend’s essentials",
+       "basis": "interpretation"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "release_id": "dbf67f49cd15ff15"
+}

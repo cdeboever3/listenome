@@ -362,6 +362,23 @@ function makeRules(): Rule[] {
   return rules
 }
 
+// Artists only one listener plays, so Compare has something new to find. A separate random stream and
+// catalog positions after the main discographies keep every other fictional history unchanged.
+const guests: readonly (readonly [listenerId: string, plays: number, artist: ArtistDiscography])[] = [
+  ['rowan-vale', 1_450, ['quartz-avenue', 'Quartz Avenue',
+    ['Corner Booth', ['Second Set', 341], ['Brass Tacks', 288], ['Loose Change Shuffle', 305]],
+    ['Live Wire Supper Club', ['Table for Nine', 402], ['Last Call Theme', 267]]]],
+  ['rowan-vale', 860, ['hollow-pier', 'Hollow Pier',
+    ['Salt in the Hinges', ['Undertow Waltz', 251], ['The Keeper’s Daughter', 233], ['Nine Bells', 274]],
+    ['Winter Moorings', ['Slack Water', 298], ['Harbor Without Boats', 241]]]],
+  ['rowan-vale', 640, ['ana-calloway', 'Ana Calloway',
+    ['Unlit Rooms', ['Cedar Smoke', 212], ['What the River Kept', 239], ['Plain Speech', 187]]]],
+  ['rowan-vale', 520, ['low-tide-assembly', 'Low Tide Assembly',
+    ['Shallow Maps', ['Estuary', 318], ['Grey Heron', 264], ['Driftline', 291]]]],
+  ['rowan-vale', 410, ['paper-lighthouse', 'Paper Lighthouse',
+    ['Slow Correspondence', ['Dear Meridian', 356], ['Folded Twice', 322], ['Return Address', 287]]]],
+]
+
 function randomSource(seed: number): () => number {
   let state = seed | 0
   return () => {
@@ -377,7 +394,7 @@ function makeCatalog() {
   const albums: Album[] = []
   const tracks: Track[] = []
   const recordings: Recording[] = []
-  const music = discographies.map(([artistId, name, ...releases]) => {
+  const add = ([artistId, name, ...releases]: ArtistDiscography) => {
     artists.push({ id: artistId, name })
     return releases.map(([title, ...songs], albumIndex) => {
       const albumId = `${artistId}-${albumIndex + 1}`
@@ -390,8 +407,10 @@ function makeCatalog() {
         return { id, ms: seconds * 1_000 }
       })
     })
-  })
-  return { artists, albums, recordings, tracks, music }
+  }
+  const music = discographies.map(add)
+  const visits = guests.map(([listenerId, plays, artist]) => ({ listenerId, plays, songs: add(artist).flat() }))
+  return { artists, albums, recordings, tracks, music, visits }
 }
 
 type SongChoice = Readonly<{ id: string; ms: number }>
@@ -599,7 +618,8 @@ export function generateLibrary({
   scale = 1,
 }: { seed?: number; scale?: number } = {}): Library {
   if (!Number.isFinite(scale) || scale < 0) throw new RangeError('scale must be finite and nonnegative')
-  const { music, artists, albums, recordings, tracks } = makeCatalog()
+  const { music, artists, albums, recordings, tracks, visits } = makeCatalog()
+  const later: (() => void)[] = []
   const random = randomSource(seed)
   const accounts: Account[] = []
   const imports: ImportBatch[] = []
@@ -630,7 +650,20 @@ export function generateLibrary({
       return { account, batch, windows }
     })
     if (scale > 0) listen(persona, sources, music, observations, offset, scale, random)
+    for (const visit of visits.filter(v => v.listenerId === id)) later.push(() => {
+      const draw = randomSource(seed + visit.songs.length * 7_919 + visit.plays)
+      const account = sources.filter(s => s.account.provider === 'spotify')
+      const windows = account.flatMap(s => s.windows).filter(([, , status]) => !status)
+      for (let i = 0; i < Math.round(visit.plays * scale); i++) {
+        const [start, end] = windows[Math.floor(draw() * windows.length)]
+        const localDay = Date.parse(start) + Math.floor(draw() * (Date.parse(end) - Date.parse(start)) / day) * day
+        const song = visit.songs[Math.floor(draw() ** 1.4 * visit.songs.length)]
+        emit(observations, account, toInstant(localDay + (600 + Math.floor(draw() * 100)) * minute, offset), song, song.ms,
+          'desktop', false, draw)
+      }
+    })
   }
+  for (const visit of later) visit()
   observations.sort((a, b) => a.atMs - b.atMs)
   return {
     listeners: personas.map(({ listener }) => listener),

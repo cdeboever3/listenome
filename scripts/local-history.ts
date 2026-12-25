@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, realpath } from 'node:fs/promises'
+import { open, readFile, realpath } from 'node:fs/promises'
 import type { ServerResponse } from 'node:http'
 import { dirname, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { Plugin } from 'vite'
 import {
-  artworkImageName, localCompareRoute, maxOverlayBytes, localArtworkRoute, localHistoryRoute, loopbackHosts,
+  artworkImageName, localCompareRoute, localEditorialRoute, maxEditorialBytes, maxOverlayBytes, localArtworkRoute, localHistoryRoute, loopbackHosts,
   maxArtworkImageBytes, maxArtworkManifestBytes, maxCompressedSnapshotBytes,
 } from '../src/data/local-history.ts'
 
@@ -42,6 +43,23 @@ async function sendPrivateFile(
   }
 }
 
+/** Follow the pointer to the published collection. Anything missing or altered counts as no collection. */
+async function sendEditorial(root: string, response: ServerResponse) {
+  try {
+    if (await realpath(root) !== root) throw Error('Unexpected location')
+    const pointer = JSON.parse(await readFile(resolve(root, 'current.json'), 'utf8')) as { release_id: string; sha256: string }
+    if (!/^[0-9a-f]{16}$/.test(pointer.release_id)) throw Error('Unknown release')
+    await using file = await open(resolve(root, 'releases', pointer.release_id + '.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const info = await file.stat()
+    if (!info.isFile() || info.size > maxEditorialBytes) throw Error('Unexpected file')
+    const bytes = await file.readFile()
+    if (createHash('sha256').update(bytes).digest('hex') !== pointer.sha256) throw Error('Altered release')
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': bytes.length }).end(bytes)
+  } catch {
+    response.writeHead(204).end()
+  }
+}
+
 export function localHistoryPlugin(snapshotPath?: string): Plugin {
   return {
     name: 'listenome-local-history',
@@ -55,7 +73,8 @@ export function localHistoryPlugin(snapshotPath?: string): Plugin {
           ? artworkImageName.exec(url.slice(localArtworkRoute.length + 1))
           : null
         const compare = url === localCompareRoute
-        if (!compare && url !== localHistoryRoute && !manifest && !image) {
+        const editorial = url === localEditorialRoute
+        if (!compare && !editorial && url !== localHistoryRoute && !manifest && !image) {
           next()
           return
         }
@@ -89,6 +108,8 @@ export function localHistoryPlugin(snapshotPath?: string): Plugin {
             if (error) return response.writeHead(204).end()
             response.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Length': bytes.length }).end(bytes)
           })
+        } else if (editorial) {
+          void sendEditorial(resolve(dirname(path), 'recommendations'), response)
         } else if (manifest) {
           void sendPrivateFile(resolve(cache, 'artwork.json'), response, 'application/json', maxArtworkManifestBytes, true)
         } else if (image) {

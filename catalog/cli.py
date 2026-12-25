@@ -137,6 +137,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_art.add_argument("--resolution-dir", help="Directory containing resolution generations")
     p_art.add_argument("--output", help="Destination JSON path (default: <private-dir>/catalog-resolution/artwork-hints.json)")
 
+    sub.add_parser("musical-context", help="Build relationship and song-to-album evidence for Compare (offline)")
+
+    p_sim = sub.add_parser("similarity", help="Plan the optional ListenBrainz similarity cache (offline unless approved)")
+    p_sim.add_argument("--artists", type=int, default=20_000, help="Public artists to include, by public popularity")
+    p_sim.add_argument("--online", action="store_true", help="Request the reviewed plan from ListenBrainz")
+    p_sim.add_argument("--approve", default="", help="Digest of the reviewed plan")
+    p_sim.add_argument("--limit", type=int, help="Stop after this many requests and resume later")
+
     return parser
 
 
@@ -310,6 +318,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             limits=limits,
         )
         _print_json(res)
+        return 0
+
+    if args.command == "musical-context":
+        from .compare import build_context
+
+        if paths.catalog_dir.parent != paths.private_dir.parent:
+            raise SystemExit("Musical context uses the sibling listenome-catalog and listenome-private directories")
+        _print_json(build_context(paths.private_dir.parent))
+        return 0
+
+    if args.command == "similarity":
+        from .similarity import acquire, make_plan
+
+        if args.online:
+            _print_json(acquire(store, args.approve, args.artists, args.limit))
+        else:
+            _print_json(make_plan(store, args.artists)[0])
         return 0
 
     raise SystemExit(f"Unknown command: {args.command}")

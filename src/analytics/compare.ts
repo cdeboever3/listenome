@@ -1,6 +1,7 @@
 import { fold } from '../domain/names.ts'
 import type { Level, Overlay, Status } from '../data/harmonization.ts'
 import type { History, Query } from '../domain/model.ts'
+import type { AlbumFact } from '../data/context.ts'
 import type { RankedTrack } from '../domain/report.ts'
 import { compareIds } from './events.ts'
 import { analyze } from './report.ts'
@@ -170,4 +171,28 @@ export function compareRows(a: Side, b: Side, level: Lens, order: Order): PairRo
     if (score > 0) rows.push({ key, a: x, b: y, score })
   }
   return rows.sort((x, y) => y.score - x.score || compareIds(x.key, y.key))
+}
+
+export type SharedSong = { key: string; a: Interest; b: Interest; others: number }
+export type AlbumRow = { fact: AlbumFact; songs: SharedSong[]; score: number }
+
+/**
+ * Albums and EPs that contain songs both listeners played. The reference catalog supplies the album.
+ * Nobody is said to have played it, so rows carry song evidence and never a play total for the album.
+ */
+export function albumsWithSharedSongs(a: Side, b: Side, overlay: Overlay): AlbumRow[] {
+  const rows = new Map<string, AlbumRow>()
+  for (const [key, x] of a.items.recording) {
+    const y = b.items.recording.get(key)
+    // Place each song on its earliest official album. `others` counts the remaining possibilities.
+    const [fact, ...others] = overlay.context?.songAlbums.get(key) ?? []
+    if (!y || !fact) continue
+    const row = rows.get(fact.group) ?? { fact, songs: [], score: 0 }
+    row.songs.push({ key, a: x, b: y, others: others.length })
+    row.score += Math.min(x.share ?? 0, y.share ?? 0)
+    rows.set(fact.group, row)
+  }
+  const strength = (s: SharedSong) => Math.min(s.a.share ?? 0, s.b.share ?? 0)
+  for (const row of rows.values()) row.songs.sort((x, y) => strength(y) - strength(x) || compareIds(x.key, y.key))
+  return [...rows.values()].sort((x, y) => y.score - x.score || y.songs.length - x.songs.length || compareIds(x.fact.group, y.fact.group))
 }
