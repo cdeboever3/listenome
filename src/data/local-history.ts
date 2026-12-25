@@ -12,3 +12,7 @@ export const maxOverlayBytes = 48 * 1024 * 1024
 
 export const localEditorialRoute = '/__listenome/local-editorial'
 export const maxEditorialBytes = 8 * 1024 * 1024
+
+export const localSavedRoute = '/__listenome/local-saved'
+export const maxSavedPicks = 2000
+export const maxSavedChangeBytes = 32 * 1024

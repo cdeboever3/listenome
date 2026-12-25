@@ -1,29 +1,26 @@
 // Offline curator: prepare and inspect packets, then submit, retrieve, check and publish after approval.
-import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { gunzipSync } from 'node:zlib'
 import { collection } from '../src/analytics/compare.ts'
 import type { Side } from '../src/analytics/compare.ts'
 import { discover } from '../src/analytics/discovery.ts'
 import { reconcile } from '../src/analytics/reconcile.ts'
 import { headline } from '../src/app/discoveryText.ts'
 import { initialQuery } from '../src/app/query.ts'
-import { decodeOverlay, demoOverlay } from '../src/data/harmonization.ts'
+import { demoOverlay } from '../src/data/harmonization.ts'
 import type { Overlay } from '../src/data/harmonization.ts'
-import { maxOverlayBytes } from '../src/data/local-history.ts'
-import { restore } from '../src/data/snapshot.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
 import { checkCuration, currentRules, releaseVersion } from '../src/editorial/contract.ts'
 import type { Bindings, Direction, Packet, Release } from '../src/editorial/contract.ts'
 import { buildPacket, resolvePick } from '../src/editorial/packet.ts'
 import type { PacketKeys } from '../src/editorial/packet.ts'
 import type { History } from '../src/domain/model.ts'
-import { OpenAIBatch, estimate, finished, prices, proposedModel } from './editorial-backend.ts'
+import { ManualExport, OpenAIBatch, estimate, finished, parseAnswers, prices, proposedModel } from './editorial-backend.ts'
 import type { CurationBackend, CurationResult, RemoteBatch } from './editorial-backend.ts'
 import { output } from './files.ts'
+import { openPrivate } from './private.ts'
 
 export const sha256 = (text: string | Buffer) => createHash('sha256').update(text).digest('hex')
 export type Prepared = {
@@ -75,9 +72,35 @@ function current(root: string): Release | null {
   const path = join(root, 'current.json')
   if (!existsSync(path)) return null
   const { release_id, sha256: digest } = JSON.parse(readFileSync(path, 'utf8')) as { release_id: string; sha256: string }
-  const bytes = readFileSync(join(root, 'releases', release_id + '.json'))
+  const { release, bytes } = retained(root, release_id)
   if (sha256(bytes) !== digest) throw Error('The published release was modified')
-  return JSON.parse(bytes.toString()) as Release
+  return release
+}
+/** A release names itself by its own content, so an altered file no longer matches its name. */
+function retained(root: string, id: string) {
+  if (!/^[0-9a-f]{16}$/.test(id)) throw Error('Unknown release')
+  const bytes = readFileSync(join(root, 'releases', id + '.json'))
+  const { release_id, ...body } = JSON.parse(bytes.toString()) as Release
+  if (release_id !== id || releaseId(body) !== id) throw Error('This release was modified')
+  return { release: { ...body, release_id } as Release, bytes }
+}
+const releaseId = (body: Omit<Release, 'release_id'>) => sha256(JSON.stringify(body)).slice(0, 16)
+const point = (root: string, id: string, bytes: string | Buffer) => write(join(root, 'current.json'), JSON.stringify({ release_id: id, sha256: sha256(bytes) }))
+
+/** Every kept release, newest first. Older ones may describe an earlier history and stay hidden in the app. */
+export function listReleases(root: string) {
+  const folder = join(root, 'releases'), now = current(root)?.release_id
+  return (existsSync(folder) ? readdirSync(folder) : []).filter(f => /^[0-9a-f]{16}\.json$/.test(f)).map(f => {
+    const { release } = retained(root, f.slice(0, 16))
+    return { release: release.release_id, generated: release.generated_at_utc, model: release.bindings.model, prompt: release.bindings.prompt_version,
+      directions: release.directions.length, picks: release.directions.reduce((n, d) => n + d.picks.length, 0), current: release.release_id === now }
+  }).sort((a, b) => a.generated < b.generated ? 1 : -1)
+}
+/** Point back at a kept release. The release being replaced stays on disk. */
+export function rollback(root: string, id: string) {
+  const { release, bytes } = retained(root, id)
+  point(root, id, bytes)
+  return release
 }
 
 /** A dry run. Writes the exact request file and sends nothing. */
@@ -153,6 +176,25 @@ export async function retrieveJob(root: string, id: string, backend: CurationBac
   return job
 }
 
+/** Take answers from a person, a local model or another service. They pass the same checks as any other. */
+export function importAnswers(root: string, id: string, text: string) {
+  const job = loadJob(root, id), attempt = job.attempts.at(-1)
+  if (job.bindings.backend !== 'manual') throw Error('Only manual jobs accept imported answers')
+  if (!attempt || attempt.saved) throw Error('Nothing is waiting for answers')
+  const expected = new Set(attempt.ids), results = new Map<string, CurationResult>()
+  for (const result of parseAnswers(text)) {
+    if (!expected.has(result.id)) throw Error('An answer names an unknown direction')
+    if (results.has(result.id)) throw Error('Two answers name the same direction')
+    results.set(result.id, result)
+  }
+  if (!results.size) throw Error('No answers found')
+  for (const direction of attempt.ids) job.results[direction] = results.get(direction) ?? { id: direction, error: 'missing_result' }
+  attempt.saved = true
+  attempt.remote = { state: 'imported' }
+  saveJob(root, job)
+  return job
+}
+
 const cell = (text: string) => text.replace(/\|/g, '/').replace(/\s+/g, ' ')
 /** Check each answer against its packet. Problems drop a pick or a direction, never the whole job. */
 export function assemble(job: Job, now = new Date().toISOString()) {
@@ -194,7 +236,7 @@ export function assemble(job: Job, now = new Date().toISOString()) {
   totals.curated = directions.filter(d => d.status === 'curated').length
   totals.abstained = directions.filter(d => d.status === 'abstained').length
   const body: Omit<Release, 'release_id'> = { release_version: releaseVersion, generated_at_utc: now, bindings: job.bindings, directions }
-  const release: Release = { ...body, release_id: sha256(JSON.stringify(body)).slice(0, 16) }
+  const release: Release = { ...body, release_id: releaseId(body) }
   return { release, review: review.join('\n'), totals }
 }
 
@@ -205,7 +247,7 @@ export function publishJob(root: string, id: string) {
   if (!release.directions.length) throw Error('No direction passed the checks. The previous release stays in place')
   const text = JSON.stringify(release)
   write(join(root, 'releases', release.release_id + '.json'), text)
-  write(join(root, 'current.json'), JSON.stringify({ release_id: release.release_id, sha256: sha256(text) }))
+  point(root, release.release_id, text)
   return { release, totals }
 }
 
@@ -224,15 +266,6 @@ export function demoRelease(answers: Record<string, unknown>) {
   return { job, ...assemble(job, '2026-01-01T00:00:00.000Z') }
 }
 
-function openPrivate() {
-  if (realpathSync(output) !== output) throw Error('Unsafe private directory')
-  const bytes = execFileSync(process.env.LISTENOME_PYTHON || 'python', ['-m', 'catalog.compare'],
-    { maxBuffer: maxOverlayBytes, stdio: ['ignore', 'pipe', 'ignore'] })
-  const source = readFileSync(join(output, 'history.listenome.gz')), digest = sha256(source)
-  const history = restore(JSON.parse(gunzipSync(source).toString()))
-  return { history, digest, overlay: decodeOverlay(history, JSON.parse(gunzipSync(bytes).toString()), digest) }
-}
-
 /** Counts and costs only. */
 function report(root: string, job: Job) {
   const attempt = job.attempts.at(-1)
@@ -244,13 +277,15 @@ function report(root: string, job: Job) {
 }
 
 if (import.meta.main) {
-  const { positionals: [command = 'prepare', id = ''], values } = parseArgs({ allowPositionals: true,
-    options: { model: { type: 'string', default: proposedModel }, approve: { type: 'string', default: '' } } })
+  const { positionals, values } = parseArgs({ allowPositionals: true,
+    options: { model: { type: 'string', default: proposedModel }, approve: { type: 'string', default: '' }, backend: { type: 'string', default: 'openai-batch' } } })
+  const [command = 'prepare', id = ''] = positionals
   const root = join(output, 'recommendations')
-  const backend = new OpenAIBatch(process.env.OPENAI_API_KEY)
+  const kind = id && command !== 'rollback' ? loadJob(root, id).bindings.backend : values.backend
+  if (kind !== 'manual' && kind !== 'openai-batch') throw Error('Use the manual or openai-batch backend')
+  const backend = kind === 'manual' ? new ManualExport() : new OpenAIBatch(process.env.OPENAI_API_KEY)
   const print = (value: unknown) => console.log(JSON.stringify(value, null, 1))
   if (command === 'prepare') {
-    if (!prices[values.model]) throw Error('No price recorded for this model')
     const { history, overlay, digest } = openPrivate()
     print(report(root, prepareJob(root, prepareDirections(history, overlay, digest), bindingsFor(overlay, digest, backend.name, values.model), backend)))
   } else if (command === 'retry') print(report(root, retryJob(root, id, backend)))
@@ -259,11 +294,17 @@ if (import.meta.main) {
   else if (command === 'retrieve') {
     const results = Object.values((await retrieveJob(root, id, backend)).results)
     print({ answers: results.filter(r => r.value !== undefined).length, failures: results.filter(r => r.error).length })
+  } else if (command === 'import') {
+    const [, , file] = positionals
+    if (!file) throw Error('Name the answer file')
+    print({ answers: Object.values(importAnswers(root, id, readFileSync(file, 'utf8')).results).filter(r => r.value !== undefined).length })
   } else if (command === 'publish') print(publishJob(root, id).totals)
+  else if (command === 'releases') print(listReleases(root))
+  else if (command === 'rollback') print({ current: rollback(root, id).release_id })
   else if (command === 'demo') {
     const answers = JSON.parse(readFileSync('tests/fixtures/demo-curation.json', 'utf8')) as Record<string, unknown>
     const { release, totals } = demoRelease(answers)
     writeFileSync('src/data/demo-editorial.json', JSON.stringify(release, null, 1) + '\n')
     print(totals)
-  } else throw Error('Use prepare, submit, status, retrieve, retry, publish or demo')
+  } else throw Error('Use prepare, submit, status, retrieve, import, retry, publish, releases, rollback or demo')
 }

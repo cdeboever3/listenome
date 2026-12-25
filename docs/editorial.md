@@ -12,23 +12,45 @@ Compare can show a collection written in advance by a curator model. The curator
 4. **Retry.** `… retry <job>` puts failed, expired and missing directions in a new file with its own digest and approval.
 5. **Publish.** `… publish <job>` checks every answer, writes `review.md` and an immutable release, then moves `current.json`. If nothing passes, the previous release stays.
 
+**Other curators.** `… prepare --backend manual --model <label>` writes the same packets, instructions and schema for a person, a local model or any other service. Listenome never sends that file. Bring back one answer per line as `{"id": …, "value": …}` with `… import <job> <file>`. The answers pass the same checks. Taking the file to an outside service needs the same approval as sending it.
+
+**Going back.** `… releases` lists every kept release. `… rollback <release>` makes an earlier one current after confirming that its contents still match its name. A release made for an older history or older rules stays hidden in the app.
+
 If a crash falls between a service accepting a batch and our saving its reference, submitting again could start a second batch. Look at the service's batch list first in that case.
 
 `node scripts/editorial.ts demo` rebuilds the fictional collection from [handwritten answers](../tests/fixtures/demo-curation.json) through the same packet, checks and release code.
 
 ## What a packet contains
 
-A direction holds 13–32 candidates in the current libraries. Weak candidates stay in so that the curator has something to reject.
+Weak candidates stay in, so that the curator has something to reject.
 
 | Included | Never included |
 | --- | --- |
 | Artist, song and album names | Listener names, accounts and local IDs |
-| Up to five reasons per candidate, with short IDs and a strong, moderate or weak level | Plays, shares, ranks and scores |
+| Up to six reasons per candidate, with short IDs and a strong, moderate or weak level | Plays, shares, ranks and raw scores |
 | Familiar artists marked core, regular or occasional | Dates, times and individual listens |
 | MusicBrainz tags, origin and first active year | Catalog identifiers |
-| Up to four starting points | Listening levels for anyone outside the pair |
+| Up to four starting points, each with what we know about it | Listening levels for anyone outside the pair |
 
-Artists appear alphabetically so the order does not reveal our ranking. Each reason is marked as a public reference, listening evidence or an inference.
+Every reason names its basis.
+
+| Basis | Example of what it supports |
+| --- | --- |
+| `reference` | A shared member or producer, as MusicBrainz documents it |
+| `co-listening` | The public plays both artists in the same sessions, with a rough closeness such as “among the other's ten closest” |
+| `tags` | Contributors gave both artists the same specific tags |
+| `listening` | The recipient knows some songs and the friend knows more |
+
+Every starting point says what the friend's history shows.
+
+| Support | Meaning |
+| --- | --- |
+| `friend_plays_song` | The friend plays this song |
+| `friend_export_names_album` | The friend's export names this album |
+| `album_contains_songs_friend_plays` | The friend plays songs found on it. The release they used is unknown. |
+| `our_suggestion` | Nothing shows that the friend has played it |
+
+Artists appear alphabetically so the order does not reveal our ranking.
 
 **A packet is still personal.** The artists and levels describe two people's taste. One request file also lets the service see that several directions share a recipient. Song examples come from music someone in the group has played. Removing names does not make a taste profile anonymous.
 
@@ -40,8 +62,10 @@ A schema guarantees shape, not truth. Local checks hold back a pick when it
 
 - cites a candidate, reason, artist or starting point outside its packet
 - calls something a musical connection without a documented relationship, or rests only on weak evidence
-- includes a name or number that the packet lacks
-- says someone has never heard an artist
+- includes a name, number or decade that the packet lacks
+- says the friend plays an album when the packet shows only its songs, or nothing
+- says the listener plays an artist missing from their history, or has never heard one
+- asserts influence, mentorship, touring, sales or awards, none of which the packet documents
 - uses stock phrases, links or markup, or runs too long.
 
 The checks cannot judge a description of sound. They also miss a false claim made only from known names. That is why sound is labelled as interpretation and `review.md` exists. The name check is strict and can hold back a harmless word such as a nationality.
@@ -52,7 +76,7 @@ Both start from the same candidates. `review.md` lists the automatic picks, mark
 
 The fictional example shows both sides.
 
-- **Better.** The curator drops Lower Concourse and Paper Lighthouse, which rest on one session player and one shared genre. The automatic shelf includes Paper Lighthouse.
+- **Better.** The curator rejects Lower Concourse, whose only link is one session player, and turns a producer credit into a detour with a clear way in. The automatic shelf shows Lower Concourse as a friend's essential.
 - **Overconfident.** “Brian Eno produced it” and “It sold 40,000 copies” read well. The tests confirm that both are held back.
 
 These answers were written by hand. They show the format and the checks, not a model's quality.
@@ -78,4 +102,13 @@ The first backend uses the [OpenAI Batch API](https://developers.openai.com/api/
 
 This covers 30 requests in a 1.49 MB file, about 424,000 input tokens and 270,000 output tokens. Input is estimated from characters. Output assumes 9,000 tokens per direction including hidden reasoning, which we have not measured. The limit is 16,000. A retry costs extra for the directions it repeats.
 
-OpenAI [states](https://developers.openai.com/api/docs/guides/your-data) that API data is not used for training by default. Abuse-monitoring logs can last 30 days, and batch files remain until deleted. We delete the input and output files after saving the answers. Batch does not qualify for zero data retention.
+Anthropic's [batch prices](https://platform.claude.com/docs/en/about-claude/pricing), read the same day, are recorded beside OpenAI's for comparison. A backend for it is not built, because its official SDK would be a new dependency. The manual path works with any service meanwhile.
+
+| | OpenAI Batch | Anthropic Message Batches |
+| --- | --- | --- |
+| Discount and window | Half price, 24 hours | Half price, 24 hours, often under one |
+| Training | [Not used by default](https://developers.openai.com/api/docs/guides/your-data) | Check the terms for the account before use |
+| Retention | Files until deleted, abuse logs up to 30 days | [Up to 29 days](https://platform.claude.com/docs/en/build-with-claude/batch-processing), or until deleted after processing |
+| Zero data retention | Not eligible | Not eligible |
+
+We delete the remote input and output files after saving the answers.

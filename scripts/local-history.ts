@@ -2,14 +2,15 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, readFile, realpath } from 'node:fs/promises'
-import type { ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { Plugin } from 'vite'
 import {
   artworkImageName, localCompareRoute, localEditorialRoute, maxEditorialBytes, maxOverlayBytes, localArtworkRoute, localHistoryRoute, loopbackHosts,
-  maxArtworkImageBytes, maxArtworkManifestBytes, maxCompressedSnapshotBytes,
+  maxArtworkImageBytes, maxArtworkManifestBytes, maxCompressedSnapshotBytes, localSavedRoute,
 } from '../src/data/local-history.ts'
+import { changeSaved, readChange, readSaved } from './saved-picks.ts'
 
 const isLoopbackAddress = (address?: string) => address === '127.0.0.1' || address === '::1'
 
@@ -60,6 +61,15 @@ async function sendEditorial(root: string, response: ServerResponse) {
   }
 }
 
+async function sendSaved(path: string, request: IncomingMessage, response: ServerResponse) {
+  try {
+    const picks = request.method === 'POST' ? await changeSaved(path, await readChange(request)) : await readSaved(path)
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(picks))
+  } catch {
+    if (!response.headersSent) response.writeHead(422).end()
+  }
+}
+
 export function localHistoryPlugin(snapshotPath?: string): Plugin {
   return {
     name: 'listenome-local-history',
@@ -74,7 +84,9 @@ export function localHistoryPlugin(snapshotPath?: string): Plugin {
           : null
         const compare = url === localCompareRoute
         const editorial = url === localEditorialRoute
-        if (!compare && !editorial && url !== localHistoryRoute && !manifest && !image) {
+        const saved = url === localSavedRoute
+        const change = saved && request.method === 'POST'
+        if (!compare && !editorial && !saved && url !== localHistoryRoute && !manifest && !image) {
           next()
           return
         }
@@ -92,7 +104,9 @@ export function localHistoryPlugin(snapshotPath?: string): Plugin {
           !isLoopbackAddress(address.address) ||
           !isLoopbackAddress(request.socket.remoteAddress) ||
           !loopbackHosts.some((host) => request.headers.host === `${host}:${address.port}`) ||
-          request.method !== 'GET' ||
+          (request.method !== 'GET' && !change) ||
+          // Only this page may change the list. Browsers always name the origin of a POST.
+          (change && (request.headers.origin !== 'http://' + request.headers.host || request.headers['content-type'] !== 'application/json')) ||
           request.headers['sec-fetch-site'] !== 'same-origin' ||
           request.headers['sec-fetch-mode'] !== (image ? 'no-cors' : 'same-origin') ||
           request.headers['sec-fetch-dest'] !== (image ? 'image' : 'empty')
@@ -108,6 +122,8 @@ export function localHistoryPlugin(snapshotPath?: string): Plugin {
             if (error) return response.writeHead(204).end()
             response.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Length': bytes.length }).end(bytes)
           })
+        } else if (saved) {
+          void sendSaved(resolve(dirname(path), 'saved-recommendations.json'), request, response)
         } else if (editorial) {
           void sendEditorial(resolve(dirname(path), 'recommendations'), response)
         } else if (manifest) {

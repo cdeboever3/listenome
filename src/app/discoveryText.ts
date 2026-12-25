@@ -25,6 +25,7 @@ export function linkText(link: Link, name: Names): string {
     case 'together': return from + ' and ' + to + ' share credit on ' + (other ?? 'a recording') +
       (link.songs[0] > 1 ? ' and other songs.' : '.')
     case 'produced': return who + ' has producer credits with ' + to + (song ? ', including ' + song : '') + '.'
+    case 'covered': return to + ' recorded ' + (song ? song + ', written by ' : 'a song written by ') + who + '.'
     case 'wrote': return who + ' has a writing credit on ' + (song ? song + ', recorded by ' + to : 'a song recorded by ' + to) + '.'
     case 'played': return who + ' appears on ' + (song ? song + ' by ' + to : 'a recording by ' + to) + roles + '.'
     case 'remixed': return who + ' remixed ' + (song ? song + ' by ' : '') + to + '.'
@@ -38,17 +39,21 @@ export function evidenceText(e: Evidence, c: Candidate, name: Names, me: string,
   if (e.kind === 'link') return linkText(e.link, name)
   if (e.kind === 'similarity') return 'ListenBrainz listeners often play ' + c.artist.name + ' and ' + e.anchor.name + ' in the same session.'
   if (e.kind === 'style') return 'MusicBrainz contributors tag both ' + c.artist.name + ' and ' + e.anchor.name + ' as ' + list(e.tags) + '.'
-  if (e.kind === 'genre') return me + ' and ' + friend + ' both return to other artists tagged ' + e.genre + '.'
   return me + ' has played ' + songs(e.songs[0]) + ' by ' + c.artist.name + '. ' + friend + ' has played ' + e.songs[1] + '.'
 }
 
 export function headline(c: Candidate, name: Names, friend: string): string {
   const e = c.category === 'essential' ? undefined : c.evidence[0]
   if (!e) return 'One of ' + friend + '’s essentials'
-  if (e.kind === 'similarity') return 'Often played alongside ' + e.anchor.name
+  if (e.kind === 'similarity') {
+    const [x, y] = neighbors(c)
+    return y ? 'Between ' + x.name + ' and ' + y.name : 'A neighbor of ' + x.name
+  }
   if (e.kind === 'style') return e.tags[0][0].toUpperCase() + e.tags[0].slice(1) + ', like ' + e.anchor.name
-  if (e.kind === 'genre') return 'More ' + e.genre + ' to explore'
-  if (e.kind === 'depth') return 'There’s more ' + c.artist.name + ' to hear'
+  if (e.kind === 'depth') {
+    const album = c.albums.find(x => !x.known && x.songs > 1)
+    return album ? 'Past the ' + c.artist.name + ' you know, toward ' + album.fact.title : 'There’s more ' + c.artist.name + ' to hear'
+  }
   const { link } = e, anchor = name(e.anchor.key)
   const theirs = link.from === c.key
   switch (link.kind) {
@@ -57,6 +62,7 @@ export function headline(c: Candidate, name: Names, friend: string): string {
     case 'shared-member': return link.via + ' connects this to ' + anchor
     case 'together': return 'On record with ' + anchor
     case 'produced': return theirs ? 'The producer’s chair behind ' + anchor : 'Produced with ' + (link.via ?? anchor)
+    case 'covered': return theirs ? 'The songwriter behind an ' + anchor + ' recording' : 'Singing a song by ' + anchor
     case 'wrote': return 'Songwriting shared with ' + anchor
     case 'played': return 'In the studio with ' + anchor
     case 'remixed': return 'A remix away from ' + anchor
@@ -65,17 +71,25 @@ export function headline(c: Candidate, name: Names, friend: string): string {
   }
 }
 
+/** Familiar artists that sit closest to the candidate in public listening. */
+const neighbors = (c: Candidate) => c.evidence.flatMap(e => e.kind === 'similarity' && e.strength >= .15 ? [e.anchor] : []).slice(0, 3)
+
 export function reasons(c: Candidate, name: Names, me: string, friend: string): string[] {
   if (c.category === 'essential') return [
     c.artist.name + (c.rank === 1 ? ' is ' + friend + '’s most-played artist.' : ' ranks number ' + c.rank + ' among ' + friend + '’s most-played artists.'),
     'We found no strong musical link to ' + me + '’s library. This one is here because ' + friend + ' plays it so often.',
   ]
-  const lines = [evidenceText(c.evidence[0], c, name, me, friend)]
-  // Add a second reason only when it brings a different kind of evidence or another familiar artist.
-  const first = c.evidence[0]
-  const next = c.evidence.slice(1).find(e => e.strength >= .15 && (e.kind !== first.kind ||
-    ('anchor' in e && 'anchor' in first && e.anchor.key !== first.anchor.key)))
-  if (next) lines.push(evidenceText(next, c, name, me, friend))
+  const first = c.evidence[0], near = neighbors(c)
+  const nearby = near.length > 1 ? 'ListenBrainz listeners often play ' + c.artist.name + ' in the same sessions as ' + list(near.map(x => x.name)) + '.' : null
+  const lines = [first.kind === 'similarity' && nearby ? nearby : evidenceText(first, c, name, me, friend)]
+  // Add a second reason only when it brings a different kind of evidence.
+  const next = c.evidence.find(e => e.strength >= .15 && e.kind !== first.kind)
+  if (next) lines.push(next.kind === 'similarity' && nearby ? nearby : evidenceText(next, c, name, me, friend))
+  if (c.category === 'outside') lines.push('It sits outside the styles ' + me + ' plays most.')
+  if (c.category === 'deeper') {
+    const fresh = c.albums.filter(x => !x.known && x.songs > 1).slice(0, 2)
+    if (fresh.length) lines.push(friend + ' plays several songs from ' + list(fresh.map(x => x.fact.title)) + ', where ' + me + ' has none on record.')
+  }
   return lines
 }
 

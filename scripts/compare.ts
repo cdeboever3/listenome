@@ -1,32 +1,21 @@
 // Local-only audit. Never log the histories, mapped keys, labels or rankings.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
-import { gunzipSync } from 'node:zlib'
-import { output } from './files.ts'
+import { holdout } from './holdout.ts'
 import { save } from './save.ts'
+import { openPrivate } from './private.ts'
+import { names, strategies } from './strategies.ts'
+import type { Choice, Strategy } from './strategies.ts'
 import { initialQuery } from '../src/app/query.ts'
-import { restore } from '../src/data/snapshot.ts'
-import { decodeOverlay } from '../src/data/harmonization.ts'
 import { collection, computePairwiseCoverageContext, levels } from '../src/analytics/compare.ts'
 import type { Side } from '../src/analytics/compare.ts'
-import { candidates, discover, engineVersion, evidenceId, shortlist } from '../src/analytics/discovery.ts'
+import { candidates, engineVersion, evidenceId, shortlist } from '../src/analytics/discovery.ts'
 import type { Candidate } from '../src/analytics/discovery.ts'
-import { discover as genreBaseline } from './genre-baseline.ts'
+import type { Overlay } from '../src/data/harmonization.ts'
 import { albumsWithSharedSongs } from '../src/analytics/compare.ts'
 import { fold } from '../src/domain/names.ts'
-import { compareIds } from '../src/analytics/events.ts'
 
-if (realpathSync(output) !== output) throw Error('Unsafe private directory')
 const start = performance.now()
-const bytes = execFileSync(process.env.LISTENOME_PYTHON || 'python', ['-m', 'catalog.compare'],
-  { maxBuffer: 48 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] })
-const projected = performance.now()
-const source = readFileSync(join(output, 'history.listenome.gz'))
-const history = restore(JSON.parse(gunzipSync(source).toString()))
-const overlay = decodeOverlay(history, JSON.parse(gunzipSync(bytes).toString()), createHash('sha256').update(source).digest('hex'))
+const { history, overlay, bytes } = openPrivate()
 const decoded = performance.now()
 const listeners = history.listeners.map(listener => {
   const query = initialQuery(history, listener)
@@ -54,45 +43,51 @@ const listeners = history.listeners.map(listener => {
     unmatchedNames: unmatchedNames.size, excludedArtists: excludedArtists.size, genres: items.genre.size, elapsed } }
 })
 const analyzed = performance.now()
-const reach = overlay.context?.tagReach
-const broad = (tag?: string) => !!tag && (reach?.get(tag) ?? 1) > .015
 function describe(c: Candidate) {
   return { category: c.category, name: c.artist.name, key: c.key, score: c.score, rank: c.rank, novelty: c.novelty,
     plays: [c.here?.plays ?? 0, c.artist.plays], shares: [c.here?.share ?? 0, c.artist.share],
     evidence: c.evidence.map(e => ({ id: evidenceId(e), strength: e.strength, ...('anchor' in e && { anchor: e.anchor.name,
-      anchorPlays: e.anchor.plays }), ...(e.kind === 'link' && { link: e.link }), ...(e.kind === 'style' && { tags: e.tags }),
-      ...(e.kind === 'genre' && { shares: e.shares }), ...(e.kind === 'depth' && { songs: e.songs }) })),
+      anchorPlays: e.anchor.plays }), ...(e.kind === 'link' && { link: e.link, slight: e.slight }), ...(e.kind === 'style' && { tags: e.tags }),
+      ...(e.kind === 'similarity' && { rank: e.neighbor.rank, raw: e.neighbor.score, mutual: e.neighbor.mutual }), ...(e.kind === 'depth' && { songs: e.songs }) })),
     songs: c.songs.map(s => [s.name, s.key, s.plays]), tags: c.artist.labels,
-    albums: c.albums.map(x => ({ title: x.fact.title, credit: x.fact.credit, year: x.fact.year, songs: x.songs, observed: !!x.observed })) }
+    albums: c.albums.map(x => ({ title: x.fact.title, credit: x.fact.credit, year: x.fact.year, songs: x.songs, known: x.known, observed: !!x.observed })) }
 }
-// The same listener pair through each source of evidence. ListenBrainz contributes only when a cache is published.
-const strategies = { links: { similarity: false, tags: false }, similarity: { links: false, tags: false },
-  tags: { links: false, similarity: false }, hybrid: {} }
-type Strategy = keyof typeof strategies
+function check(a: Side, b: Side, c: Candidate) {
+  assert.ok(!a.unmatchedNames.has(fold(c.artist.name)) && !a.excludedArtists.has(c.key))
+  assert.ok(b.items.artist.has(c.key) && c.artist.plays >= 8)
+  for (const song of c.songs) assert.ok(!a.items.recording.has(song.key) && !c.here?.titles?.has(fold(song.name)) && c.artist.families.has(song.key))
+  for (const e of c.evidence) if ('anchor' in e) assert.ok(a.items.artist.get(e.anchor.key)!.plays >= 5 && e.anchor.key !== c.key)
+  assert.ok(!c.albums.some(x => x.fact.seasonal))
+}
+const place = (c: Choice) => overlay.similarity?.audience.get(c.key) ?? Infinity
+/** Shared leading tags between picks on one shelf. Lower means more variety. */
+function redundancy(picks: Choice[]) {
+  let pairs = 0, same = 0
+  picks.forEach((x, i) => picks.slice(i + 1).forEach(y => {
+    pairs++
+    const union = new Set([...x.artist.labels, ...y.artist.labels]).size
+    same += union ? x.artist.labels.filter(t => y.artist.labels.includes(t)).length / union : 0
+  }))
+  return pairs ? same / pairs : 0
+}
 function direction(a: Side, b: Side) {
-  const popular = [...b.items.artist.values()].sort((x,y) => y.plays - x.plays || compareIds(x.key,y.key))
-  const old = genreBaseline(a, b)
-  const runs = Object.fromEntries(Object.entries(strategies).map(([name, use]) =>
-    [name, discover(a, b, overlay, use)])) as Record<Strategy, Candidate[]>
+  const runs = Object.fromEntries(names.map(name => [name, strategies[name](a, b, overlay)])) as Record<Strategy, Choice[]>
   for (const picks of Object.values(runs)) {
     assert.equal(new Set(picks.map(x => x.key)).size, picks.length)
-    for (const c of picks) {
-      assert.ok(!a.unmatchedNames.has(fold(c.artist.name)) && !a.excludedArtists.has(c.key))
-      assert.ok(b.items.artist.has(c.key) && c.artist.plays >= 8)
-      for (const song of c.songs) assert.ok(!a.items.recording.has(song.key) && !c.here?.titles?.has(fold(song.name)) && c.artist.families.has(song.key))
-      for (const e of c.evidence) {
-        if ('anchor' in e) assert.ok(a.items.artist.get(e.anchor.key)!.plays >= 5 && e.anchor.key !== c.key)
-        if (e.kind === 'genre') assert.ok(!broad(e.genre))
-      }
-    }
+    for (const c of picks) if (c.candidate) check(a, b, c.candidate)
   }
-  const pool = shortlist(a, b, overlay)
+  const pool = shortlist(a, b, overlay), all = candidates(a, b, overlay)
+  // Remove every other similarity pair, then all context, to see how much a shelf leans on complete metadata.
+  const half = overlay.similarity && { ...overlay, similarity: { ...overlay.similarity, near: new Map([...overlay.similarity.near].map(([key, list]) =>
+    [key, new Map([...list].filter(([other]) => parseInt((key < other ? key + other : other + key).replaceAll('-', '').slice(-6), 16) % 2))])) } }
+  const kept = (other: Overlay) => { const set = new Set(strategies.Hybrid(a, b, other).map(x => x.key)); return runs.Hybrid.filter(x => set.has(x.key)).length }
   return {
-    pool: pool.length, candidates: candidates(a, b, overlay).length,
-    baseline: old.map(x => ({ kind: x.kind, name: x.artist.name, key: x.artist.key, genre: x.genre, broad: broad(x.genre),
-      anchor: x.anchor?.name, rank: popular.indexOf(x.artist) + 1, start: x.recording?.name })),
-    ...Object.fromEntries(Object.entries(runs).map(([name, picks]) => [name, picks.map(describe)])) as
-      Record<Strategy, ReturnType<typeof describe>[]>,
+    pool: pool.length, candidates: all.length, stable: { halfSimilarity: half ? kept(half) : null, noTags: runs['Hybrid without tags'].filter(x => runs.Hybrid.some(y => y.key === x.key)).length },
+    runs: Object.fromEntries(names.map(name => [name, runs[name].map(x => ({ key: x.key, name: x.artist.name, weak: x.weak, start: x.start,
+      place: overlay.similarity?.audience.get(x.key) ?? null, share: x.artist.plays / b.plays, heard: a.items.artist.get(x.key)?.plays ?? 0,
+      ...(x.candidate && describe(x.candidate)) }))])),
+    redundancy: Object.fromEntries(names.map(name => [name, redundancy(runs[name])])),
+    famous: Object.fromEntries(names.map(name => [name, runs[name].filter(x => place(x) <= 200).length])),
     shortlist: pool.map(describe),
   }
 }
@@ -107,24 +102,31 @@ const pairs = listeners.flatMap((x,i) => listeners.slice(i+1).map((y,j) => {
     forward: direction(x.side,y.side), reverse: direction(y.side,x.side),
   }
 }))
-const timings = { projectionMs: projected-start, decodeMs: decoded-projected,
-  collectionsMs: analyzed-decoded, pairsMs: performance.now()-analyzed, heapMiB: process.memoryUsage().heapUsed/2**20 }
-save('m5-evaluation.json', JSON.stringify({ provenance: overlay.provenance, engineVersion, similarity: overlay.similarity?.version ?? null,
-  timings, listeners: listeners.map(x => x.stats), pairs }, null, 2))
+const timings = { openMs: decoded-start, collectionsMs: analyzed-decoded, pairsMs: performance.now()-analyzed, heapMiB: process.memoryUsage().heapUsed/2**20 }
+const later = holdout(history, overlay)
+save('m51-evaluation.json', JSON.stringify({ provenance: overlay.provenance, engineVersion, similarity: overlay.similarity?.version ?? null,
+  timings, listeners: listeners.map(x => x.stats), holdout: later, pairs }, null, 2))
 const directions = pairs.flatMap(p => [p.forward,p.reverse])
 const range = (rows: number[]) => [Math.min(...rows), [...rows].sort((x,y) => x-y)[rows.length >> 1], Math.max(...rows)]
-const summary = (rows: { key: string; rank: number }[][]) => ({ picks: rows.flat().length, perDirection: range(rows.map(x => x.length)),
-  empty: rows.filter(x => !x.length).length, distinctArtists: new Set(rows.flat().map(x => x.key)).size,
-  outsideTopTen: rows.flat().filter(x => x.rank > 10).length })
-console.log(JSON.stringify({ engineVersion, context: !!overlay.context, similarity: overlay.similarity?.version ?? 'not acquired', timings, bytes: bytes.length,
+const mean = (rows: number[]) => Math.round(rows.reduce((n, x) => n + x, 0) / rows.length * 1000) / 1000
+const kinds = ['link', 'similarity', 'style', 'depth'] as const
+const summary = (name: Strategy) => {
+  const shelves = directions.map(d => d.runs[name]), picks = shelves.flat()
+  const reasoned = picks.filter(x => 'evidence' in x && x.evidence) as ReturnType<typeof describe>[]
+  return { picks: picks.length, perDirection: range(shelves.map(x => x.length)), distinctArtists: new Set(picks.map(x => x.key)).size,
+    weakOnly: picks.filter(x => x.weak).length, widelyKnown: directions.reduce((n, d) => n + d.famous[name], 0),
+    audienceMedian: range(picks.map(x => x.place ?? 1e6))[1], redundancy: mean(directions.map(d => d.redundancy[name])),
+    friendShareMedian: Math.round(range(picks.map(x => x.share))[1] * 1e5) / 1e5, someRecipientPlays: picks.filter(x => x.heard).length, withStart: picks.filter(x => x.start).length,
+    ...(reasoned.length && { categories: Object.fromEntries(['connection','similar','deeper','outside','essential'].map(c => [c, reasoned.filter(x => x.category === c).length])),
+      supportedBy: Object.fromEntries(kinds.map(k => [k, reasoned.filter(x => x.evidence.some(e => e.id.startsWith(k) && e.strength >= .15)).length])),
+      severalKinds: reasoned.filter(x => new Set(x.evidence.filter(e => e.strength >= .15).map(e => e.id.split(':')[0])).size > 1).length }) }
+}
+console.log(JSON.stringify({ engineVersion, context: !!overlay.context, similarity: overlay.similarity?.version ?? 'not acquired', timings, bytes,
   plays: listeners.reduce((n,x) => n + x.side.plays, 0),
   overlap: levels.map(l => [l, range(pairs.map(p => p.coverage[l]))]),
   inferredAlbums: { perPair: range(pairs.map(p => p.albums.inferred)), withSeveralSongs: range(pairs.map(p => p.albums.several)),
     sharedSongsPlaced: pairs.reduce((n,p) => n + p.albums.songs, 0) / pairs.reduce((n,p) => n + p.coverage.recording, 0) },
-  baseline: { ...summary(directions.map(d => d.baseline)), restingOnBroadTag: directions.flatMap(d => d.baseline).filter(x => x.broad).length,
-    withTag: directions.flatMap(d => d.baseline).filter(x => x.genre).length },
-  strategies: Object.fromEntries((Object.keys(strategies) as Strategy[]).map(k => [k, { ...summary(directions.map(d => d[k])),
-    categories: Object.fromEntries(['connection','similar','deeper','genre','essential'].map(c => [c, directions.flatMap(d => d[k]).filter(x => x.category === c).length])),
-    alsoInBaseline: directions.reduce((n, d) => n + d[k].filter(x => d.baseline.some(y => y.key === x.key)).length, 0),
-    withSong: directions.flatMap(d => d[k]).filter(x => x.songs.length).length, withAlbum: directions.flatMap(d => d[k]).filter(x => x.albums.length).length }])),
+  strategies: Object.fromEntries(names.map(name => [name, summary(name)])),
+  hybridKept: { halfSimilarity: directions.reduce((n, d) => n + (d.stable.halfSimilarity ?? 0), 0), noTags: directions.reduce((n, d) => n + d.stable.noTags, 0) },
+  holdout: later,
   shortlist: range(directions.map(d => d.pool)), candidates: range(directions.map(d => d.candidates)) }, null, 1))

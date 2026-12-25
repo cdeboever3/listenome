@@ -1,30 +1,38 @@
 import { Bookmark } from 'lucide-react'
-import { useContext, useMemo, useState } from 'react'
+import { useContext, useMemo, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { Interest, Side } from '../analytics/compare.ts'
-import { candidates, discover, evidenceId } from '../analytics/discovery.ts'
+import { candidates, discover, engineVersion, evidenceId } from '../analytics/discovery.ts'
 import type { AlbumStart, Candidate, Category } from '../analytics/discovery.ts'
 import { compareIds } from '../analytics/events.ts'
 import { evidenceText, headline, reasons, songTitle } from '../app/discoveryText.ts'
 import { count, percent } from '../app/format.ts'
 import type { CompareState } from '../app/explorer.ts'
 import type { Overlay } from '../data/harmonization.ts'
+import { SavedList, savedFile, savedId } from '../data/saved.ts'
+import type { SavedPick, SavedPlace } from '../data/saved.ts'
 import type { History } from '../domain/model.ts'
 import type { ReleasedPick } from '../editorial/contract.ts'
+import { supportFor } from '../editorial/packet.ts'
 import { ArtworkContext, Cover } from './Cover.tsx'
 import { useCovers } from './useCovers.ts'
 import type { CoverAlbum } from './Cover.tsx'
 import './discovery.css'
 
 export const categories: Record<Category, string> = {
-  connection: 'Musical connection', similar: 'Similar artist', deeper: 'Go deeper', genre: 'Shared genre', essential: 'A friend’s essential',
+  connection: 'Musical connection', similar: 'You might love', deeper: 'Go deeper', outside: 'Outside your usual rotation', essential: 'A friend’s essential',
 }
 type Card = { item: Candidate; note?: ReleasedPick }
-type Saved = { key: string; artist: string; start: string; from: string }
 type Profile = (side: Side, item: Interest, type: 'artist' | 'recording' | 'album', label: string, id: string) => ReactNode
 
-// Saved picks last until the page reloads. Private listening choices never enter browser storage.
-const shelves = new WeakMap<History, Map<string, Saved>>()
+// One list for each open history. Returning to this page keeps it without another read.
+const lists = new WeakMap<History, SavedList>()
+const places: Record<SavedPlace, string> = {
+  file: 'This list is saved in your private Listenome folder on this Mac.', browser: 'This list stays in this browser.',
+  page: 'This list lasts until the page reloads.',
+}
+const dates = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' })
+const level = (strength: number) => strength >= .4 ? 'strong' : strength >= .2 ? 'moderate' : 'slight'
 
 function Sleeve({ cover, title, artist }: { cover?: CoverAlbum; title: string; artist: string }) {
   if (cover) return <figure className="find-sleeve"><Cover album={cover} />
@@ -37,8 +45,8 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
   a: Side; b: Side; data: History; overlay: Overlay; left: string; right: string; state: CompareState
   change: (changes: Partial<CompareState>) => void; profile: Profile; privateData: boolean
 }) {
-  const [shelf] = useState(() => shelves.get(data) ?? shelves.set(data, new Map()).get(data)!)
-  const [, refresh] = useState(0)
+  const [list] = useState(() => lists.get(data) ?? lists.set(data, new SavedList(privateData, import.meta.env.DEV ? savedFile : undefined)).get(data)!)
+  const { picks: everyone, place, ready } = useSyncExternalStore(list.subscribe, list.get)
   const [showSaved, setShowSaved] = useState(false)
   const [status, setStatus] = useState('')
   const art = useContext(ArtworkContext)
@@ -67,45 +75,61 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
   }, [a, b, overlay, direction])
   const editorial = !!curated.length && !state.automatic
   const cards = editorial ? curated : automatic
-  const saved = [...shelf.values()]
+  const saved = everyone.filter(x => x.recipient === a.query.listenerId)
+  async function keep(pick: SavedPick, kept: boolean) {
+    const done = await list.change(kept ? { remove: pick.id } : { save: pick })
+    setStatus(done ? pick.artist.name + (kept ? ' removed from' : ' added to') + ' your list' : 'Your list couldn’t be updated')
+  }
 
   function view({ item, note }: Card, lead: boolean) {
     const album = note?.start.kind === 'album' ? item.albums.find(x => x.fact.group === note.start.key) ?? item.albums[0] : item.albums[0]
     const song = note?.start.kind === 'song' ? b.items.recording.get(note.start.key) ?? item.songs[0] : item.songs[0]
-    const id = item.key + ':' + b.query.listenerId
+    const id = savedId(a.query.listenerId, b.query.listenerId, item.key)
     const albumStart = album && <>{album.observed ? profile(b, album.observed, 'album', album.fact.title, 'album' + item.key) : <em>{album.fact.title}</em>}
-      {album.fact.year && ' (' + album.fact.year + ')'}</>
+      {album.fact.year && ' (' + album.fact.year + ')'}{!album.observed && !album.songs && <span className="find-hint"> our suggestion</span>}</>
     const songStart = song && <>the song {profile(b, song, 'recording', songTitle(song.name), 'song' + item.key)}</>
     const starts = (note?.start.kind === 'song' ? [songStart, albumStart] : [albumStart, songStart]).filter(Boolean)
     const start = note?.start.title ?? album?.fact.title ?? (song ? songTitle(song.name) : item.artist.name)
     const Title = lead ? 'h3' : 'h4'
     const anchors = note ? note.familiar.flatMap(key => a.items.artist.get(key) ?? [])
       : [...new Map(item.evidence.flatMap(e => 'anchor' in e && e.strength >= .15 ? [[e.anchor.key, e.anchor] as const] : [])).values()].slice(0, 3)
-    const kept = shelf.has(id)
+    const kept = saved.some(x => x.id === id)
+    const title = note?.headline ?? headline(item, nameOf, right)
+    const body = note?.description ?? reasons(item, nameOf, left, right).join(' ')
+    const pick = (): SavedPick => ({
+      id, saved_at_utc: new Date().toISOString(), recipient: a.query.listenerId, friend: b.query.listenerId, friend_name: right,
+      artist: { key: item.key, name: item.artist.name },
+      start: note ? note.start : album ? { kind: 'album', key: album.fact.group, title: album.fact.title, support: supportFor(album) }
+        : song ? { kind: 'song', key: song.key, title: songTitle(song.name), support: 'friend_plays_song' } : null,
+      category: note?.category ?? item.category, headline: title, note: body,
+      source: { kind: note ? 'curated' : 'automatic', release_id: note ? overlay.editorial!.release_id : null,
+        model: note ? overlay.editorial!.bindings.model : null, prompt_version: note ? overlay.editorial!.bindings.prompt_version : null,
+        engine_version: engineVersion, generation_id: overlay.provenance?.generation_id ?? null,
+        snapshot_id: overlay.provenance?.snapshot_id ?? null, similarity_version: overlay.similarity?.version ?? null },
+    })
     return <article key={item.key} className={lead ? 'find find-lead' : 'find'} aria-label={item.artist.name}>
       <Sleeve cover={coverOf(item, album)} title={album?.fact.title ?? start} artist={item.artist.name} />
       <div className="find-copy">
         <small>{categories[note?.category ?? item.category]}</small>
-        <Title>{note?.headline ?? headline(item, nameOf, right)}</Title>
-        <p className="find-artist">{profile(b, item.artist, 'artist', item.artist.name, 'pick' + item.key)}</p>
-        <p className="find-body">{note?.description ?? reasons(item, nameOf, left, right).join(' ')}</p>
+        <Title>{title}</Title>
+        <p className="find-artist">{profile(b, item.artist, 'artist', item.artist.name, 'pick' + item.key)}
+          {!!item.artist.labels.length && <span> · {item.artist.labels.slice(0, 2).join(', ')}</span>}</p>
+        <p className="find-body">{body}</p>
         {!!starts.length && <p className="find-start"><b>Start with</b> {starts.map((x, i) => <span key={i}>{i > 0 && ', or '}{x}</span>)}</p>}
         {!!anchors.length && item.category !== 'essential' && <p className="find-familiar"><b>Already in {left}’s library</b>{' '}
           {anchors.map((x, i) => <span key={x.key}>{i > 0 && ' · '}{profile(a, x, 'artist', x.name, 'anchor' + item.key + x.key)}</span>)}</p>}
         <div className="find-actions">
-          <button aria-pressed={kept} onClick={() => {
-            if (kept) shelf.delete(id)
-            else shelf.set(id, { key: id, artist: item.artist.name, start, from: right })
-            setStatus(item.artist.name + (kept ? ' removed from' : ' added to') + ' your list')
-            refresh(n => n + 1)
-          }}><Bookmark aria-hidden="true" fill={kept ? 'currentColor' : 'none'} /> {kept ? 'Saved' : 'Save for later'}</button>
+          <button aria-pressed={kept} disabled={!ready} onClick={() => void keep(pick(), kept)}><Bookmark aria-hidden="true" fill={kept ? 'currentColor' : 'none'} /> {kept ? 'Saved' : 'Save for later'}</button>
           <details><summary>Why this pick</summary><div>
             <p>{right} has {count(item.artist.plays)} plays ({percent(item.artist.plays / b.plays)}).
               {' '}{item.here ? left + ' has ' + count(item.here.plays) + '.' : 'No matched plays in ' + left + '’s history.'}</p>
             {!!item.evidence.length && <ul>{item.evidence.slice(0, 6).map(e => <li key={evidenceId(e)}>
-              {evidenceText(e, item, nameOf, left, right)} <span>Strength {Math.round(e.strength * 100)}</span></li>)}</ul>}
-            {album && !album.observed && <p>{album.fact.title} comes from the reference catalog. It contains {album.songs === 1 ? 'a song' : album.songs + ' songs'} {right} played.
-              {' '}We don’t know which release {right} heard.</p>}
+              {evidenceText(e, item, nameOf, left, right)} <span>({level(e.strength)})</span></li>)}</ul>}
+            {item.evidence.some(e => e.kind === 'similarity') && <p>Shared sessions show what the public plays together. They don’t prove a musical relationship.</p>}
+            {album && <p>{album.observed ? right + '’s export names ' + album.fact.title + '.'
+              : album.songs ? album.fact.title + ' comes from the reference catalog. It contains ' + (album.songs === 1 ? 'a song ' : album.songs + ' songs ') + right +
+                ' played. We don’t know which release ' + right + ' heard.'
+              : album.fact.title + ' is our suggestion from the reference catalog. Nothing shows that ' + right + ' has played it.'}</p>}
             {note && <>{note.claims.some(c => c.basis === 'interpretation') && <p>Descriptions of sound are the curator’s interpretation.</p>}
               {note.limitations && <p>{note.limitations}</p>}<p>Curator’s confidence is {note.confidence}.</p></>}
           </div></details>
@@ -130,10 +154,15 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
     </header>
     <p className="find-status" role="status">{status}</p>
     {showSaved && !!saved.length && <div className="find-list">
-      <ul>{saved.map(x => <li key={x.key}><strong>{x.artist}</strong> · {x.start} <span>from {x.from}</span></li>)}</ul>
-      <button onClick={() => navigator.clipboard.writeText(saved.map(x => x.artist + ' – ' + x.start).join('\n'))
+      <ul>{saved.map(x => <li key={x.id}>
+        <div><strong>{x.artist.name}</strong>{x.start && <> · {x.start.kind === 'album' ? <em>{x.start.title}</em> : '“' + x.start.title + '”'}</>}
+          <details><summary>{x.headline}</summary><p>{x.note}</p>
+            <p>{categories[x.category] ?? 'Saved pick'} from {x.friend_name}’s library, saved {dates.format(new Date(x.saved_at_utc))}.
+              {' '}{x.source.kind === 'curated' ? 'Curated note by ' + x.source.model + '.' : 'Automatic pick.'}</p></details></div>
+        <button aria-label={'Remove ' + x.artist.name} onClick={() => void keep(x, true)}>Remove</button></li>)}</ul>
+      <button onClick={() => navigator.clipboard.writeText(saved.map(x => x.artist.name + (x.start ? ' – ' + x.start.title : '')).join('\n'))
         .then(() => setStatus('List copied'), () => setStatus('Copying isn’t available here'))}>Copy list</button>
-      <p>Your list lasts until this page reloads.</p>
+      <p>{places[place]}</p>
     </div>}
     {!!cards.length && <>{view(cards[0], true)}
       <div className="find-grid">{cards.slice(1).map(card => view(card, false))}</div></>}

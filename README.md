@@ -35,7 +35,19 @@ Open [Compare in the demo](http://127.0.0.1:5173/?demo=1#/compare). The header s
 
 For private comparisons, start `npm run dev` in the Python environment from `pyproject.toml` with the [validated catalog and matching resolution generation](docs/reference-catalog.md#5-reproducibility--catalog-refresh-procedures) in place. The server uses `python` from PATH or the executable specified by `LISTENOME_PYTHON`. Open the prepared history and select Compare. Reload after a catalog refresh. A stale or missing generation, a manually selected private file or a missing Python dependency leaves single-listener features available. No artwork download is required.
 
-After each new resolution generation, run `python -m catalog musical-context` to add relationships and albums for shared songs. Two more commands only plan: `python -m catalog similarity` and `node --max-old-space-size=6144 scripts/editorial.ts prepare`. Neither contacts a service. Acquisition and submission each need the digest of a reviewed plan.
+After each new resolution generation, run `python -m catalog musical-context` to add relationships and albums for shared songs. The optional [ListenBrainz similarity catalog](docs/similarity.md) adds public co-listening. `python -m catalog similarity` prints its plan and `--status` shows progress, both offline.
+
+Saved recommendations live in `../listenome-private/saved-recommendations.json`. In the demo they stay in the browser.
+
+These commands read private data and write private reports. None contacts a service.
+
+| Command | Result |
+| --- | --- |
+| `python -m catalog similarity --coverage` | How much of each library the similarity catalog covers |
+| `node --max-old-space-size=6144 scripts/compare.ts` | Comparison of recommendation methods |
+| `node --max-old-space-size=6144 scripts/discovery-review.ts make` | A blinded review sheet |
+| `node --max-old-space-size=6144 scripts/artwork-queue.ts` | Covers worth fetching, in order |
+| `node --max-old-space-size=6144 scripts/editorial.ts prepare` | Curator packets and their cost |
 
 ## Explore
 

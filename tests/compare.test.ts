@@ -86,8 +86,8 @@ test('projection rejects incompatible sources, schema and missing local keys', (
   assert.throws(() => decodeOverlay(data,payload,'hash'), /Stale/)
 })
 test('albums around shared songs carry song evidence and never an album play count', () => {
-  const fact = (group: string) => ({ group, title: group, credit: 'Someone', year: 2001, kind: 'Album' })
-  const known: Overlay = { ...overlay, context: { links: new Map(), artists: new Map(), tagReach: new Map(),
+  const fact = (group: string) => ({ group, title: group, credit: 'Someone', year: 2001, kind: 'Album', votes: 0, editions: 1, genres: [], seasonal: false })
+  const known: Overlay = { ...overlay, context: { links: new Map(), artists: new Map(), tagReach: new Map(), artistAlbums: new Map(), songFlags: new Map(),
     songAlbums: new Map([['family',[fact('first'),fact('later')]],['elsewhere',[fact('unrelated')]]]) } }
   const a = collection(data,known,x), b = collection(data,known,y)
   // Neither side names a comparable album, yet both played one song that appears on two.

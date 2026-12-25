@@ -100,8 +100,9 @@ M5 consumes validated generations as a disposable read-only overlay on the activ
 **Listening providers supply recorded listening observations. Independent reference catalogs supply musical metadata and relationships. Listenome supplies analytical interpretation.**
 
 - Spotify and Last.fm exports tell us what was played, when and under which names. Keep their identifiers as evidence for matching identities.
-- Genre, similarity, relationships, artwork and recommendations come from MusicBrainz, the Cover Art Archive and, once approved, ListenBrainz. Never depend on a listening provider's genres, popularity, related artists, images or recommendations.
+- Genre, similarity, relationships, artwork and recommendations come from MusicBrainz, the Cover Art Archive and ListenBrainz. Never depend on a listening provider's genres, popularity, related artists, images or recommendations.
 - A fact from a catalog never becomes a listening claim. An album that contains a played song is not a played album.
+- Three layers stay apart: **MusicBrainz facts**, **ListenBrainz statistics** and **Listenome's private evidence and editorial**. They join on MBIDs. Each statement in the interface keeps the kind of claim its layer can support. See [three kinds of knowledge](similarity.md#three-kinds-of-knowledge).
 - Adding or replacing a listening provider must not change how music is described or suggested.
 
 ## Compare
@@ -110,7 +111,11 @@ The Vite development middleware runs the local Python projector on demand behind
 
 `src/analytics/compare.ts` derives each distribution from canonical track totals in the count report, retaining counts and time components. `src/analytics/discovery.ts` takes two such collections in recipient and friend order. [Methodology and evaluation](compare.md) cover weighting, denominator conservation, ranking, time and missingness. Local profile and diary navigation carries the corresponding listener's full range, metric and view. A profile with unavailable time can open in Plays. Compare's own selection, search, expanded row and paging return through the existing in-memory explorer entries.
 
-The overlay also carries [musical context](reference-catalog.md#8-musical-context-for-compare) and, when available, ListenBrainz similarity. Both are optional and local. `/__listenome/local-editorial` serves a published [curated collection](editorial.md) under the same loopback checks as the other private routes, after confirming its SHA-256. The browser accepts it only for the open history and current rules. Code that contacts a model service lives in `scripts/` and stays out of the web bundle.
+The overlay also carries [musical context](reference-catalog.md#8-musical-context-for-compare) and, when available, [ListenBrainz similarity](similarity.md). Both are optional and local. The projection sends only pairs in which both artists have five plays from one listener. `/__listenome/local-editorial` serves a published [curated collection](editorial.md) under the same loopback checks as the other private routes, after confirming its SHA-256. The browser accepts it only for the open history and current rules. Code that contacts a model service lives in `scripts/` and stays out of the web bundle.
+
+`/__listenome/local-saved` keeps saved recommendations in `../listenome-private/saved-recommendations.json`. It is the only private route that writes. A change must be a JSON POST from the same loopback origin, and carries one complete record or one removal. Writes run one at a time and replace the file atomically with owner-only permissions. A damaged or newer file is left alone. A saved record copies its words, starting point and provenance, so it needs no release, engine or catalog to remain readable. The fictional demo uses browser storage. A manually opened private history without the development route keeps the list in memory.
+
+Relationship and similarity questions are joins over Parquet tables. No graph or vector database is planned until a real question outgrows them.
 
 ## Private storage and scaling
 

@@ -85,6 +85,14 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - The [offline curator](editorial.md) is ready with a fictional collection and a dry run for all 30 directions. No real data has been sent.
 - **Owner decisions.** The visual design, the ListenBrainz acquisition, the curator's exact payload, service and cost, covers for suggested albums, and whether saved picks should last.
 
+## M5.1 — Similarity catalog and editorial discovery (in progress)
+
+- Found no bulk similarity export. Built a resumable [similarity catalog](similarity.md) from public seeds. The approved acquisition of up to 20,000 artists started on 2026-12-25.
+- Rebuilt the [ranking](compare.md#how-suggestions-earn-a-place) around several familiar artists, corroborated credits, sustained interest and better starting points. Shared genre is no longer a category.
+- Saved recommendations now last. The curator has stricter checks, imported answers and [rollback](editorial.md).
+- **Waiting for the acquisition.** Calibration, coverage, the comparison of methods, a blinded private review, new curator packets with costs, and the cover queue.
+- **Needs the owner's decision.** Sending any packet to a model service, fetching covers for suggestions, contacting MetaBrainz, and acceptance. The similarity [license question](similarity.md#policy-and-license) must be settled before any commercial or hosted use.
+
 ## M6 — Private Cloudflare deployment and sharing (requires explicit approval)
 
 - Decide storage and query strategy from measured workloads: static assets, Worker API, D1 and/or R2 as appropriate. Implement auth, authorization, per-listener consent and private defaults before uploading real data.

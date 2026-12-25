@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { OpenAIBatch, estimate, parseLine } from '../scripts/editorial-backend.ts'
+import { ManualExport, OpenAIBatch, estimate, parseLine, prices } from '../scripts/editorial-backend.ts'
 import type { CurationBackend, CurationResult } from '../scripts/editorial-backend.ts'
 import {
-  assemble, bindingsFor, demoRelease, loadJob, prepareDirections, prepareJob, publishJob, retrieveJob, retryJob, submitJob,
+  assemble, bindingsFor, demoRelease, importAnswers, listReleases, loadJob, rollback, prepareDirections, prepareJob, publishJob, retrieveJob, retryJob, submitJob,
 } from '../scripts/editorial.ts'
 import { reconcile } from '../src/analytics/reconcile.ts'
 import { demoOverlay } from '../src/data/harmonization.ts'
@@ -28,7 +28,7 @@ const problems = (changes: Partial<Pick>, base?: Pick) => checkCuration(first.pa
 test('the committed demo collection matches its handwritten source', () => {
   const { release, totals } = demoRelease(answers)
   assert.deepEqual(release, JSON.parse(readFileSync('src/data/demo-editorial.json','utf8')))
-  assert.deepEqual([totals.accepted,totals.dropped,totals.rejected],[5,0,2])
+  assert.deepEqual([totals.accepted,totals.dropped,totals.rejected],[5,0,1])
   assert.equal(overlay.editorial?.release_id, release.release_id)
 })
 test('packets hold no names, identifiers, plays or dates of listening', () => {
@@ -59,12 +59,33 @@ test('unsupported or overconfident writing is held back', () => {
   assert.match(problems({ category: 'deeper' }).join(), /familiar/)
   assert.match(problems({ evidence_ids: [] }).join(), /documented relationship/)
   assert.match(problems({ claims: [{ text: 'A fact', basis: 'documented', evidence_ids: [] }] }).join(), /without evidence/)
+  // The model may know these things. The packet doesn't, so nobody can check them.
+  assert.match(problems({ description: text + ' They were influenced by Night Ferry.' }).join(), /undocumented/)
+  assert.match(problems({ description: 'Based on your listening, start here. It rewards patience.' }).join(), /generic/)
+  assert.match(problems({ description: 'You already play Hollow Pier. Start with the album.' }).join(), /claims the listener plays/)
   // One weak session credit cannot carry a connection, however good the prose.
   assert.match(problems({ candidate_id: 'c04', start_id: 'c04-s1', evidence_ids: ['c04-e1'], claims: [], headline: 'A cello between rooms',
     description: 'Lower Concourse shares a player with Sable Cinema. Start with a quiet one.' }).join(), /only weak/)
   assert.throws(() => checkCuration(first.packet, { picks: 'none' }), /Malformed/)
   const twice = checkCuration(first.packet, { ...answer, picks: [answer.picks[0], answer.picks[0]] })
   assert.deepEqual([twice.accepted.length, twice.dropped.length], [1,1])
+})
+test('album listening and decades need support from the packet', () => {
+  const packet = structuredClone(first.packet), pier = packet.candidates.find(c => c.artist === 'Hollow Pier')!
+  const album = pier.starts.find(x => x.kind === 'album')!
+  const check = (description: string) => checkCuration(packet, edit({ start_id: album.id, description })).dropped[0]?.problems ?? []
+  const played = 'Tessa Maro has been a member of both bands. Your friend keeps returning to Salt in the Hinges.'
+  assert.equal(album.support, 'friend_export_names_album')
+  assert.deepEqual(check(played), [])
+  for (const support of ['album_contains_songs_friend_plays','our_suggestion'] as const) {
+    album.support = support
+    assert.match(check(played).join(), /friend plays an album/)
+    assert.deepEqual(check('Tessa Maro has been a member of both bands. Start with Salt in the Hinges.'), [])
+  }
+  assert.deepEqual(check('A 2017 record with the lights low. It could pass for the 2010s in miniature.'), [])
+  assert.match(check('A record with the lights low. It could pass for the 1970s.').join(), /unsupported number 1970/)
+  // A digit inside a documented year is not support for that digit.
+  assert.match(check('A record with the lights low. It has 7 sleepy songs.').join(), /unsupported number 7/)
 })
 test('strict output lists every property as required', () => {
   function visit(node: unknown) {
@@ -153,7 +174,7 @@ test('partial failures keep good answers, retry the rest and reuse unchanged dir
   const next = prepareJob(root, wanted, { ...bindings, source_history_sha256: 'newer' }, backend)
   assert.deepEqual([next.reused.length,next.attempts.length],[3,0])
   assert.equal(assemble(next).release.directions.length, 3)
-  const changed = prepareJob(root, wanted, { ...bindings, prompt_version: 'curator-2' }, backend)
+  const changed = prepareJob(root, wanted, { ...bindings, prompt_version: 'curator-next' }, backend)
   assert.deepEqual([changed.reused.length,changed.attempts[0].ids.length],[0,3])
 })
 test('a failed run leaves the published release alone', async t => {
@@ -164,7 +185,7 @@ test('a failed run leaves the published release alone', async t => {
   await retrieveJob(root,good.id,backend)
   publishJob(root,good.id)
   const pointer = readFileSync(join(root,'current.json'),'utf8')
-  const bad = prepareJob(root, wanted, { ...bindings, prompt_version: 'curator-2' }, backend)
+  const bad = prepareJob(root, wanted, { ...bindings, prompt_version: 'curator-next' }, backend)
   backend.respond = id => ({ id, value: edit({ evidence_ids: ['invented'] }) })
   await submitJob(root,bad.id,approval(root,bad.id),backend)
   await retrieveJob(root,bad.id,backend)
@@ -174,6 +195,29 @@ test('a failed run leaves the published release alone', async t => {
   assert.match(readFileSync(join(root,'jobs',bad.id,'review.md'),'utf8'), /Held back/)
 })
 
+test('answers from elsewhere pass the same checks, and an earlier release can return', t => {
+  const { root, wanted } = setup(t)
+  const backend = new ManualExport(), bindings = bindingsFor(overlay,'source',backend.name,'a person')
+  const { id, attempts } = prepareJob(root, wanted, bindings, backend)
+  const lines = readFileSync(join(root,'jobs',id,attempts[0].file),'utf8').trim().split('\n').map(x => JSON.parse(x) as { id: string; input: unknown })
+  assert.deepEqual(lines[0].input, first.packet)
+  assert.throws(() => importAnswers(root,id,JSON.stringify({ id: 'd-unknown', value: answer })), /unknown direction/)
+  assert.throws(() => importAnswers(root,id,(JSON.stringify({ id: first.id, value: answer }) + '\n').repeat(2)), /same direction/)
+  assert.throws(() => importAnswers(root,id,''), /No answers/)
+  importAnswers(root,id,JSON.stringify({ id: first.id, value: answer }) + '\n' + JSON.stringify({ id: wanted[1].id, value: { picks: 7 } }))
+  const one = publishJob(root,id)
+  assert.deepEqual([one.totals.curated,one.totals.failed],[1,2])
+  const again = prepareJob(root, wanted.slice(1), { ...bindings, prompt_version: 'curator-next' }, backend)
+  importAnswers(root,again.id,JSON.stringify({ id: wanted[1].id, value: { picks: [], rejected: [], overall_note: '' } }))
+  const two = publishJob(root,again.id)
+  assert.deepEqual(listReleases(root).map(r => [r.release,r.current]).sort(), [[one.release.release_id,false],[two.release.release_id,true]].sort())
+  assert.deepEqual(rollback(root,one.release.release_id), one.release)
+  assert.equal(listReleases(root).find(r => r.current)!.release, one.release.release_id)
+  assert.throws(() => rollback(root,'../../etc/passwd'), /Unknown release/)
+  const file = join(root,'releases',two.release.release_id + '.json')
+  writeFileSync(file, readFileSync(file,'utf8').replace('abstained','curated'))
+  assert.throws(() => rollback(root,two.release.release_id), /modified/)
+})
 test('OpenAI batches upload once, continue after interruption, and clean up', async () => {
   const calls: string[] = []
   let broken = true
@@ -209,4 +253,7 @@ test('refused, truncated and malformed answers become failures', () => {
   assert.equal(parseLine('{"custom_id":"a","response":{"status_code":429}}').error, 'status_429')
   assert.deepEqual([estimate('x'.repeat(3500) + '\n', model).requests, Math.round(estimate('x'.repeat(3500), model).inputTokens)], [1,1000])
   assert.throws(() => estimate('x','unknown'), /price/)
+  // Claude counts more tokens for the same text, and the OpenAI file format accepts OpenAI models alone.
+  assert.ok(estimate('x'.repeat(3500),'claude-sonnet-5-6').inputTokens > 1000)
+  for (const name of Object.keys(prices).filter(x => prices[x].provider !== 'openai')) assert.throws(() => new OpenAIBatch().encode(directions, name), /does not offer/)
 })

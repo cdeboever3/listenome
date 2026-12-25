@@ -47,25 +47,39 @@ Core identities use the M4.9 CC0 data. The genre associations are a local select
 
 `discover(recipient, friend, overlay)` always uses plays, even in Hours. Both histories need 100. A candidate needs eight friend plays and 0.05% of the friend's library. An unmatched artist of the same name in the recipient's history removes it. So does a match hidden by the strict filter.
 
-| Evidence | Meaning | Label |
-| --- | --- | --- |
-| Documented link | MusicBrainz records a shared member, side project, collaboration, production, writing or performance credit | Musical connection |
-| ListenBrainz similarity | The two artists often share a listening session. Used only when a local cache exists | Similar artist |
-| Specific tags | At least two shared tags that each reach at most 1% of tagged artists, or one very rare tag with further agreement | Similar artist |
-| Depth | The recipient knows a few songs and the friend knows many more | Go deeper |
-| Shared genre | Both return to other artists with a specific tag | Shared genre |
-| None | A friend's top-15 artist with at least 0.4% of plays, presented without an invented reason | A friend's essential |
+Each category answers a different question. They are guides, not quotas, and an empty one stays empty.
+
+| Category | What earns it |
+| --- | --- |
+| **Musical connection** | A documented relationship leads: a shared member, side project, sustained collaboration or producer |
+| **You might love** | Public co-listening, or specific shared tags, lead to artists the recipient plays |
+| **Go deeper** | The recipient knows a few songs and the friend knows many more. Names the next album. |
+| **Outside your usual rotation** | The artist's styles are under 1.5% of the recipient's plays, yet a link or a close neighbor leads there |
+| **A friend's essential** | A top-15 artist for the friend with no convincing link, presented as exactly that |
+
+| Evidence | Meaning |
+| --- | --- |
+| Documented link | MusicBrainz records a membership, project, collaboration, production, writing or performance credit |
+| [ListenBrainz similarity](similarity.md) | The two artists sit close to each other in public listening sessions, after adjusting for fame |
+| Specific tags | At least two shared tags that each reach at most 1% of tagged artists, or one very rare tag with further agreement |
+| Depth | Distinct songs known on each side |
 
 - **Interest.** A reason weighs more when it leads to an artist the recipient plays often.
-- **Specific people.** A link loses weight as its connecting person reaches more artists in the libraries. A shared band member counts more than a session player. One guest credit counts less than eight productions.
-- **Combining.** Different kinds of evidence reinforce each other. More of the same kind adds almost nothing. The friend's affinity then scales the result.
+- **Several anchors.** Three familiar artists pointing the same way beat one, each adding less than the last. Six credits for one familiar artist are one reason.
+- **Slight credits.** One session, one cover, one joint song or a member who joined late cannot lead alone. It counts once co-listening or tags agree.
+- **Tags last.** Tags alone never lift a pick far, and at most one tag-only pick reaches a shelf. Broad tags such as electronic never count. That rule began with Sofi Tukker suggested beside Nine Inch Nails.
+- **Specific people.** A link loses weight as its connecting person reaches more artists in the libraries.
+- **Affinity.** Music the friend returns to over years and across songs outranks one enthusiastic week.
+- **Fame.** Artists with the very widest public audiences step back, because nearly everyone has met them. Silence in a history is not proof of never having heard someone.
 - **Novelty.** Twenty recipient plays, or more than two plays above 0.05%, make an artist familiar. A familiar artist can appear only under Go deeper.
-- **Variety.** At most three connections, three similar artists, two deeper picks, one genre and two essentials. A familiar artist supports one suggestion as its main reason, except for Go deeper. Empty categories stay empty.
-- **Starting points.** Prefer a song the friend plays and the recipient does not, with studio versions first. An album comes from the catalog unless the friend's export names it.
+- **Variety.** At most nine picks, with four connections, four under You might love and two in each other category. A familiar artist leads one pick, except for Go deeper.
+- **Missing data.** An absent pair, tag or credit removes a reason. It never counts against an artist.
 
-**Why this pick** shows the supporting facts, their relative strength and plays. Strength orders evidence. It is not the probability of liking an artist. Rules live in [discovery.ts](../src/analytics/discovery.ts) and wording in [discoveryText.ts](../src/app/discoveryText.ts).
+**Where to start.** An album is chosen by the friend's plays of its songs, public ratings and editions, the record behind the connection and the styles of the artist it is recommended beside. Records the recipient knows step back. Holiday albums never appear. Songs exclude holiday music and talking, and prefer studio versions and the artist's own material. The page says whether the friend's export names the album, contains only some of its songs, or shows nothing and the album is our suggestion.
 
-A [curated collection](editorial.md) can replace the automatic shelf after review. **Save for later** keeps a list until the page reloads. Browser storage would leave private choices behind, so a lasting list needs a separate decision.
+**Why this pick** shows the supporting facts as strong, moderate or slight. These levels order evidence. They are not the probability of liking an artist. Rules live in [discovery.ts](../src/analytics/discovery.ts) and wording in [discoveryText.ts](../src/app/discoveryText.ts).
+
+A [curated collection](editorial.md) can replace the automatic shelf after review. **Save for later** keeps a pick with its words, starting point, source and date, even after a new release replaces it. Private lists live in one file in the private folder and never enter browser storage. The demo's fictional list stays in the browser. See [the architecture](architecture.md#compare).
 
 ### Which relationships help?
 
@@ -81,7 +95,7 @@ A [curated collection](editorial.md) can replace the automatic shelf after revie
 
 ## Private evaluation and reproducibility
 
-Run `node scripts/compare.ts` in the catalog environment after [local preparation](../README.md#compare-libraries). This audit assumes the current rule-free imports. It verifies canonical play and millisecond totals, status partitions, genre mass, uniqueness and recommendation evidence. It atomically replaces owner-only `../listenome-private/m5-evaluation.json`. Keep that file private. It contains the verified generation, listener denominators and coverage, 15 pair records and their real recommendations. Listener numbers follow import order. In each pair, `forward` suggests music to the first listener and `reverse` to the second. Each example records supporting IDs, shares, counts, friend's rank, genre weights, matched breadth and recording evidence where applicable.
+Run `node scripts/compare.ts` in the catalog environment after [local preparation](../README.md#compare-libraries). This audit assumes the current rule-free imports. It verifies canonical play and millisecond totals, status partitions, genre mass, uniqueness and recommendation evidence. It atomically replaces owner-only `../listenome-private/m51-evaluation.json`. Keep that file private. It contains the verified generation, listener denominators and coverage, 15 pair records and their real recommendations. Listener numbers follow import order. In each pair, `forward` suggests music to the first listener and `reverse` to the second. Each example records supporting IDs, shares, counts, friend's rank, genre weights, matched breadth and recording evidence where applicable.
 
 | Check on the six prepared histories | Result |
 | --- | --- |
@@ -90,6 +104,8 @@ Run `node scripts/compare.ts` in the catalog environment after [local preparatio
 | Pairs with album evidence on both sides | 0 of 15. Only one history has named albums. Synthetic pairs exercise the positive case. |
 
 ### Comparing sources of evidence
+
+> These are the M5 results. M5.1 changed the evidence and the ranking, and its comparison waits for the finished similarity catalog.
 
 Every strategy saw the same 30 directions.
 

@@ -84,7 +84,7 @@ test('albums from shared songs show the songs behind them and claim no album pla
   await expect(album).toHaveAttribute('aria-expanded','true')
 })
 
-test('the collection explains itself, falls back to automatic picks and keeps a private list', async ({page}) => {
+test('the collection explains itself, falls back to automatic picks and keeps a lasting list', async ({page}) => {
   await page.goto('/#/compare')
   await page.getByRole('button',{name:/^From Rowan Vale/}).click()
   await expect(page.locator('#discover')).toBeFocused()
@@ -100,11 +100,22 @@ test('the collection explains itself, falls back to automatic picks and keeps a 
   await expect(page.getByRole('status').filter({hasText:'Hollow Pier added'})).toBeVisible()
   await page.getByRole('button',{name:'Your list (1)'}).click()
   await expect(page.locator('.find-list li')).toHaveCount(1)
-  // The list outlives navigation and never reaches browser storage or the address.
+  // A saved pick keeps its own words, whichever collection is showing later.
+  await page.locator('.find-list summary').click()
+  await expect(page.locator('.find-list li')).toContainText('Automatic pick.')
+  await expect(page.locator('.find-list')).toContainText('stays in this browser')
+  expect(await page.evaluate(() => JSON.stringify([history.state, location.href]))).not.toMatch(/hollow/i)
   await page.getByRole('button',{name:'Library',exact:true}).click()
   await page.getByRole('button',{name:'Compare',exact:true}).click()
   await expect(page.getByRole('button',{name:'Your list (1)'})).toBeVisible()
-  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, history.state, location.href]))).not.toMatch(/hollow/i)
+  await page.reload()
+  await page.getByRole('button',{name:'Your list (1)'}).click()
+  await expect(page.locator('.find-list li')).toContainText('Tessa Maro connects this to Night Ferry')
+  await page.getByRole('button',{name:'Remove Hollow Pier'}).click()
+  await expect(page.getByRole('button',{name:/^Your list/})).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('.find').first()).toBeVisible()
+  await expect(page.getByRole('button',{name:/^Your list/})).toHaveCount(0)
   await page.getByLabel('Compare with').selectOption('noa-bennett')
   await expect(page.getByRole('button',{name:'Curated',exact:true})).toHaveCount(0)
   await expect(page.locator('.find').first()).toBeVisible()

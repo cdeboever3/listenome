@@ -26,34 +26,34 @@
         ]
       },
       {
-        "candidate_id": "c07", "category": "connection",
+        "candidate_id": "c06", "category": "outside",
         "headline": "A Field Index producer plugs in",
-        "description": "Jonah Pell of Field Index has producer credits with Twin Circuit, including “Phantom Current”. Expect bright synths in place of open fields. The care over small sounds may feel familiar.",
-        "start_id": "c07-s1", "familiar_artist_ids": ["f04"], "evidence_ids": ["c07-e1"], "confidence": "medium",
+        "description": "Jonah Pell of Field Index has producer credits with Twin Circuit, including “Phantom Current”. The field recordings give way to bright synths and a drum machine that never sits still. Listen for the small sounds tucked behind the beat, where the two records meet.",
+        "start_id": "c06-s3", "familiar_artist_ids": ["f04"], "evidence_ids": ["c06-e1"], "confidence": "medium",
         "limitations": "One producer links two rather different styles.",
-        "rationale": "A useful surprise. The connection is documented although the genres differ.",
+        "rationale": "A useful detour. The connection is documented although the genres differ.",
         "claims": [
-          { "text": "Jonah Pell of Field Index has producer credits with Twin Circuit", "basis": "documented", "evidence_ids": ["c07-e1"] },
+          { "text": "Jonah Pell of Field Index has producer credits with Twin Circuit", "basis": "documented", "evidence_ids": ["c06-e1"] },
           { "text": "Twin Circuit favors bright synths", "basis": "interpretation", "evidence_ids": [] }
         ]
       },
       {
         "candidate_id": "c03", "category": "similar",
         "headline": "For the quiet between Soft Meridian songs",
-        "description": "Listeners often play Low Tide Assembly in the same session as Soft Meridian and Glass Orchard. All three leave plenty of space around a melody. This one drifts further from the song and closer to the shoreline.",
-        "start_id": "c03-s3", "familiar_artist_ids": ["f10", "f05"], "evidence_ids": ["c03-e1", "c03-e3"], "confidence": "medium",
+        "description": "People who play Soft Meridian and Glass Orchard often reach for Low Tide Assembly in the same sitting. All three leave plenty of space around a melody. Start with the album and let it drift, because this band wanders further from the song than either.",
+        "start_id": "c03-s3", "familiar_artist_ids": ["f10", "f05"], "evidence_ids": ["c03-e1", "c03-e2"], "confidence": "medium",
         "limitations": "Shared sessions show habit, not a musical relationship.",
         "rationale": "Two familiar artists support the same suggestion.",
         "claims": [
-          { "text": "Often played in the same session as Soft Meridian and Glass Orchard", "basis": "documented", "evidence_ids": ["c03-e1", "c03-e3"] },
+          { "text": "Often played in the same session as Soft Meridian and Glass Orchard", "basis": "documented", "evidence_ids": ["c03-e1", "c03-e2"] },
           { "text": "All three leave space around a melody", "basis": "interpretation", "evidence_ids": [] }
         ]
       },
       {
-        "candidate_id": "c06", "category": "essential",
+        "candidate_id": "c05", "category": "essential",
         "headline": "Your friend’s loudest night out",
         "description": "Quartz Avenue is one of your friend’s essentials. We found no strong link to your library, and that’s the appeal. Come for the brass and stay for the second set.",
-        "start_id": "c06-s1", "familiar_artist_ids": [], "evidence_ids": [], "confidence": "low",
+        "start_id": "c05-s1", "familiar_artist_ids": [], "evidence_ids": [], "confidence": "low",
         "limitations": "Nothing in the recipient’s library points here.",
         "rationale": "An honest contrast to four quieter picks.",
         "claims": [
@@ -62,9 +62,8 @@
       }
     ],
     "rejected": [
-      { "candidate_id": "c05", "reason": "weak_evidence", "note": "Only a shared genre supports it, and other picks already cover quiet dream pop." },
       { "candidate_id": "c04", "reason": "weak_evidence", "note": "One session musician links the two artists." }
     ],
-    "overall_note": "Four connected picks and one deliberate contrast."
+    "overall_note": "Three close picks, one detour with a clear way in, and one honest contrast."
   }
 }

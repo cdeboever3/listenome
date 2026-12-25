@@ -18,25 +18,56 @@ export interface CurationBackend {
 }
 export const finished = (state: string) => ['completed', 'expired', 'cancelled', 'failed'].includes(state)
 
-// US dollars per million tokens through the Batch API, read from OpenAI's price list on 2026-12-25.
-export const prices: Record<string, { input: number; output: number }> = {
-  'gpt-6.3-astra': { input: 4, output: 20 }, 'gpt-6.2-sol': { input: 1, output: 5 },
-  'gpt-6.1-terra': { input: .5, output: 2.5 }, 'gpt-6-luna': { input: .05, output: .25 },
+// US dollars per million tokens through each batch API, read from both official price lists on 2026-12-25.
+// Characters per token are planning figures. Current Claude models count about 30% more tokens for the same text.
+type Price = { provider: 'openai' | 'anthropic'; input: number; output: number; characters: number }
+const openai = { provider: 'openai', characters: 3.5 } as const, anthropic = { provider: 'anthropic', characters: 2.7 } as const
+export const prices: Record<string, Price> = {
+  'gpt-6.3-astra': { ...openai, input: 4, output: 20 }, 'gpt-6.2-sol': { ...openai, input: 1, output: 5 },
+  'gpt-6.1-terra': { ...openai, input: .5, output: 2.5 }, 'gpt-6-luna': { ...openai, input: .05, output: .25 },
+  'claude-opus-5-6': { ...anthropic, input: 2, output: 10 }, 'claude-sonnet-5-6': { ...anthropic, input: 1, output: 5 },
+  'claude-haiku-5-5': { ...anthropic, input: .05, output: .25 },
 }
 export const proposedModel = 'gpt-6.2-sol'
 // Hidden reasoning is billed as output, so the limit covers both.
 export const maxOutputTokens = 16_000
 const expectedOutputTokens = 9_000
 
-/** A planning estimate. Characters divided by 3.5 slightly overstates English JSON. The provider's count is final. */
+/** A planning estimate from the exact request file. The provider's count is final. */
 export function estimate(payload: string, model: string) {
   const requests = payload.split('\n').filter(Boolean).length
   const price = prices[model]
   if (!price) throw Error('No price recorded for this model')
-  const input = Math.ceil(payload.length / 3.5)
+  const input = Math.ceil(payload.length / price.characters)
   const dollars = (output: number) => (input * price.input + output * price.output) / 1e6
   return { requests, inputTokens: input, outputTokens: requests * expectedOutputTokens, outputLimit: requests * maxOutputTokens,
     dollars: dollars(requests * expectedOutputTokens), mostDollars: dollars(requests * maxOutputTokens) }
+}
+
+/**
+ * Writes the same packets, instructions and schema for a person, a local model or any other service.
+ * Listenome never sends this file. Answers come back through the import command.
+ */
+export class ManualExport implements CurationBackend {
+  readonly name = 'manual'
+  encode(requests: CurationRequest[], model: string) {
+    return requests.map(({ id, packet }) => JSON.stringify({ id, model, instructions, schema: outputSchema, input: packet }) + '\n').join('')
+  }
+  submit(): Promise<never> { return Promise.reject(Error('Manual jobs are never sent. Import the answers instead')) }
+  poll = this.submit
+  retrieve = this.submit
+  remove = this.submit
+}
+/** One answer per line, as {"id": …, "value": …}. */
+export function parseAnswers(text: string): CurationResult[] {
+  return text.split('\n').filter(x => x.trim()).map(line => {
+    try {
+      const { id, value } = JSON.parse(line) as { id?: unknown; value?: unknown }
+      return value === undefined ? { id: String(id), error: 'missing_value' } : { id: String(id), value }
+    } catch {
+      return { id: '', error: 'invalid_json' }
+    }
+  })
 }
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>
@@ -77,6 +108,7 @@ export class OpenAIBatch implements CurationBackend {
   }
 
   encode(requests: CurationRequest[], model: string) {
+    if (prices[model]?.provider !== 'openai') throw Error('OpenAI does not offer this model')
     return requests.map(({ id, packet }) => JSON.stringify({
       custom_id: id, method: 'POST', url: '/v1/responses',
       body: {

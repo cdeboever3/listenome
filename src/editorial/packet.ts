@@ -1,11 +1,11 @@
 import { compareIds } from '../analytics/events.ts'
 import type { Interest, Side } from '../analytics/compare.ts'
 import { evidenceId, shortlist } from '../analytics/discovery.ts'
-import type { Candidate, Evidence } from '../analytics/discovery.ts'
+import type { AlbumStart, Candidate, Evidence } from '../analytics/discovery.ts'
 import { evidenceText, list, songTitle } from '../app/discoveryText.ts'
 import type { Overlay } from '../data/harmonization.ts'
 import { packetVersion } from './contract.ts'
-import type { Packet, Pick, ReleasedPick, Strength } from './contract.ts'
+import type { Packet, Pick, ReleasedPick, Strength, Support } from './contract.ts'
 
 /** Stays local. Translates the packet's short IDs back into artists, songs, albums and evidence. */
 export type PacketKeys = {
@@ -14,7 +14,7 @@ export type PacketKeys = {
 }
 
 const strength = (s: number): Strength => s >= .4 ? 'strong' : s >= .2 ? 'moderate' : 'weak'
-const basis = { link: 'reference', similarity: 'inferred', style: 'inferred', genre: 'inferred', depth: 'listening' } as const
+const basis = { link: 'reference', similarity: 'co-listening', style: 'tags', depth: 'listening' } as const
 const share = (side: Side, item: Interest) => item.plays / side.plays
 const byName = (a: Interest, b: Interest) => compareIds(a.name, b.name) || compareIds(a.key, b.key)
 
@@ -41,13 +41,12 @@ export function buildPacket(a: Side, b: Side, overlay: Overlay, limit = 32): { p
       const id = 'c' + String(i + 1).padStart(2, '0')
       const fact = overlay.context?.artists.get(c.key)
       const evidence = chosen.get(c.key)!
-      const starts = [
-        ...c.songs.slice(0, 2).map(s => ({ kind: 'song' as const, key: s.key, title: songTitle(s.name), year: null, support: 'A song the friend returns to' })),
-        ...c.albums.slice(0, 2).map(x => ({ kind: 'album' as const, key: x.fact.group, title: x.fact.title, year: x.fact.year,
-          support: x.observed ? 'Named in the friend’s listening export' : 'Reference catalog album containing ' + (x.songs > 1 ? 'songs' : 'a song') + ' the friend played' })),
+      const starts: (ReleasedPick['start'] & { year: number | null })[] = [
+        ...c.songs.slice(0, 2).map(s => ({ kind: 'song' as const, key: s.key, title: songTitle(s.name), year: null, support: 'friend_plays_song' as const })),
+        ...c.albums.slice(0, 2).map(x => ({ kind: 'album' as const, key: x.fact.group, title: x.fact.title, year: x.fact.year, support: supportFor(x) })),
       ]
       keys.candidates[id] = { artist: c.key, evidence: Object.fromEntries(evidence.map((e, n) => [id + '-e' + (n + 1), evidenceId(e)])),
-        starts: Object.fromEntries(starts.map(({ kind, key, title }, n) => [id + '-s' + (n + 1), { kind, key, title }])) }
+        starts: Object.fromEntries(starts.map(({ kind, key, title, support }, n) => [id + '-s' + (n + 1), { kind, key, title, support }])) }
       return {
         id, artist: c.artist.name, origin: fact?.area ?? null, active_from: fact?.begin ?? null, tags: [...c.artist.labels],
         recipient_exposure: c.novelty === 'familiar' ? 'familiar' : c.here ? 'slight' : 'none_recorded',
@@ -62,15 +61,22 @@ export function buildPacket(a: Side, b: Side, overlay: Overlay, limit = 32): { p
   return { packet, keys }
 }
 
-// The strongest reason of each kind, then the next best. Five reasons are plenty for a short note.
+export const supportFor = (x: AlbumStart): Support => x.observed ? 'friend_export_names_album' : x.songs ? 'album_contains_songs_friend_plays' : 'our_suggestion'
+// The strongest reason of each kind, then the next best. Six reasons are plenty for a short note.
 function evidenceFor(c: Candidate): Evidence[] {
   const first = c.evidence.filter((e, i) => c.evidence.findIndex(x => x.kind === e.kind) === i)
-  return [...new Set([...first, ...c.evidence])].slice(0, 5)
+  return [...new Set([...first, ...c.evidence])].slice(0, 6)
 }
 function describe(e: Evidence, c: Candidate, name: (key: string) => string) {
   if (e.kind === 'depth') return 'The recipient plays a few songs by ' + c.artist.name + '. The friend plays many more.'
-  if (e.kind === 'genre') return 'Both listeners return to other artists tagged ' + e.genre + '.'
   if (e.kind === 'style') return 'Shares the specific tags ' + list(e.tags) + ' with ' + e.anchor.name + '.'
+  // Places in public listening say how close two artists are. Raw scores would invite false precision.
+  if (e.kind === 'similarity') {
+    const { rank, farther } = e.neighbor
+    const near = (place: number) => place <= 10 ? 'ten' : place <= 30 ? 'thirty' : 'hundred'
+    return evidenceText(e, c, name, '', '') + (farther !== null && farther <= 100 ? ' Each is among the other’s ' + near(farther) + ' closest neighbors.'
+      : ' One is among the other’s ' + near(rank) + ' closest neighbors.')
+  }
   return evidenceText(e, c, name, 'the recipient', 'the friend')
 }
 

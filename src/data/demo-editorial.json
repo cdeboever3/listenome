@@ -1,5 +1,5 @@
 {
- "release_version": 1,
+ "release_version": 2,
  "generated_at_utc": "2026-01-01T00:00:00.000Z",
  "bindings": {
   "source_history_sha256": "demo",
@@ -7,10 +7,10 @@
   "snapshot_id": "demo",
   "catalog_fingerprint": "demo",
   "similarity_version": "fictional-1",
-  "engine_version": "hybrid-1",
-  "packet_version": 1,
-  "prompt_version": "curator-1",
-  "output_version": 1,
+  "engine_version": "hybrid-2",
+  "packet_version": 2,
+  "prompt_version": "curator-2",
+  "output_version": 2,
   "backend": "fixture",
   "model": "handwritten"
  },
@@ -18,7 +18,7 @@
   {
    "recipient": "mira-ellis",
    "friend": "rowan-vale",
-   "input_sha256": "7ce1f3b04480cd0de294f1488e18f2bb693cafb1bef6bbf0d5deb1a898a4577b",
+   "input_sha256": "b564bb3ca3b159e7f4b4ab10b389484fa9d2984e8dfa3f96b778b1836d8fefcc",
    "status": "curated",
    "picks": [
     {
@@ -29,7 +29,8 @@
      "start": {
       "kind": "song",
       "key": "recording-hollow-pier-1-1",
-      "title": "Undertow Waltz"
+      "title": "Undertow Waltz",
+      "support": "friend_plays_song"
      },
      "familiar": [
       "night-ferry"
@@ -58,7 +59,8 @@
      "start": {
       "kind": "album",
       "key": "ana-calloway-1",
-      "title": "Unlit Rooms"
+      "title": "Unlit Rooms",
+      "support": "friend_export_names_album"
      },
      "familiar": [
       "velvet-coast"
@@ -81,13 +83,14 @@
     },
     {
      "artist": "twin-circuit",
-     "category": "connection",
+     "category": "outside",
      "headline": "A Field Index producer plugs in",
-     "description": "Jonah Pell of Field Index has producer credits with Twin Circuit, including “Phantom Current”. Expect bright synths in place of open fields. The care over small sounds may feel familiar.",
+     "description": "Jonah Pell of Field Index has producer credits with Twin Circuit, including “Phantom Current”. The field recordings give way to bright synths and a drum machine that never sits still. Listen for the small sounds tucked behind the beat, where the two records meet.",
      "start": {
-      "kind": "song",
-      "key": "recording-twin-circuit-2-1",
-      "title": "Loopback"
+      "kind": "album",
+      "key": "twin-circuit-1",
+      "title": "Backlit",
+      "support": "friend_export_names_album"
      },
      "familiar": [
       "field-index"
@@ -112,11 +115,12 @@
      "artist": "low-tide-assembly",
      "category": "similar",
      "headline": "For the quiet between Soft Meridian songs",
-     "description": "Listeners often play Low Tide Assembly in the same session as Soft Meridian and Glass Orchard. All three leave plenty of space around a melody. This one drifts further from the song and closer to the shoreline.",
+     "description": "People who play Soft Meridian and Glass Orchard often reach for Low Tide Assembly in the same sitting. All three leave plenty of space around a melody. Start with the album and let it drift, because this band wanders further from the song than either.",
      "start": {
       "kind": "album",
       "key": "low-tide-assembly-1",
-      "title": "Shallow Maps"
+      "title": "Shallow Maps",
+      "support": "friend_export_names_album"
      },
      "familiar": [
       "soft-meridian",
@@ -147,7 +151,8 @@
      "start": {
       "kind": "song",
       "key": "recording-quartz-avenue-1-1",
-      "title": "Second Set"
+      "title": "Second Set",
+      "support": "friend_plays_song"
      },
      "familiar": [],
      "evidence": [],
@@ -163,5 +168,5 @@
    ]
   }
  ],
- "release_id": "dbf67f49cd15ff15"
+ "release_id": "0e0b21610b84e641"
 }

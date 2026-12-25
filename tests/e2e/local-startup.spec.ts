@@ -6,7 +6,8 @@ import { dirname, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { createServer } from 'vite'
 import { localHistoryPlugin } from '../../scripts/local-history.ts'
-import { localArtworkRoute, localCompareRoute, localEditorialRoute, localHistoryRoute } from '../../src/data/local-history.ts'
+import { localArtworkRoute, localCompareRoute, localEditorialRoute, localHistoryRoute, localSavedRoute } from '../../src/data/local-history.ts'
+import type { SavedPick } from '../../src/data/saved.ts'
 import { snapshot } from '../../src/data/snapshot.ts'
 import type { History } from '../../src/domain/model.ts'
 
@@ -269,6 +270,26 @@ test('private comparison checks snapshot binding and keeps both listeners out of
     await pointer(id)
     await writeFile(join(folder,'releases',id+'.json'),release+' ')
     expect(await editorial()).toEqual([204,''])
+
+    // Saved picks reach the private folder through this page alone, and stay out of browser storage.
+    const pick: SavedPick = { id:'fixture|peer|x', saved_at_utc:'2026-01-02T03:04:05.000Z', recipient:'fixture', friend:'peer', friend_name:'Second Person',
+      artist:{key:'x',name:'Saved Artist'}, start:null, category:'essential', headline:'A headline', note:'A note.',
+      source:{kind:'automatic',release_id:null,model:null,prompt_version:null,engine_version:'e',generation_id:null,snapshot_id:null,similarity_version:null} }
+    const change = (body?: unknown, type = 'application/json') => page.evaluate(async ([route,text,type]) => {
+      const res = await fetch(route!,{mode:'same-origin',...(text && {method:'POST',headers:{'Content-Type':type!},body:text})})
+      return [res.status, await res.text()] as const
+    }, [localSavedRoute, body ? JSON.stringify(body) : '', type])
+    expect(await change()).toEqual([200,'[]'])
+    expect((await change({save:pick}))[0]).toBe(200)
+    expect((await change({save:{...pick,id:7}}))[0]).toBe(422)
+    expect((await change({remove:pick.id},'text/plain'))[0]).toBe(204)
+    const outside = await page.request.post(new URL(localSavedRoute,origin).href,{data:{remove:pick.id},
+      headers:{origin:'http://127.0.0.1:4173','sec-fetch-site':'same-origin','sec-fetch-mode':'same-origin','sec-fetch-dest':'empty'}})
+    expect(outside.status()).toBe(204)
+    await page.reload()
+    expect(JSON.parse((await change())[1])).toEqual([pick])
+    expect(await page.evaluate(() => JSON.stringify([localStorage,sessionStorage,history.state,location.href]))).not.toMatch(/Saved Artist/)
+    expect((await change({remove:pick.id}))[1]).toBe('[]')
   } finally {
     await server.close()
   }
