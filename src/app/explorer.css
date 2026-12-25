@@ -329,11 +329,172 @@ button.track:hover {
   width: 100%;
   max-width: 200px;
   margin-bottom: 6px;
-  box-shadow: 1px 2px 5px #14162122;
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid var(--faint);
+  box-shadow: 0 2px 8px #14162118;
 }
-.album-title .cover { flex: 0 0 36px; margin: 0; }
-.cover svg { width: 45%; height: 45%; stroke-width: 1; }
-.cover img { width: 100%; }
+.album-title .cover,
+.cover-row {
+  flex: 0 0 36px;
+  width: 36px;
+  max-width: 36px;
+  margin: 0;
+  border-radius: 2px;
+  box-shadow: 0 1px 3px #14162118;
+}
+.cover svg { width: 42%; height: 42%; stroke-width: 1.1; }
+.cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cover-button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-radius: 3px;
+  transition: transform 0.14s ease;
+}
+.cover-button:hover { transform: translateY(-1px); }
+.cover-button .cover { margin-bottom: 0; }
+.sleeve-lead { max-width: 200px; margin-bottom: 6px; }
+.sleeve-thumbs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-width: 200px;
+  margin: 6px 0 8px;
+}
+.sleeve-thumbs .cover { max-width: none; margin: 0; }
+.sleeve-thumbs-1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sleeve-thumbs-1 .sleeve-thumb-btn {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 9px;
+  align-items: center;
+}
+.sleeve-thumb-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sleeve-thumb-meta strong {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.sleeve-thumb-meta small {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.artist-profile .feature:not(.feature-no-art) {
+  grid-template-columns: minmax(0, 210px) minmax(0, 1fr);
+}
+@media (max-width: 675px) {
+  .artist-profile .feature:not(.feature-no-art) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.feature.feature-no-art {
+  grid-template-columns: minmax(0, 1fr);
+}
+.album-shelf,
+.album-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr));
+  gap: 14px 16px;
+  margin: 12px 0 18px;
+}
+.album-gallery {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 118px), 1fr));
+  gap: 12px 14px;
+  margin: 14px 0 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--faint);
+}
+.album-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  min-width: 0;
+  gap: 3px;
+  padding: 0;
+  border-radius: 4px;
+  transition: transform 0.14s ease;
+}
+.album-card:hover { transform: translateY(-2px); }
+.album-card:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.album-card .cover {
+  max-width: none;
+  margin-bottom: 5px;
+}
+.album-card strong {
+  font-size: 13px;
+  font-weight: 570;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.album-card span,
+.album-card small {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.25;
+}
+.rank-entry .rank-album-art {
+  grid-template-columns: 36px 36px minmax(0, 1fr) max-content 58px;
+}
+.entity-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 184px) minmax(0, 1fr);
+  gap: 20px 28px;
+  align-items: start;
+}
+.entity-hero-fallback {
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 16px 20px;
+  align-items: center;
+}
+.entity-hero-track {
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 16px 22px;
+  align-items: center;
+}
+.entity-hero-body {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+}
+.cover-hero { max-width: 184px; margin: 0; }
+.cover-track { max-width: 112px; margin: 0; }
+.cover-fallback {
+  max-width: 76px;
+  margin: 0;
+  opacity: 0.72;
+  box-shadow: none;
+}
+@media (max-width: 675px) {
+  .rank-entry .rank-album-art {
+    grid-template-columns: 25px 32px minmax(0, 1fr) max-content 46px;
+  }
+  .rank-entry .rank-album-art .cover-row {
+    width: 32px;
+    max-width: 32px;
+    flex-basis: 32px;
+  }
+  .entity-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .entity-hero-fallback,
+  .entity-hero-track {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .cover-hero { max-width: 148px; }
+  .cover-fallback { max-width: 64px; }
+  .cover-track { max-width: 64px; }
+}
 @media (min-width: 1000px) {
   .details .spotlight { position: sticky; top: 22px; align-self: start; }
 }

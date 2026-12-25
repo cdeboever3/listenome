@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ArtworkRecord } from '../scripts/artwork-enrichment.ts'
-import { artworkFetcher, cachedRecord, enrichAlbum, priorityAlbums, ProviderCooldown } from '../scripts/artwork-enrichment.ts'
+import { artworkFetcher, cachedRecord, enrichAlbum, priorityAlbums, ProviderCooldown, representativeArtworkPolicy, reuseReleaseGroupCover } from '../scripts/artwork-enrichment.ts'
 
 const release = 'e95dfc91-ed85-47b3-a870-6844dbdc39fa'
 const group = '75d59708-347a-4129-8e9b-c60cccd61621'
@@ -516,4 +516,222 @@ test('newer catalog snapshot invalidates snapshot-specific local-caa-dump negati
   assert.equal((await runOffline('mb-old__canon-old', true)).planned, 0)
   // Newer snapshot with explicit --catalog-hints -> stale negative evidence invalidated (planned = 1)!
   assert.equal((await runOffline('mb-new__canon-new', true)).planned, 1)
+})
+
+
+test('verified local hint supersedes stale previous releaseGroupMbid during refresh without MusicBrainz fallback', async () => {
+  const staleGroup = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+  const official = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+  const previous: ArtworkRecord = {
+    identity,
+    matchStatus: 'matched',
+    confidence: 'exact-title-and-credit',
+    releaseGroupMbid: staleGroup,
+    artworkStatus: 'missing',
+    artworkPolicy: 1,
+    checkedAt: '2026-12-20T00:00:00Z',
+  }
+  const paths: string[] = []
+  const result = await enrichAlbum(identity, async url => {
+    paths.push(url.hostname + url.pathname)
+    assert.notEqual(url.hostname, 'musicbrainz.org')
+    if (url.pathname === '/release/' + official) return listing(official, [cover('fresh-rep')])
+    if (url.pathname === '/fresh-rep.jpg') return jpeg()
+    return new Response(null, { status: 404 })
+  }, async () => {}, previous, {
+    identity,
+    snapshotId: 'mb-20261216__canon-20261217',
+    resolutionStatus: 'verified',
+    confidence: 'exact-title-and-credit',
+    matchMethod: 'artist_and_rg_exact_unique',
+    matchScope: 'release_group',
+    releaseGroupMbid: group,
+    releaseStatus: 'Official',
+    caa: {
+      snapshotId: 'mb-20261216__canon-20261217',
+      checkedAgainstLocalDump: true,
+      metadataLicenseSpdx: 'CC-BY-NC-SA-3.0',
+      hasOfficialFront: true,
+      representativeOfficialReleaseMbid: official,
+      officialFrontReleaseMbids: [official],
+    },
+  })
+  assert.deepEqual(paths, ['coverartarchive.org/release/' + official, 'coverartarchive.org/fresh-rep.jpg'])
+  assert.equal(result.releaseGroupMbid, group)
+  assert.equal(result.resolutionSource, 'local-catalog')
+  assert.equal(result.artworkCatalogSnapshotId, 'mb-20261216__canon-20261217')
+  assert.equal(result.artworkStatus, 'available')
+  assert.notEqual(result.matchCheckedAt, previous.checkedAt)
+})
+
+test('transient CAA provider error under local hint preserves snapshot and metadata license provenance', async () => {
+  const official = 'cccccccc-cccc-cccc-cccc-cccccccccccc'
+  const result = await enrichAlbum(identity, async () => {
+    throw Error('Provider unavailable')
+  }, noWrite, undefined, {
+    identity,
+    snapshotId: 'mb-20261216__canon-20261217',
+    resolutionStatus: 'verified',
+    confidence: 'exact-title-and-credit',
+    matchMethod: 'artist_and_rg_exact_unique',
+    matchScope: 'release_group',
+    releaseGroupMbid: group,
+    caa: {
+      snapshotId: 'mb-20261216__canon-20261217',
+      checkedAgainstLocalDump: true,
+      metadataLicenseSpdx: 'CC-BY-NC-SA-3.0',
+      hasOfficialFront: true,
+      representativeOfficialReleaseMbid: official,
+      officialFrontReleaseMbids: [official],
+    },
+  })
+  assert.equal(result.matchStatus, 'matched')
+  assert.equal(result.reason, 'provider-error')
+  assert.equal(result.resolutionSource, 'local-catalog')
+  assert.equal(result.artworkEvidence, 'cover-art-archive-api')
+  assert.equal(result.artworkCatalogSnapshotId, 'mb-20261216__canon-20261217')
+  assert.equal(result.artworkMetadataLicenseSpdx, 'CC-BY-NC-SA-3.0')
+})
+
+test('reuseReleaseGroupCover shares validated policy-2 covers across duplicate local album IDs only when safe', () => {
+  const donor: ArtworkRecord = {
+    identity,
+    matchStatus: 'matched',
+    artworkStatus: 'available',
+    confidence: 'canonical-id',
+    releaseGroupMbid: group,
+    artworkPolicy: representativeArtworkPolicy,
+    artworkSelection: 'release-group',
+    artworkReleaseMbid: release,
+    file: 'images/' + release + '-0123456789abcdef.jpg',
+    approvedFront: true,
+    thumbnailUrl: 'https://coverartarchive.org/front.jpg',
+    attributionUrl: 'https://musicbrainz.org/release/' + release + '/cover-art',
+    checkedAt: '2026-12-25T00:00:00Z',
+  }
+  const siblingIdentity = { title: 'A "Sonic" Album (Deluxe)', artist: identity.artist }
+  const hint = {
+    identity: siblingIdentity,
+    snapshotId: 'mb-20261216__canon-20261217',
+    resolutionStatus: 'verified' as const,
+    confidence: 'exact-title-and-credit' as const,
+    matchMethod: 'artist_and_rg_exact_unique',
+    matchScope: 'release_group' as const,
+    releaseGroupMbid: group,
+    caa: {
+      snapshotId: 'mb-20261216__canon-20261217',
+      checkedAgainstLocalDump: true,
+      metadataLicenseSpdx: 'CC-BY-NC-SA-3.0',
+      hasOfficialFront: true,
+      officialFrontReleaseMbids: [release],
+    },
+  }
+  const reused = reuseReleaseGroupCover(siblingIdentity, hint, donor)
+  assert.ok(reused)
+  assert.equal(reused.file, donor.file)
+  assert.equal(reused.releaseGroupMbid, group)
+  assert.equal(reused.identity.title, siblingIdentity.title)
+  assert.equal(reused.resolutionSource, 'local-catalog')
+  assert.equal(reuseReleaseGroupCover(siblingIdentity, hint, { ...donor, artworkPolicy: 1 }), undefined)
+  assert.equal(reuseReleaseGroupCover(siblingIdentity, hint, { ...donor, releaseGroupMbid: release }), undefined)
+})
+
+test('CLI rejects hints bound to a mismatched history SHA-256 and deduplicates sibling release groups', async t => {
+  const { createHash } = await import('node:crypto')
+  const { mkdir, mkdtemp, writeFile, rm } = await import('node:fs/promises')
+  const { join, resolve } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const { gzipSync } = await import('node:zlib')
+  const { execFileSync } = await import('node:child_process')
+  const root = await mkdtemp(join(tmpdir(), 'listenome-dedupe-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const cwd = join(root, 'app')
+  const dir = join(root, 'listenome-private')
+  await mkdir(cwd)
+  await mkdir(join(dir, 'artwork', 'images'), { recursive: true })
+  await mkdir(join(dir, 'catalog-resolution'), { recursive: true })
+  const gz = gzipSync(JSON.stringify({
+    version: 2,
+    listeners: [{ id: 'l1', timeZone: 'UTC' }],
+    accounts: [{ id: 'a1', listenerId: 'l1' }],
+    imports: [{ id: 'import-1', accountId: 'a1' }],
+    artists: [{ id: 'artist', name: identity.artist }],
+    albums: [
+      { id: 'alb-1', artistId: 'artist', name: identity.title },
+      { id: 'alb-2', artistId: 'artist', name: 'Deluxe Edition' },
+    ],
+    tracks: [{ id: 't1', albumId: 'alb-1' }, { id: 't2', albumId: 'alb-2' }],
+    rows: [
+      [1700000000000, 0, 1000, '', true, 'unknown', ['0:1'], []],
+      [1700000001000, 1, 1000, '', true, 'unknown', ['0:2'], []],
+    ],
+  }))
+  await writeFile(join(dir, 'history.listenome.gz'), gz)
+  const sha = createHash('sha256').update(gz).digest('hex')
+  const imgFile = 'images/' + release + '-0123456789abcdef.jpg'
+  await writeFile(join(dir, 'artwork', imgFile), Buffer.from([255, 216, 255, 217]))
+  await writeFile(join(dir, 'artwork', 'artwork.json'), JSON.stringify({
+    version: 1,
+    albums: {
+      'alb-1': {
+        identity,
+        matchStatus: 'matched',
+        artworkStatus: 'available',
+        confidence: 'exact-title-and-credit',
+        releaseGroupMbid: group,
+        artworkPolicy: 2,
+        artworkSelection: 'release-group',
+        artworkReleaseMbid: release,
+        file: imgFile,
+        approvedFront: true,
+        attributionUrl: 'https://musicbrainz.org/release/' + release + '/cover-art',
+        checkedAt: '2026-12-25T00:00:00Z',
+      },
+      'alb-2': {
+        identity: { title: 'Deluxe Edition', artist: identity.artist },
+        matchStatus: 'unresolved',
+        artworkStatus: 'unchecked',
+        reason: 'no-exact-match',
+        checkedAt: '2026-12-20T00:00:00Z',
+      },
+    },
+  }))
+  const hintsPath = join(dir, 'catalog-resolution', 'artwork-hints.json')
+  const makeHints = (historySha: string) => JSON.stringify({
+    version: 2,
+    snapshotId: 'mb-20261216__canon-20261217',
+    sourceHistorySha256: historySha,
+    albums: {
+      'alb-1': {
+        identity,
+        snapshotId: 'mb-20261216__canon-20261217',
+        resolutionStatus: 'verified',
+        confidence: 'exact-title-and-credit',
+        matchMethod: 'artist_and_rg_exact_unique',
+        matchScope: 'release_group',
+        releaseGroupMbid: group,
+        caa: { snapshotId: 'mb-20261216__canon-20261217', checkedAgainstLocalDump: true, hasOfficialFront: true, officialFrontReleaseMbids: [release] },
+      },
+      'alb-2': {
+        identity: { title: 'Deluxe Edition', artist: identity.artist },
+        snapshotId: 'mb-20261216__canon-20261217',
+        resolutionStatus: 'verified',
+        confidence: 'exact-title-and-credit',
+        matchMethod: 'artist_and_rg_exact_unique',
+        matchScope: 'release_group',
+        releaseGroupMbid: group,
+        caa: { snapshotId: 'mb-20261216__canon-20261217', checkedAgainstLocalDump: true, hasOfficialFront: true, officialFrontReleaseMbids: [release] },
+      },
+    },
+  })
+  // Mismatched history SHA-256 MUST fail!
+  await writeFile(hintsPath, makeHints('0'.repeat(64)))
+  assert.throws(() => execFileSync(process.execPath, [resolve('scripts/enrich-artwork.ts'), '--catalog-hints', hintsPath], { cwd, stdio: 'pipe' }))
+
+  // Matching history SHA-256 upgrades alb-2 via 0-request RG cache hit (0 planned network covers)!
+  await writeFile(hintsPath, makeHints(sha))
+  const plan = JSON.parse(execFileSync(process.execPath, [resolve('scripts/enrich-artwork.ts'), '--catalog-hints', hintsPath, '--hints-only'], { cwd, encoding: 'utf8' }))
+  assert.equal(plan.planned, 0)
+  assert.equal(plan.dryRun.rgCacheHitsAvailable, 1)
+  assert.equal(plan.dryRun.expectedRequestsEstimate, 0)
 })

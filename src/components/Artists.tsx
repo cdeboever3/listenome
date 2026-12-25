@@ -1,7 +1,7 @@
-import { Cover } from './Cover.tsx'
+import { ArtworkContext, Cover } from './Cover.tsx'
 import { useDirectory } from './Directory.tsx'
 import { ArrowRight, ArrowUpRight, X } from 'lucide-react'
-import { useMemo } from 'react'
+import { useContext, useMemo } from 'react'
 import type { Aggregation, Month, RankedAlbum, RankedArtist, RankedTrack } from '../domain/report.ts'
 import { amount, count, day, month, percent, periodName } from '../app/format.ts'
 import type { EntityKind, EntityRoute } from '../app/explorer.ts'
@@ -48,11 +48,18 @@ export function Rankings({
   kind: EntityKind
   openProfile: (route: EntityRoute, opener?: HTMLElement) => void
 }) {
+  const provider = useContext(ArtworkContext)
   const entries: (RankedArtist | RankedAlbum | RankedTrack)[] = kind === 'artist' ? report.artists : kind === 'album' ? report.albums : report.tracks
   const paged = featuredOnly && timeline !== 'fixed' && featured.length > 10
   const { page, tools } = useDirectory(featuredOnly ? featured : entries,
     featuredOnly ? 'displayed artist' : kind, featuredOnly ? 10 : 20, directory)
   const ranks = useMemo(() => new Map(entries.map((row, i) => [row.id, i + 1])), [entries])
+  const galleryAlbums = useMemo(() => {
+    if (kind !== 'album') return []
+    return (page as RankedAlbum[])
+      .filter(album => album.name !== 'Unknown album' && provider.lookup(album.id))
+      .slice(0, 6)
+  }, [kind, page, provider])
   return (
     <section className="rankings" id="rankings">
       <div className="section-title">
@@ -62,22 +69,40 @@ export function Rankings({
       {featuredOnly && timeline !== 'fixed' && <p className="ranking-hint">{featured.length} artists · Rank, {units} and share across the full selected range</p>}
       {(!featuredOnly || paged) && tools}
       {kind === 'artist' && <p className="ranking-hint">Select a row for the spotlight · ↗ opens the profile</p>}
+      {galleryAlbums.length >= 2 && (
+        <div className="album-gallery" aria-label="Album covers in view">
+          {galleryAlbums.map((album) => (
+            <button
+              key={'gallery:' + album.id}
+              className="album-card"
+              onClick={(event) => openProfile({ kind: 'album', id: album.id }, event.currentTarget)}
+            >
+              <Cover album={album} />
+              <strong className="clamp" title={album.name}>{album.name}</strong>
+              <span className="clamp">{album.artistName}</span>
+              <small>#{ranks.get(album.id)} · {amount(album.value, metric)} {units}</small>
+            </button>
+          ))}
+        </div>
+      )}
       {!entries.length && <p className="caption">No ranked {kind}s for these filters.</p>}
       {(featuredOnly && !paged ? featured : page).map((row) => {
         const artist = 'series' in row ? row : null
+        const isAlbum = kind === 'album'
+        const hasAlbumArt = isAlbum && row.name !== 'Unknown album' && !!provider.lookup(row.id)
         const hue = color('artistId' in row ? row.artistId : row.id)
         const open = (event: React.MouseEvent<HTMLButtonElement>) => openProfile({ kind, id: row.id }, event.currentTarget)
         const share = report.total ? percent(row.value / report.total) : '—'
         return (
           <div className="rank-entry" key={row.id}>
             <button
-              className={'rank' + (artist ? '' : ' rank-entity')}
+              className={'rank' + (artist ? '' : hasAlbumArt ? ' rank-entity rank-album-art' : ' rank-entity')}
               data-nav-focus={artist ? undefined : 'rank:' + row.id}
               onClick={artist ? () => select(row.id) : open}
               aria-pressed={artist ? row.id === selected?.id : undefined}
             >
               <small>{String(ranks.get(row.id)).padStart(2, '0')}</small>
-              <i style={{ background: hue }} />
+              {hasAlbumArt ? <Cover album={{ id: row.id, name: row.name }} className="cover-row" /> : <i style={{ background: hue }} />}
               <span className="rank-name">
                 <strong className="clamp" title={row.name}>{row.name}</strong>
                 {'artistName' in row && <span className="clamp">{row.artistName}</span>}
@@ -109,10 +134,12 @@ export function Spotlight({
   fallback,
   clear,
   openProfile,
+  openEntity,
 }: Pick<ChartProps, 'report' | 'selected' | 'metric' | 'units' | 'color'> & {
   fallback?: RankedArtist
   clear: () => void
   openProfile: (id: string, opener?: HTMLElement) => void
+  openEntity?: (route: EntityRoute, opener?: HTMLElement) => void
 }) {
   const artist = selected ?? fallback
   if (!artist) return null
@@ -126,7 +153,14 @@ export function Spotlight({
           </button>
         )}
       </div>
-      <ArtistFeature artist={artist} metric={metric} units={units} color={color} aggregation={report.aggregation}>
+      <ArtistFeature
+        artist={artist}
+        metric={metric}
+        units={units}
+        color={color}
+        aggregation={report.aggregation}
+        openProfile={openEntity}
+      >
         <button className="plain profile-link" data-nav-focus="spotlight-profile" onClick={(event) => openProfile(artist.id, event.currentTarget)}>
           View artist profile <ArrowRight />
         </button>
@@ -155,6 +189,7 @@ export function ArtistFeature({
   openProfile?: (route: EntityRoute, opener?: HTMLElement) => void
   children?: React.ReactNode
 }) {
+  const provider = useContext(ArtworkContext)
   const TrackHeading = history ? 'h2' : 'h4'
   const known = artist.observedMs + artist.estimatedMs
   const hours = amount(artist.count === artist.unknownDurationCount ? null : known, 'duration')
@@ -166,12 +201,59 @@ export function ArtistFeature({
     })
     .sort((left, right) => right.value - left.value || left.key.localeCompare(right.key))
     .slice(0, 2) : [], [artist, history, peak])
+
+  const coveredAlbums = useMemo(
+    () => artist.albums.filter(album => album.name !== 'Unknown album' && provider.lookup(album.id)),
+    [artist.albums, provider],
+  )
+  const spotlightCovers = coveredAlbums.slice(0, 3)
+  const leadCover = spotlightCovers[0]
+  const profileShelfAlbums = useMemo(() => (history ? coveredAlbums.slice(0, 6) : []), [history, coveredAlbums])
+  const profileShelfIds = useMemo(() => new Set(profileShelfAlbums.map(a => a.id)), [profileShelfAlbums])
+  const profileRemainingAlbums = useMemo(
+    () => (history ? artist.albums.slice(0, 12).filter(a => !profileShelfIds.has(a.id)) : []),
+    [history, artist.albums, profileShelfIds],
+  )
+  const hasSleeve = !!leadCover
+
   return (
-    <div className="feature">
-      <div className="sleeve">
-        <Cover album={artist.albums[0]} />
-        {artist.albums[0] && <small>Top album by {units} · {artist.albums[0].name}</small>}
-      </div>
+    <div className={hasSleeve ? 'feature' : 'feature feature-no-art'}>
+      {hasSleeve && (
+        <div className="sleeve">
+          {openProfile ? (
+            <button
+              className="cover-button sleeve-lead"
+              aria-label={'Open ' + leadCover.name + ' album profile'}
+              onClick={(event) => openProfile({ kind: 'album', id: leadCover.id }, event.currentTarget)}
+            >
+              <Cover album={leadCover} />
+            </button>
+          ) : <Cover album={leadCover} />}
+          {!history && spotlightCovers.length > 1 && (
+            <div className={spotlightCovers.length === 2 ? 'sleeve-thumbs sleeve-thumbs-1' : 'sleeve-thumbs'} aria-label={'More top albums by ' + artist.name}>
+              {spotlightCovers.slice(1).map((album) => (
+                openProfile ? (
+                  <button
+                    key={album.id}
+                    className="cover-button sleeve-thumb-btn"
+                    title={album.name + ' · ' + amount(album.value, metric) + ' ' + units}
+                    aria-label={'Open ' + album.name + ' album profile'}
+                    onClick={(event) => openProfile({ kind: 'album', id: album.id }, event.currentTarget)}
+                  >
+                    <Cover album={album} />
+                    {spotlightCovers.length === 2 && <span className="sleeve-thumb-meta"><strong className="clamp">{album.name}</strong><small>{amount(album.value, metric)} {units}</small></span>}
+                  </button>
+                ) : <Cover key={album.id} album={album} />
+              ))}
+            </div>
+          )}
+          <small>
+            {spotlightCovers.length > 1 && !history
+              ? 'Top albums · ' + leadCover.name + ' +' + (spotlightCovers.length - 1)
+              : (leadCover.id === artist.albums[0]?.id ? 'Top album by ' + units + ' · ' : 'Album · ') + leadCover.name}
+          </small>
+        </div>
+      )}
       <div className="artist-summary">
         {!history && <h3 className="clamp" title={artist.name}>{artist.name}</h3>}
         <p>
@@ -221,12 +303,31 @@ export function ArtistFeature({
         <div className="tracks artist-albums">
           <h2>Top albums</h2>
           {!artist.albums.length && <p className="caption">No albums with available {units}.</p>}
-          {artist.albums.slice(0, 12).map((album) => (
-            <button className="track track-album" key={album.id} data-nav-focus={'profile-album:' + album.id} onClick={(event) => openProfile?.({ kind: 'album', id: album.id }, event.currentTarget)}>
-              <strong className="album-title"><Cover album={album} />{album.name}</strong>
-              <span>{amount(album.value, metric)} {units}</span>
-            </button>
-          ))}
+          {profileShelfAlbums.length > 0 && (
+            <div className="album-shelf">
+              {profileShelfAlbums.map((album) => (
+                <button
+                  className="album-card"
+                  key={album.id}
+                  data-nav-focus={'profile-album:' + album.id}
+                  onClick={(event) => openProfile?.({ kind: 'album', id: album.id }, event.currentTarget)}
+                >
+                  <Cover album={album} />
+                  <strong className="clamp" title={album.name}>{album.name}</strong>
+                  <small>{amount(album.value, metric)} {units}</small>
+                </button>
+              ))}
+            </div>
+          )}
+          {profileRemainingAlbums.map((album) => {
+            const hasArt = album.name !== 'Unknown album' && !!provider.lookup(album.id)
+            return (
+              <button className="track track-album" key={album.id} data-nav-focus={'profile-album:' + album.id} onClick={(event) => openProfile?.({ kind: 'album', id: album.id }, event.currentTarget)}>
+                <strong className="album-title">{hasArt && <Cover album={album} />}{album.name}</strong>
+                <span>{amount(album.value, metric)} {units}</span>
+              </button>
+            )
+          })}
         </div>
       )}
       <div className="tracks">

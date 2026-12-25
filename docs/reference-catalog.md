@@ -285,9 +285,9 @@ Read-only DuckDB counts on the validated snapshot (`mb-20261216-002810__canon-20
 
 ### Explicitly deferred capabilities
 
-1. **Live artwork retrieval & hint-refresh remediation**:
-   - M4.9 triggers zero live MusicBrainz or Cover Art Archive HTTP requests. `scripts/enrich-artwork.ts` does not auto-load `artwork-hints.json` (explicit `--catalog-hints <path>` opt-in required).
-   - Outstanding `enrich-artwork.ts` items to resolve before enabling catalog-hint live refreshes: (a) during `--refresh-artwork`, `previous.releaseGroupMbid` currently overrides an updated `hint.releaseGroupMbid`, causing fallback to live MusicBrainz lookup; (b) transient HTTP `503` failures under a local hint return `reason: 'provider-error'` without preserving hint provenance.
+1. **Larger unattended artwork batches & non-hinted album lookups**:
+   - M4.95 resolved the previously deferred `enrich-artwork.ts` stale-hint refresh and `503` provenance issues, added SHA-256 history validation and release-group deduplication, and benchmarked an authorized 100-cover owner batch with zero MusicBrainz API calls and zero provider errors (see [artwork.md](artwork.md#m495-catalog-backed-retrieval-fixes-and-100-cover-benchmark)).
+   - Larger batches (500, 1,000, or all remaining eligible owner albums) remain strictly opt-in and await owner approval; `artwork-hints.json` still requires explicit `--catalog-hints <path>` activation.
 2. **S3 synchronization & remote catalog views (`sync-s3`, `build-db --s3-bucket`)**:
    - Explicitly disabled (`S3_SYNC_ENABLED = False`). Before enabling post-M4.9: enforce strict `snapshots/` prefix containment for manifest-declared archive entries in `plan_sync`, validate IAM least-privilege policies, verify remote manifest digests, and test against provisioned AWS credentials.
 3. **Production canonical identity migration, new databases, hosted services, and M5 UI**:

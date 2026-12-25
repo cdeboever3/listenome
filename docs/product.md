@@ -79,6 +79,28 @@ Playback is not a reliable indicator of personal preference. Repeated bedtime li
 - Related-artist graph: stable seeds, expandable neighbors, meaningful edge weights, node size by listening intensity, optional trim leaves; listener overlays. Use licensed/authorized metadata or sufficiently supported co-listening data and state the source. Five synthetic personas are not adequate evidence for real artist similarity.
 - Long-term: revisit former favorites, discovery timelines, diversity and novelty, personalized friend recommendations and aggregate success evaluation. Distinguish temporal association from causal influence.
 
+## M5 — Shared musical interests and friend-powered discovery
+
+M5 focuses primarily on **shared musical interests and discovery through friends' listening libraries**, rather than simultaneous historical listening or collapsing a musical relationship into a single compatibility score.
+
+### Core M5 priorities
+
+- **Shared favorites across identity levels**: Surface shared favorite artists, canonical recording families, named albums/release groups, and genres across consenting pairs or groups using M4.9's empirically calibrated identity policies (individual artists, canonical recording families, and release groups; keeping exact recordings and exact releases experimental). Clearly distinguish **observed album listening** from **inferred album associations** when comparing histories whose exports omit album metadata.
+- **Distinctive musical interests**: Highlight what makes each listener's library distinctive alongside what they hold in common, rather than reducing musical relationships to one similarity number.
+- **Visual exploration of taste intersection and divergence**: Provide clear, comparative views showing where friends' libraries overlap, diverge, and complement each other while disclosing coverage windows, history-size asymmetry, and unresolved/ambiguous shares.
+- **Explainable recommendations from friends' libraries**: Derive concrete, evidence-backed recommendations directly from friends' listening libraries, grounded in specific shared interests rather than opaque scores.
+
+### Examples of desired M5 observations
+
+- *"You and a friend share a strong interest in several artists. Here are some of their favorite artists that are largely absent from your listening history."*
+- *"A friend has listened extensively to albums by an artist you know primarily through one album."*
+- *"You and a friend share substantial interest in a genre, but their library contains artists within that genre you haven't explored."*
+
+### Scope boundaries for M5
+
+- **Shared historical listening periods** (whether two friends listened at the same time) remain an optional secondary lens, not the central purpose of M5.
+- **Explicitly deferred beyond M5**: Broader collaborative filtering, ListenBrainz-based population recommendation models, knowledge-graph recommendations, and AI-assisted exploration remain in future milestones (M7).
+
 ## Future catalog-enabled capabilities (M4.9 foundation)
 
 M4.9 establishes MusicBrainz as Listenome's local-first, provider-independent reference catalog and validates cross-listener identity harmonization across all six local histories without changing canonical listening semantics or coupling the product to any streaming vendor. None of the user-facing features below ship in M4.9; they build on its validated resolution generations (defaulting to individual artists, canonical recording families, and named release groups while keeping exact recordings/releases experimental), license-separated CC0 and CC BY-NC-SA 3.0 Parquet/DuckDB catalog, and relationship graph. See [the M4.9 closure record](reference-catalog.md).

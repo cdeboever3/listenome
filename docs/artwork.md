@@ -46,9 +46,29 @@ The table is the baseline before the original live batch. That batch verified 13
 
 For Radiohead's *In Rainbows*, this allows an official release to supply the recognizable cover while preserving the promotional release's listening identity. The listening data, album grouping and match confidence are independent of the cover choice. [MusicBrainz release statuses](https://musicbrainz.org/doc/Release) · [Cover art types](https://musicbrainz.org/doc/Cover_Art/Types)
 
-### Evaluation on the original 150 albums
+### Evaluation on the original 150 albums (M4.8)
 
 The approved refresh tried the 132 verified matches and retained all listening identities and match confidence. The new policy selected 58 release-group covers and 21 official-release fallbacks, including the replacement for *In Rainbows*. It returned 12 misses. The remaining 41 refreshes encountered provider errors after retries. The cache ended with 96 displayable covers, including 17 retained from the previous policy. Local Chromium decoded all 96 and confirmed the updated artwork in On This Day, album profiles and artist spotlights with zero external browser requests.
+
+### M4.95 catalog-backed retrieval, fixes and 100-cover benchmark
+
+M4.95 connects `scripts/enrich-artwork.ts` cleanly to validated M4.9 local catalog hints (`python3 -m catalog export-artwork-hints` -> `../listenome-private/catalog-resolution/artwork-hints.json`, verified against the active `history.listenome.gz` SHA-256 digest and snapshot `mb-20261216-002810__canon-20261217-080002`):
+
+- **Resolved M4.9 deferred issues**: Verified local hints now supersede stale or mismatched previous `releaseGroupMbid` entries during refresh without falling back to live MusicBrainz queries, upgrade previously `unresolved` or legacy policy-1 misses when local CAA dump metadata confirms an official front cover, preserve `artworkCatalogSnapshotId` and `artworkMetadataLicenseSpdx` provenance on transient `provider-error` failures, and reuse validated policy-2 local cover files across sibling local album IDs sharing the same verified release group with zero extra requests.
+- **Editorial prioritization & deduplication (`--priority editorial --hints-only`)**: Combines listening volume with Artist Spotlight / Profile top albums, On This Day musical memories, and historical period leaders, deduplicating queued lookups by `releaseGroupMbid` and recording local-CAA-confirmed misses offline with zero network calls.
+- **Approval boundary**: Local `mb_caa.cover_art` metadata lacks an `approved` boolean (recording `edits_pending` only). Accordingly, M4.95 eliminates live MusicBrainz API requests (`0` calls to `musicbrainz.org`) while retaining live Cover Art Archive release-listing verification (`approved === true`) before downloading each 250 px thumbnail.
+- **100-cover owner benchmark vs M4.8** (run on 2026-12-25 with `--listener 1 --priority editorial --hints-only --limit 100`):
+  - **Elapsed time**: 441.4 s (~7m 21s) for 100 planned unique release groups + 677 zero-request `local-caa-dump` confirmed misses + 8 zero-request release-group cache hits.
+  - **Requests & reliability**: **0** MusicBrainz API calls (`musicbrainz.org`), **243** logical `coverartarchive.org` calls (**487** `archive.org` redirect hops = 730 total HTTP hops, 3.04 logical calls / 9.13 HTTP hops per downloaded cover), **1** retry, **0 provider errors** (vs 41 provider errors / 31.1% failure rate in M4.8).
+  - **Cover retrieval & upgrades**: **80** newly downloaded approved 250 px thumbnails (1.83 MiB total, **23.4 KiB** avg) + **8** zero-request release-group cache hits = **+88 newly covered albums** (59 unattempted, 21 recovered from M4.8 misses, 4 recovered from M4.8 `provider-error`, 4 recovered from M4.8 `no-exact-match`). **20** albums with local dump front rows were filtered out live by CAA (`approved !== true`, comment/type guard, or 404), confirming the value of live approval checks.
+  - **Listening-weighted coverage (owner)**: rose from **96 albums / 54,882 plays (14.58% all / 15.88% named)** to **184 albums / 88,955 plays (23.63% all / 25.74% named)**.
+  - **Estimated scaling for larger resumable owner batches** (9,775 remaining eligible unique release groups at ~4.41 s/RG, ~80% live hit rate, ~23.4 KiB/cover): **500 RGs** ≈ 37 min (~400 covers, ~9.1 MiB); **1,000 RGs** ≈ 74 min (~800 covers, ~18.3 MiB); **all 9,775 remaining RGs** ≈ 12.0 hours (~7,820 covers, ~179 MiB).
+- **Resumable unattended batch command** (run from `listenome/` after owner approval; exits cleanly on completion or defers safely on provider cooldown):
+  ```sh
+  npm run artwork -- --online --listener 1 --priority editorial --hints-only --limit 500 \
+    --catalog-hints ../listenome-private/catalog-resolution/artwork-hints.json
+  ```
+- **Listeners without album metadata**: Exports lacking album names (such as Spotify standard histories) keep placeholder albums local and unqueried; M4.95 never infers observed album playback from recording-level catalog links and omits empty placeholder chrome in the UI.
 
 ## Cache and provenance
 

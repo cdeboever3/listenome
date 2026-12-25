@@ -223,7 +223,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
   const dateLabel = startDate.endsWith('-01') && endDate.endsWith('-01') ? month : day
   const rangeLabel = dateLabel(startDate) + (dateLabel(startDate) === dateLabel(lastDate) ? '' : ' – ' + dateLabel(lastDate))
   const spotlight = (
-    <Spotlight {...shared} fallback={history ? featured[0] : report.artists[0]} clear={clear} openProfile={openArtist} />
+    <Spotlight {...shared} fallback={history ? featured[0] : report.artists[0]} clear={clear} openProfile={openArtist} openEntity={openProfile} />
   )
   const hasDetail = !!entity || !!destination || memories
   const ranking = history ? 'artist' : state.ranking

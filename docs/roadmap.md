@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 through M4.8 are accepted and consolidated on `main` at the annotated `m4.8-complete` checkpoint. M4.9 is implemented and verified across all six local histories on `feat/m4.9-reference-catalog` and awaits final product-owner acceptance before consolidation.
+M1 through M4.9 are accepted and consolidated on `main` at the annotated `m4.9-complete` checkpoint. M4.95 (album artwork integration) is implemented and verified on `feat/m4.95-album-artwork` and awaits product-owner visual review and approval before consolidation or a larger artwork batch.
 
 ## M1 — Foundation and design exploration
 
@@ -53,22 +53,32 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - The approved artwork refresh left 41 provider failures eligible for an explicitly authorized retry. The cache held 96 displayable covers at consolidation. See the [refresh evaluation](artwork.md#evaluation-on-the-original-150-albums).
 - [Five visualization ideas](visual-explorations.md) remain proposals. Broader browser and assistive technology verification, sharing and deployment remain future work.
 
-## M4.9 — Local reference catalog (ready for acceptance)
+## M4.9 — Local reference catalog (accepted at `m4.9-complete`)
 
 - Delivered the local-first MusicBrainz reference catalog pipeline (`catalog/`), license-separated CC0 and CC BY-NC-SA 3.0 Parquet extraction, DuckDB catalog build (`mb-20261216-002810__canon-20261217-080002`, 147 tables, 411.4M rows), calibrated entity resolution (resolution schema v3), atomic digest-bound generations, and independent evaluation. See [reference catalog and M4.9 closure record](reference-catalog.md).
 - Completed empirical owner calibration and the authorized six-listener local batch evaluation (500,490 events, 495,569 qualifying plays) with exact per-listener analytical conservation, unchanged canonical source history, zero leftover spill, and zero entity diffs between individual and combined generations.
 - Empirical multi-listener findings: individual artists resolve at **88.1%** unique / **95.5%** identified plays (**3,717** shared by 2+ listeners; **3,201** verified-only) and canonical recording families resolve at **64.9%** unique / **73.2%** identified plays (**5,290** shared by 2+ listeners, **2.06x** exact recordings). Spotify-standard exports lack identifiers and album names, capping their recordings at `probable` (0 `verified` recordings, 32.1%–75.5% play-weighted recording-family coverage, 0 named albums) and making `verified + probable` mandatory for cross-listener recording-family comparisons.
 - **M5 readiness & identity defaults**: Ready for M5 using **individual artists** (`verified + probable`, with verified-only toggle), **canonical recording families** (`verified + probable`), and **release groups** (where named album metadata exists; inferred single-official-RG or canonical recording-derived RG strictly opt-in and clearly labeled). **Exact recordings** and **exact releases** remain experimental. Minimal M5 overlay contracts are documented in [reference-catalog.md](reference-catalog.md#4-reusable-local-reference-data--minimal-m5-data-interfaces) and [architecture.md](architecture.md#reference-catalog-and-harmonization-overlay-m49).
-- **Explicitly deferred**: live artwork retrieval and `enrich-artwork.ts` hint-refresh fixes, S3 synchronization (`sync-s3` / `--s3-bucket`), canonical identity migration, hosted databases/services, and M5 user-facing features. Keep all private histories, generations, and evaluation reports in `../listenome-private/` outside Git.
+- **Explicitly deferred**: S3 synchronization (`sync-s3` / `--s3-bucket`), canonical identity migration, hosted databases/services, and M5 user-facing features. Keep all private histories, generations, and evaluation reports in `../listenome-private/` outside Git.
+
+## M4.95 — Album artwork integration (ready for visual review)
+
+- Connected M4.9 validated local catalog hints (`artwork-hints.json`, SHA-256 bound to `history.listenome.gz` and snapshot `mb-20261216-002810__canon-20261217-080002`) to `scripts/enrich-artwork.ts`, resolving the M4.9 deferred stale-hint refresh precedence and transient `provider-error` provenance issues, adding release-group deduplication and 4-signal editorial prioritization (volume, spotlight/profiles, On This Day memories, historical periods).
+- Benchmarked an authorized 100-cover owner batch (`--priority editorial --hints-only --limit 100`): **0** MusicBrainz API requests, **0** provider errors, **80** newly downloaded 250 px covers (23.4 KiB avg) + **8** zero-request release-group cache hits + **677** zero-request offline CAA misses, lifting owner listening-weighted coverage from **14.58% -> 23.63%** of all plays (**15.88% -> 25.74%** of named-album plays) in 7m 21s. See [artwork.md](artwork.md#m495-catalog-backed-retrieval-fixes-and-100-cover-benchmark).
+- Integrated cached artwork consistently across Archive without redesigning the app: window-matched single and 2–3 cover strips in On This Day memories and recurrences, 2–3 album covers in Artist Spotlight, favorite-album cover shelves in Artist Profiles, hero covers on Album Profiles, and a compact 6-card Album Gallery plus inline thumbnails in Library, cleanly omitting oversized empty placeholders when covers or album metadata are absent.
+- Verified with Python `pytest`, TypeScript `typecheck`, `lint`, unit tests, production build, and Playwright desktop/tablet/mobile visual checks in light and dark themes. Larger owner artwork batches (500 / 1,000 / all remaining eligible albums) await product-owner approval.
 
 ## M5 — People and discovery
 
-- Future M5/M7 investigation of [cross-listener memories](memories.md#future-work) starts with authorized histories, comparable coverage and stable identities. Shared timing alone cannot establish influence.
-
-- Arbitrary group and pair comparisons; listener-by-artist heatmap with normalized/absolute metrics and shared/unique sorting.
-- Similarity matrix/network, method and uncertainty/coverage context; select friends and update comparisons.
-- Explainable friend-based recommendations and first-order music rediscovery, artist detail links.
-- Gate: analytically validated synthetic fixtures, accessibility, actual linked interactions and comparison denominator correctness. Optional virtual family profile with strict no-double-counting semantics.
+- **Primary focus**: Shared musical interests and explainable discovery through friends' listening libraries, rather than simultaneous historical listening or collapsing relationships into a single compatibility score. See [M5 product direction](product.md#m5--shared-musical-interests-and-friend-powered-discovery).
+- **Core priorities**:
+  - Shared favorite artists, canonical recording families, named albums/release groups, and genres across arbitrary pairs and groups.
+  - Distinctive musical interests within each listener's library alongside shared favorites.
+  - Visual exploration of where musical tastes intersect and diverge (listener-by-artist comparisons, normalized/absolute shares, and transparent coverage/abstention context) without reducing relationships to one similarity score.
+  - Explainable recommendations derived directly from friends' libraries and grounded in specific shared interests (e.g., favorite artists of a friend with whom you share several core artists; deeper discography/albums of a shared artist; unexplored artists inside a shared genre).
+- **Identity & metadata policy**: Use M4.9's calibrated read-only harmonization overlay at **individual artist**, **canonical recording-family**, and **release-group** levels; clearly distinguish observed album listening from inferred album associations, and keep exact recordings/releases experimental.
+- **Secondary / deferred scope**: Shared historical listening periods (and [cross-listener memories](memories.md#future-work)) remain an optional secondary lens, not the core focus of M5. Broader collaborative filtering, ListenBrainz-based population models, knowledge-graph recommendations, and AI-assisted exploration remain deferred to M7.
+- **Gate**: Analytically validated synthetic fixtures, accessibility, linked interactions, comparison denominator correctness, and optional virtual family profile with strict no-double-counting semantics.
 
 ## M6 — Private Cloudflare deployment and sharing (requires explicit approval)
 

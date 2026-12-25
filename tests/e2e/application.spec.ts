@@ -39,13 +39,19 @@ for (const [device, width, height] of [
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
         await page.screenshot({ path: 'screenshots/' + view.replaceAll(' ', '-') + '-' + theme + '-' + device + '.png', fullPage: true })
       }
+      await page.getByRole('button', { name: 'Library', exact: true }).click()
+      await page.getByRole('button', { name: 'Albums', exact: true }).click()
+      await expect(page.locator('.album-gallery .album-card').first()).toBeVisible()
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      await page.screenshot({ path: 'screenshots/Library-Albums-' + theme + '-' + device + '.png', fullPage: true })
+      await page.getByRole('button', { name: 'Artists', exact: true }).click()
+      await page.getByRole('button', { name: 'View artist profile' }).click()
+      await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
+      await expect(page.getByRole('region', { name: 'Artist listening profile' })).toBeVisible()
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      await page.screenshot({ path: 'screenshots/artist-profile-' + theme + '-' + device + '.png', fullPage: true })
+      await page.getByRole('button', { name: 'History', exact: true }).click()
     }
-    await page.getByRole('button', { name: 'Library', exact: true }).click()
-    await page.getByRole('button', { name: 'View artist profile' }).click()
-    await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
-    await expect(page.getByRole('region', { name: 'Artist listening profile' })).toBeVisible()
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
-    await page.screenshot({ path: 'screenshots/artist-profile-' + device + '.png' })
   })
 }
 
@@ -525,7 +531,11 @@ test('a keyboard artist inspection is temporary and profiles restore the chart s
 })
 
 test('artist and album artwork uses only embedded fixtures and falls back on a miss', async ({ page }) => {
-  await expect(page.locator('.spotlight img')).toHaveAttribute('src', /^data:image/)
+  const spotlightImages = page.locator('.spotlight img')
+  await expect(spotlightImages.first()).toHaveAttribute('src', /^data:image/)
+  const srcs = await spotlightImages.evaluateAll(imgs => imgs.map(img => img.getAttribute('src') ?? ''))
+  expect(srcs.length).toBeGreaterThanOrEqual(2)
+  for (const src of srcs) expect(src).toMatch(/^data:image/)
   await page.goto('/#/library/album/soft-meridian-1')
   await expect(page.locator('.entity-profile .cover svg')).toBeVisible()
   await expect(page.locator('.entity-profile img')).toHaveCount(0)

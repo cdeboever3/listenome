@@ -400,8 +400,53 @@
   gap: 14px;
 }
 .story .cover {
-  flex: 0 0 clamp(64px, 8vw, 98px);
+  flex: 0 0 clamp(64px, 8vw, 96px);
+  width: clamp(64px, 8vw, 96px);
   margin: 0;
+}
+.cover-strip {
+  display: grid;
+  flex: none;
+  gap: 3px;
+  align-items: stretch;
+}
+.cover-strip .cover {
+  flex: none;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+.cover-strip-2 {
+  grid-template-columns: repeat(2, 1fr);
+  width: clamp(92px, 11vw, 128px);
+}
+.cover-strip-3 {
+  grid-template-columns: 1.35fr 0.72fr;
+  grid-template-rows: repeat(2, 1fr);
+  width: clamp(96px, 11.5vw, 134px);
+}
+.cover-strip-3 > .cover:first-child {
+  grid-row: 1 / -1;
+}
+.recurrence-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.recurrence-head > div {
+  min-width: 0;
+}
+.recurrence-art.cover {
+  flex: 0 0 68px;
+  width: 68px;
+  margin: 0;
+}
+.recurrence-art.cover-strip-2 {
+  width: 96px;
+}
+.recurrence-art.cover-strip-3 {
+  width: 102px;
 }
 .story h4, .recurrence h3 {
   text-transform: none;
