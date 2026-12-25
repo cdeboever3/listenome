@@ -139,7 +139,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("musical-context", help="Build relationship and song-to-album evidence for Compare (offline)")
 
-    p_sim = sub.add_parser("similarity", help="Plan the optional ListenBrainz similarity cache (offline unless approved)")
+    p_sim = sub.add_parser("similarity", help="Plan the optional ListenBrainz similarity dataset (offline unless approved)")
+    p_sim.add_argument("--status", action="store_true", help="Show acquisition progress and the published dataset (offline)")
+    p_sim.add_argument("--calibrate", action="store_true", help="Compare popularity adjustments on public facts (offline)")
+    p_sim.add_argument("--coverage", action="store_true", help="Measure coverage of the prepared libraries, printing aggregates (offline)")
     p_sim.add_argument("--artists", type=int, default=20_000, help="Public artists to include, by public popularity")
     p_sim.add_argument("--online", action="store_true", help="Request the reviewed plan from ListenBrainz")
     p_sim.add_argument("--approve", default="", help="Digest of the reviewed plan")
@@ -329,10 +332,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "similarity":
-        from .similarity import acquire, make_plan
+        from .similarity import acquire, make_plan, status
 
-        if args.online:
-            _print_json(acquire(store, args.approve, args.artists, args.limit))
+        if args.status:
+            _print_json(status(store))
+        elif args.calibrate:
+            from .similarity_eval import calibrate
+
+            _print_json(calibrate(store))
+        elif args.coverage:
+            from .similarity_eval import coverage
+
+            if paths.catalog_dir.parent != paths.private_dir.parent:
+                raise SystemExit("Coverage uses the sibling listenome-catalog and listenome-private directories")
+            _print_json(coverage(paths.private_dir.parent))
+        elif args.online:
+            _print_json(acquire(store, args.approve, args.artists, args.limit, log=lambda text: print(text, flush=True)))
         else:
             _print_json(make_plan(store, args.artists)[0])
         return 0

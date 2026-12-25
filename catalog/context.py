@@ -15,18 +15,24 @@ from pathlib import Path
 
 from .storage import ensure_safe_contained_path, ensure_safe_subpath, sha256_file
 
-CONTEXT_VERSION = 1
+CONTEXT_VERSION = 3
 CONTEXT_TABLES = (
     "artist", "artist_credit", "artist_credit_name", "artist_type", "area", "recording", "track", "medium",
     "release", "release_group", "release_group_primary_type", "release_group_secondary_type_join",
     "l_artist_artist", "l_artist_recording", "l_artist_work", "l_recording_work",
     "link", "link_type", "link_attribute", "link_attribute_type", "artist_tag", "genre", "tag",
+    "recording_tag", "release_group_tag", "release_group_meta",
 )
 # Orchestras and choirs have hundreds of members. Prolific staff connect nearly everything.
 MAX_GROUP_MEMBERS = 30
 MAX_PERSON_GROUPS = 25
 MAX_SHARED_CREDIT_ARTISTS = 60
 MIN_SHARED_CREDIT_SONGS = 2
+# Someone who joined decades in explains little about a band's sound.
+EARLY_MEMBER_YEARS = 6
+ALBUMS_PER_ARTIST = 8
+SEASONAL_TAGS = ("christmas", "christmas music", "christmas/holiday", "holiday", "holidays", "holiday music", "country christmas", "xmas")
+SPOKEN_TYPES = ("Interview", "Spokenword", "Audiobook", "Audio drama")
 
 # MusicBrainz artist-to-artist types with a musical meaning. Family and personal types are excluded on purpose.
 DIRECT = {
@@ -56,7 +62,7 @@ def build_tables(con, generation: Path) -> None:
         con.read_parquet(str(generation / f"resolved_{table}.parquet")).create_view(f"ctx_{table}")
     con.execute("""
         CREATE TEMP TABLE heard AS
-        SELECT a.resolved_artist_id aid, any_value(a.resolved_artist_mbid)::VARCHAR mbid
+        SELECT a.resolved_artist_id aid, any_value(a.resolved_artist_mbid)::VARCHAR mbid, sum(t.qualifying_plays) plays
         FROM ctx_tracks t JOIN ctx_artists a USING (local_artist_id)
         WHERE a.match_scope = 'exact_artist' AND a.status IN ('verified','probable') AND t.qualifying_plays > 0
         GROUP BY 1
@@ -78,6 +84,25 @@ def build_tables(con, generation: Path) -> None:
         WHERE r.status IN ('verified','probable') AND r.match_scope IN ('exact_recording','canonical_recording')
           AND a.match_scope = 'exact_artist' AND a.status IN ('verified','probable') AND r.qualifying_plays > 0
     """)
+    con.execute("""
+        CREATE TEMP TABLE cover_links AS
+        SELECT DISTINCT la.link FROM cat.mb_core.link_attribute la JOIN cat.mb_core.link_attribute_type a
+        ON a.id = la.attribute_type WHERE a.name = 'cover'
+    """)
+    # Works a writer has also recorded, alone or with a band they belong to.
+    con.execute("""
+        CREATE TEMP TABLE own_works AS
+        WITH played AS (
+            SELECT DISTINCT entity1 work FROM cat.mb_core.l_recording_work WHERE entity0 IN (SELECT rid FROM songs)
+        ), performed AS (
+            SELECT DISTINCT rw.entity1 work, n.artist FROM cat.mb_core.l_recording_work rw JOIN played p ON p.work = rw.entity1
+            JOIN cat.mb_core.recording r ON r.id = rw.entity0 JOIN cat.mb_core.artist_credit_name n ON n.artist_credit = r.artist_credit
+        )
+        SELECT work, artist FROM performed
+        UNION SELECT f.work, l.entity0 FROM performed f JOIN cat.mb_core.l_artist_artist l ON l.entity1 = f.artist
+              JOIN cat.mb_core.link k ON k.id = l.link JOIN cat.mb_core.link_type t ON t.id = k.link_type
+              WHERE t.name IN ('member of band', 'is person')
+    """)
     con.execute(f"""
         CREATE TEMP TABLE credits AS
         WITH kinds(name, kind) AS (VALUES {_values(CREDITS)}), credited AS (
@@ -85,7 +110,10 @@ def build_tables(con, generation: Path) -> None:
             JOIN cat.mb_core.link x ON x.id = l.link JOIN cat.mb_core.link_type t ON t.id = x.link_type
             JOIN kinds k ON k.name = t.name WHERE l.entity1 IN (SELECT rid FROM songs)
             UNION
-            SELECT rw.entity0, l.entity0, k.kind, l.link FROM cat.mb_core.l_recording_work rw
+            -- Recording somebody's existing song is a cover. Writing a song for somebody is a collaboration.
+            SELECT rw.entity0, l.entity0, CASE WHEN rw.link IN (SELECT link FROM cover_links) OR EXISTS (
+                       SELECT 1 FROM own_works o WHERE o.work = rw.entity1 AND o.artist = l.entity0) THEN 'covered' ELSE k.kind END, l.link
+            FROM cat.mb_core.l_recording_work rw
             JOIN cat.mb_core.l_artist_work l ON l.entity1 = rw.entity1
             JOIN cat.mb_core.link x ON x.id = l.link JOIN cat.mb_core.link_type t ON t.id = x.link_type
             JOIN kinds k ON k.name = t.name WHERE rw.entity0 IN (SELECT rid FROM songs)
@@ -99,12 +127,15 @@ def build_tables(con, generation: Path) -> None:
         GROUP BY ALL
     """)
     # Current and former members, including the person behind a performance name.
-    con.execute("""
+    con.execute(f"""
         CREATE TEMP TABLE members AS
         SELECT coalesce(p.person, l.entity0) person, l.entity1 band,
-               min(k.begin_date_year) begin_year, max(k.end_date_year) end_year, bool_or(k.ended) ended
+               min(k.begin_date_year) begin_year, max(k.end_date_year) end_year, bool_or(k.ended) ended,
+               -- Unknown dates count as early. Only a documented late arrival loses weight.
+               coalesce(min(k.begin_date_year) <= min(b.begin_date_year) + {EARLY_MEMBER_YEARS}, true) early
         FROM cat.mb_core.l_artist_artist l JOIN cat.mb_core.link k ON k.id = l.link
-        JOIN cat.mb_core.link_type t ON t.id = k.link_type LEFT JOIN persona p ON p.aid = l.entity0
+        JOIN cat.mb_core.link_type t ON t.id = k.link_type JOIN cat.mb_core.artist b ON b.id = l.entity1
+        LEFT JOIN persona p ON p.aid = l.entity0
         WHERE t.name = 'member of band'
           -- Touring and guest players are credited as additional. Do not present them as members.
           AND NOT EXISTS (SELECT 1 FROM cat.mb_core.link_attribute la JOIN cat.mb_core.link_attribute_type a
@@ -132,15 +163,16 @@ def build_tables(con, generation: Path) -> None:
 
 
 def project_links(con) -> list[tuple]:
-    """Rows of kind, from, to, via, reach, songs, examples, roles, begin and end.
+    """Rows of kind, from, to, via, reach, songs, examples, roles, begin, end and early.
 
     `from` and `to` are heard artists. `via` names a connecting person who need not be heard.
     `reach` counts the distinct heard artists linked to that person in the same way.
+    `early` is false when a connecting member joined long after the band began.
     """
     names = "(SELECT name FROM known_as WHERE person = {})"
     direct = f"""
         SELECT k.kind, x.mbid a, y.mbid b, NULL via, 1 reach, 0 na, 0 nb, NULL ea, NULL eb, NULL roles,
-               min(l.begin_date_year) begin_year, max(l.end_date_year) end_year
+               min(l.begin_date_year) begin_year, max(l.end_date_year) end_year, true early
         FROM cat.mb_core.l_artist_artist r JOIN cat.mb_core.link l ON l.id = r.link
         JOIN cat.mb_core.link_type t ON t.id = l.link_type
         JOIN (VALUES {_values(DIRECT)}) k(name, kind) ON k.name = t.name
@@ -154,11 +186,12 @@ def project_links(con) -> list[tuple]:
     shared_member = f"""
         SELECT 'shared-member', x.mbid, y.mbid, {names.format('m.person')},
                (SELECT count(*) FROM close_members c WHERE c.person = m.person), 0, 0, NULL, NULL, NULL,
-               n.begin_year, n.end_year
+               n.begin_year, n.end_year, m.early AND n.early
         FROM close_members m JOIN close_members n ON n.person = m.person AND m.band < n.band
         JOIN heard x ON x.aid = m.band JOIN heard y ON y.aid = n.band
     """
     # Mashups, bootlegs, concerts and mixes also credit two artists. Keep songs made for an official release.
+    # Classical and tribute releases credit a composer who died before the performer began. That is no collaboration.
     together = """
         WITH joint AS (
             SELECT DISTINCT h.aid a, i.aid b, r.name title, r.id FROM cat.mb_core.artist_credit_name x
@@ -166,26 +199,29 @@ def project_links(con) -> list[tuple]:
             JOIN cat.mb_core.artist_credit c ON c.id = x.artist_credit AND c.artist_count BETWEEN 2 AND 4
             JOIN cat.mb_core.recording r ON r.artist_credit = c.id
             JOIN heard h ON h.aid = x.artist JOIN heard i ON i.aid = y.artist
+            JOIN cat.mb_core.artist p1 ON p1.id = x.artist JOIN cat.mb_core.artist p2 ON p2.id = y.artist
             JOIN cat.mb_core.track t ON t.recording = r.id JOIN cat.mb_core.medium m ON m.id = t.medium
             JOIN cat.mb_core.release rl ON rl.id = m.release AND rl.status = 1
             JOIN cat.mb_core.release_group g ON g.id = rl.release_group
             JOIN cat.mb_core.release_group_primary_type p ON p.id = g.type AND p.name IN ('Album','EP','Single')
             WHERE NOT EXISTS (SELECT 1 FROM cat.mb_core.release_group_secondary_type_join s WHERE s.release_group = g.id)
-              AND NOT regexp_matches(r.name, 'mash.?up|\\bvs\\.? |interview|\\blive\\b', 'i')
+              AND NOT regexp_matches(r.name, 'mash.?up|\\bvs\\.? |interview|\\blive\\b|\\bdemo\\b|\\bsessions?\\b|outtake|rehearsal', 'i')
+              AND NOT regexp_matches(r.name, 'christmas|xmas|jingle bell|drummer boy|silent night|santa claus|winter wonderland', 'i')
+              AND NOT coalesce(p1.end_date_year < p2.begin_date_year, false) AND NOT coalesce(p2.end_date_year < p1.begin_date_year, false)
         ), counted AS (
             SELECT a, b, title, count(*) versions FROM joint GROUP BY ALL
         )
-        SELECT 'together', h.mbid, i.mbid, NULL, 1, count(*), count(*), arg_max(title, (versions, title)), NULL, NULL, NULL, NULL
+        SELECT 'together', h.mbid, i.mbid, NULL, 1, count(*), count(*), arg_max(title, (versions, title)), NULL, NULL, NULL, NULL, true
         FROM counted JOIN heard h ON h.aid = a JOIN heard i ON i.aid = b GROUP BY h.mbid, i.mbid
     """
     # A heard artist, or a member of a heard band, contributed to songs actually in a library.
     contributed = f"""
         WITH source AS (
-            SELECT aid, person, NULL::INTEGER via FROM who
-            UNION SELECT h.aid, m.person, m.person FROM close_members m JOIN heard h ON h.aid = m.band
+            SELECT aid, person, NULL::INTEGER via, true early FROM who
+            UNION SELECT h.aid, m.person, m.person, m.early FROM close_members m JOIN heard h ON h.aid = m.band
         )
         SELECT c.kind, h.mbid, i.mbid, {names.format('any_value(s.via)')}, 1, 0, count(DISTINCT c.family),
-               NULL, arg_max(c.title, c.weight), string_agg(DISTINCT c.roles, ', '), NULL, NULL
+               NULL, arg_max(c.title, c.weight), string_agg(DISTINCT c.roles, ', '), NULL, NULL, bool_or(s.early)
         FROM credits c JOIN source s ON s.person = c.person JOIN heard h ON h.aid = s.aid JOIN heard i ON i.aid = c.aid
         WHERE s.aid <> c.aid
           -- Skip self-evident credits on a musician's own band or on their other performance name.
@@ -203,7 +239,7 @@ def project_links(con) -> list[tuple]:
             GROUP BY ALL
         ), reach AS (SELECT person, kind, count(*) reach FROM counted GROUP BY ALL)
         SELECT 'shared-' || x.kind, h.mbid, i.mbid, {names.format('x.person')}, r.reach, x.n, y.n, x.example, y.example,
-               x.roles, NULL, NULL
+               x.roles, NULL, NULL, true
         FROM counted x JOIN counted y ON x.person = y.person AND x.kind = y.kind AND x.aid < y.aid
         JOIN reach r ON r.person = x.person AND r.kind = x.kind JOIN heard h ON h.aid = x.aid JOIN heard i ON i.aid = y.aid
         WHERE r.reach <= {MAX_SHARED_CREDIT_ARTISTS} AND least(x.n, y.n) >= {MIN_SHARED_CREDIT_SONGS}
@@ -217,30 +253,88 @@ def project_links(con) -> list[tuple]:
     return [(*row[:9], brief(row[9]), *row[10:]) for row in rows]
 
 
+def build_albums(con) -> None:
+    """Official studio albums and EPs credited to a heard artist, with public prominence and their own genres."""
+    con.execute(f"""
+        CREATE TEMP TABLE albums AS
+        WITH own AS (
+            SELECT DISTINCT n.artist aid, g.id, g.gid::VARCHAR gid, g.name, c.name credit, p.name kind
+            FROM cat.mb_core.artist_credit_name n JOIN cat.mb_core.release_group g ON g.artist_credit = n.artist_credit
+            JOIN cat.mb_core.release_group_primary_type p ON p.id = g.type AND p.name IN ('Album','EP')
+            JOIN cat.mb_core.artist_credit c ON c.id = g.artist_credit
+            WHERE n.artist IN (SELECT aid FROM heard)
+              AND NOT EXISTS (SELECT 1 FROM cat.mb_core.release_group_secondary_type_join s WHERE s.release_group = g.id)
+              AND EXISTS (SELECT 1 FROM cat.mb_core.release r WHERE r.release_group = g.id AND r.status = 1)
+        ), tagged AS (
+            SELECT release_group_id id, list(genre_name ORDER BY vote_count DESC, genre_name)[1:4] genres
+            FROM cat.ref.release_group_genres WHERE vote_count > 0 AND release_group_id IN (SELECT id FROM own) GROUP BY 1
+        ), seasonal AS (
+            SELECT DISTINCT r.release_group id FROM cat.mb_derived.release_group_tag r JOIN cat.mb_derived.tag t ON t.id = r.tag
+            WHERE r.count > 0 AND t.name IN ({', '.join(f"'{x}'" for x in SEASONAL_TAGS)})
+        )
+        SELECT o.*, d.first_year, coalesce(m.rating_count, 0) votes, coalesce(m.release_count, 0) editions, t.genres,
+               s.id IS NOT NULL OR regexp_matches(o.name, 'christmas|xmas|no[eë]l\\b|holiday album', 'i') seasonal
+        FROM own o LEFT JOIN cat.ref.release_group_first_dates_cc0 d ON d.release_group_id = o.id
+        LEFT JOIN cat.mb_derived.release_group_meta m ON m.id = o.id LEFT JOIN tagged t ON t.id = o.id LEFT JOIN seasonal s ON s.id = o.id
+    """)
+
+
 def project_song_albums(con) -> list[tuple[str, list]]:
     """Official studio albums and EPs containing a matched song, earliest first. No playback is implied."""
     return con.execute("""
         WITH versions AS (
-            SELECT DISTINCT family, rid FROM songs
-            UNION SELECT DISTINCT s.family, r.id FROM (SELECT DISTINCT family FROM songs) s
+            SELECT DISTINCT family, rid, aid FROM songs
+            UNION SELECT DISTINCT s.family, r.id, s.aid FROM (SELECT DISTINCT family, aid FROM songs) s
                   JOIN cat.mb_core.recording r ON r.gid::VARCHAR = s.family
         ), appearances AS (
-            SELECT DISTINCT v.family, rl.release_group rg FROM versions v
+            SELECT DISTINCT v.family, v.aid, rl.release_group rg FROM versions v
             JOIN cat.mb_core.track t ON t.recording = v.rid JOIN cat.mb_core.medium m ON m.id = t.medium
             JOIN cat.mb_core.release rl ON rl.id = m.release WHERE rl.status = 1
-        ), eligible AS (
-            SELECT a.family, g.gid::VARCHAR gid, g.name, c.name credit, d.first_year, p.name kind,
-                   EXISTS (SELECT 1 FROM cat.mb_core.artist_credit_name n JOIN songs s ON s.aid = n.artist
-                           WHERE n.artist_credit = g.artist_credit AND s.family = a.family) own
-            FROM appearances a JOIN cat.mb_core.release_group g ON g.id = a.rg
-            JOIN cat.mb_core.release_group_primary_type p ON p.id = g.type AND p.name IN ('Album','EP')
-            JOIN cat.mb_core.artist_credit c ON c.id = g.artist_credit
-            LEFT JOIN cat.ref.release_group_first_dates_cc0 d ON d.release_group_id = g.id
-            WHERE NOT EXISTS (SELECT 1 FROM cat.mb_core.release_group_secondary_type_join s WHERE s.release_group = g.id)
         )
-        SELECT family, list([gid, name, credit, first_year::VARCHAR, kind]
-                            ORDER BY kind = 'EP', first_year NULLS LAST, gid)[1:4]
-        FROM eligible WHERE own GROUP BY 1 ORDER BY 1
+        SELECT family, list(gid ORDER BY kind = 'EP', first_year NULLS LAST, gid)[1:4]
+        FROM (SELECT DISTINCT a.family, g.gid, g.kind, g.first_year FROM appearances a JOIN albums g ON g.id = a.rg AND g.aid = a.aid)
+        GROUP BY 1 ORDER BY 1
+    """).fetchall()
+
+
+def project_artist_albums(con) -> list[tuple[str, list[str]]]:
+    """Each artist's most prominent studio records, by public ratings and then by number of editions."""
+    return con.execute(f"""
+        SELECT h.mbid, list(a.gid ORDER BY a.votes DESC, a.kind = 'EP', a.editions DESC, a.first_year NULLS LAST, a.gid)[1:{ALBUMS_PER_ARTIST}]
+        FROM albums a JOIN heard h USING (aid) WHERE h.plays >= 5 GROUP BY 1 ORDER BY 1
+    """).fetchall()
+
+
+def project_albums(con, wanted: set[str]) -> list[tuple]:
+    return [row for row in con.execute("""
+        SELECT gid, any_value(name), any_value(credit), any_value(first_year), any_value(kind), any_value(votes), any_value(editions),
+               any_value(genres), any_value(seasonal) FROM albums GROUP BY 1 ORDER BY 1
+    """).fetchall() if row[0] in wanted]
+
+
+def project_song_flags(con) -> list[tuple[str, str]]:
+    """Songs that rarely make a good introduction. s is seasonal, c is a cover, t is mostly talking."""
+    return con.execute(f"""
+        WITH seasonal AS (
+            SELECT DISTINCT s.family FROM songs s JOIN cat.mb_derived.recording_tag r ON r.recording = s.rid
+            JOIN cat.mb_derived.tag t ON t.id = r.tag
+            WHERE r.count > 0 AND t.name IN ({', '.join(f"'{x}'" for x in SEASONAL_TAGS)})
+        ), covers AS (
+            SELECT DISTINCT s.family FROM songs s JOIN cat.mb_core.l_recording_work l ON l.entity0 = s.rid
+            WHERE l.link IN (SELECT link FROM cover_links)
+        ), groups AS (
+            SELECT DISTINCT s.family, rl.release_group rg FROM songs s JOIN cat.mb_core.track t ON t.recording = s.rid
+            JOIN cat.mb_core.medium m ON m.id = t.medium JOIN cat.mb_core.release rl ON rl.id = m.release
+        ), spoken AS (
+            SELECT family FROM groups g LEFT JOIN (
+                SELECT DISTINCT j.release_group rg FROM cat.mb_core.release_group_secondary_type_join j
+                JOIN cat.mb_core.release_group_secondary_type t ON t.id = j.secondary_type
+                WHERE t.name IN ({', '.join(f"'{x}'" for x in SPOKEN_TYPES)})) x USING (rg)
+            GROUP BY 1 HAVING bool_and(x.rg IS NOT NULL)
+        )
+        SELECT family, string_agg(flag, '' ORDER BY flag) FROM (
+            SELECT family, 's' flag FROM seasonal UNION SELECT family, 'c' FROM covers UNION SELECT family, 't' FROM spoken
+        ) GROUP BY 1 ORDER BY 1
     """).fetchall()
 
 
@@ -261,8 +355,11 @@ def project_tag_reach(con) -> dict:
 
 def project_context(con, generation: Path) -> dict:
     build_tables(con, generation)
-    return dict(links=project_links(con), songAlbums=project_song_albums(con),
-                artists=project_artists(con), tagReach=project_tag_reach(con))
+    build_albums(con)
+    song_albums, artist_albums = project_song_albums(con), project_artist_albums(con)
+    wanted = {key for _, keys in [*song_albums, *artist_albums] for key in keys}
+    return dict(links=project_links(con), songAlbums=song_albums, artistAlbums=artist_albums, albums=project_albums(con, wanted),
+                songFlags=project_song_flags(con), artists=project_artists(con), tagReach=project_tag_reach(con))
 
 
 def _write_private(path: Path, data: bytes) -> None:

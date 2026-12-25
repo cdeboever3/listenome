@@ -10,7 +10,7 @@ from pathlib import Path
 from .context import CONTEXT_TABLES, load_context, project_context, publish_context
 from .duckdb_runtime import DuckDBLimits, open_private_duckdb
 from .generations import load_verified_generation
-from .similarity import load_similarity
+from .similarity import project_similarity
 from .storage import LocalCatalogStore, compute_catalog_fingerprint, ensure_safe_subpath, sha256_file
 
 
@@ -54,6 +54,16 @@ def project_tables(con, generation: Path) -> dict:
         ) GROUP BY 1 ORDER BY 1
     """).fetchall()
     return dict(artist=artists, recording=recordings, album=albums, genres=genres)
+
+
+def played_artists(con, generation: Path) -> set[str]:
+    """Matched artists with at least five qualifying plays for one listener, the floor for any similarity evidence."""
+    con.read_parquet(str(generation / "resolved_tracks.parquet")).create_view("local_tracks")
+    return {row[0] for row in con.execute("""
+        SELECT DISTINCT a.resolved_artist_mbid::VARCHAR FROM local_tracks t JOIN local_artists a USING (local_artist_id)
+        WHERE a.match_scope = 'exact_artist' AND a.status IN ('verified','probable') AND t.qualifying_plays > 0
+        GROUP BY t.listener_id, a.resolved_artist_mbid HAVING sum(t.qualifying_plays) >= 5
+    """).fetchall()}
 
 
 PROVENANCE = ("resolution_schema_version", "generation_id", "source_history_sha256", "snapshot_id", "catalog_fingerprint")
@@ -112,7 +122,7 @@ def project(root: Path) -> dict:
             "tagsLicense": "CC-BY-NC-SA-3.0", **tables,
             # Optional. Compare works without it and falls back to fewer kinds of evidence.
             "context": load_context(private, provenance),
-            "similarity": load_similarity(store.root, {key for _, _, key in tables["artist"] if key}),
+            "similarity": project_similarity(con, store.root, played_artists(con, generation)),
         }
 
 
