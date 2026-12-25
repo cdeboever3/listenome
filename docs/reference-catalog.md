@@ -8,7 +8,7 @@ explicitly deferred capabilities, and the operational runbook for **M4.9C** real
 ## 1. Selected Snapshot & Verified Acquisition State
 
 - **Snapshot ID**: `mb-20261216-002810__canon-20261217-080002`
-- **State**: `acquired` (recorded in `manifests/latest-acquired.json`; `manifests/latest.json` is strictly reserved for fully extracted and DuckDB-validated catalogs)
+- **State**: `validated` in `manifests/latest.json`. The 147 tables contain 411,359,149 rows. The validated snapshot occupies 22.42 GiB including archives.
 - **Inclusion profile**: `core: true`, `derived: true`, `caa: true`, `canonical: true`
 - **Public catalog root**: `../listenome-catalog/` (physically disjoint from `../listenome-private/` and outside Git)
 
@@ -22,13 +22,17 @@ explicitly deferred capabilities, and the operational runbook for **M4.9C** real
 
 ---
 
-## 2. M4.9C Execution Plan (Deferred Until Review Sign-Off)
+## 2. M4.9C execution record and runbook
 
-Do not execute full extraction or six-history resolution until independent review approves the remediation checkpoint.
+**Gate 2 passed for the owner only** on 2026-12-24 at `13f0f5c`. The isolated reproductions rejected case aliases of the repository, catalog and protected source, preserved the hard-linked partial victim, and withheld incompatible recording credits and live versions. A credit including the artist remained probable. The first complete synthetic build and repeat build agreed across DuckDB, snapshot and latest manifests. On the real snapshot the same three stores agreed with a full digest recomputation, fingerprint `8a223a98041c717bec8d287a1050007cfb1cf3ff8ab50d83294a0d05b033835d`.
+
+Archive verification passed. The prepared owner records matched the canonical owner selection row by row after remapping references. Source hashes, entity cardinality, qualifying plays, observed and estimated time and unknown-duration counts reconciled. Resolution and evaluation completed with the limits below. For an existing validated snapshot and matching prepared history, skip extraction, database build and preparation.
+
+Keep the remaining five listeners on hold. The private report in `../listenome-private/owner-evaluation/report.md` covers the benchmarks, review and resource measurements. A release track identifier can occupy the imported recording identifier field. Check its namespace and the linked recording, release, version and credit before treating it as evidence. An exact recording disagreement can still share a canonical family. Read the evaluation JSON's `precision_pct` fields as concordance among attempts against held-out imported identifiers. Provider eligibility differs across runs. Use local evidence only for private review, even where the generated sample suggests web lookup.
 
 ### Pre-flight Requirements
 
-- **Disk headroom**: Maintain at least **30 GiB** free disk space throughout every step (`MIN_FREE_DISK_GIB = 30.0`, enforced automatically before download and extraction). Current available space: ~285 GiB.
+- **Disk headroom**: Maintain at least **30 GiB** free disk space throughout every step (`MIN_FREE_DISK_GIB = 30.0`, enforced automatically before download and extraction). Check current space with `df -h .`.
   - Expected footprint during M4.9C: ~10.3 GiB compressed snapshots + ~12–18 GiB ZSTD Parquet tables + ~0.5–1.5 GiB `catalog.duckdb` + up to 8 GiB bounded transient DuckDB spill = ~30–38 GiB peak total (~247+ GiB remaining headroom).
 - **Resource caps**: Pass explicit DuckDB limits on every command:
   - `--memory-limit 4GB` (adjust to `6GB` only if host RAM permits)
@@ -107,7 +111,28 @@ Do not execute full extraction or six-history resolution until independent revie
 
 ---
 
-## 3. Explicitly Disabled or Deferred Functionality
+## 3. Snapshot exploration
+
+Read-only DuckDB counts below use the validated MusicBrainz snapshot. Counts describe catalog metadata, with uneven coverage and overlapping roles. They do not establish listenership or popularity.
+
+| Catalog observation | Count |
+|---|---:|
+| Artists / artist credits / multi-artist credits | 3,072,060 / 4,017,789 / 2,187,181 |
+| Releases / groups / recordings / works | 6,022,216 / 4,719,421 / 41,427,998 / 2,938,858 |
+| Artists with area / begin area | 1,526,506 / 508,601 |
+| Artists with begin / end year | 615,213 / 158,590 |
+| Member-of-band / collaboration links | 669,540 / 9,490 |
+| Recordings linked to works by performance / with producer | 7,983,010 / 1,833,606 |
+| Works with composer / writer / lyricist | 2,085,402 / 548,878 / 870,016 |
+| Genre / community tag vocabulary | 2,232 / 247,910 |
+| Artists with positive genre votes / tags | 224,089 / 277,092 |
+| Groups with positive genre votes / tags | 1,642,293 / 1,682,500 |
+| Recordings with positive genre votes / tags | 2,065,312 / 2,398,757 |
+| Cover Art Archive rows / releases / groups with front metadata (last two counts) | 7,801,031 / 4,008,066 / 3,266,404 |
+
+Begin area and lifespan fields can refer to birth or formation. They are imperfect proxies for origin and activity. Credit co-occurrence and explicit collaborations describe different relationships. Cover metadata alone provides no offline image files.
+
+## 4. Explicitly Disabled or Deferred Functionality
 
 The following capabilities remain intentionally disabled or deferred beyond M4.9C:
 

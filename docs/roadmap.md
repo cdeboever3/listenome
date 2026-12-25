@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 through M4.8 are accepted and consolidated on `main` at the annotated `m4.8-complete` checkpoint. M4.9 has yet to start and requires owner direction on scope.
+M1 through M4.8 are accepted and consolidated on `main` at the annotated `m4.8-complete` checkpoint. M4.9 is in progress on the reference catalog branch. Owner evaluation is complete and awaits review.
 
 ## M1 — Foundation and design exploration
 
@@ -52,6 +52,12 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Delivered [full-screen Historical highlights](timeline.md#m48--full-screen-exploration), [representative artwork with official-release fallback](artwork.md#representative-cover-selection) and one On This Day disclosure for date coverage and story evidence. Artwork coverage is independent of [album-story eligibility](memories.md#why-album-memories-are-missing).
 - The approved artwork refresh left 41 provider failures eligible for an explicitly authorized retry. The cache held 96 displayable covers at consolidation. See the [refresh evaluation](artwork.md#evaluation-on-the-original-150-albums).
 - [Five visualization ideas](visual-explorations.md) remain proposals. Broader browser and assistive technology verification, sharing and deployment remain future work.
+
+## M4.9 — Local reference catalog
+
+- The [validated snapshot and owner run](reference-catalog.md) passed the focused Gate 2 checks at `13f0f5c`. Private resolution preserved the canonical history and reconciled owner events, plays and duration categories.
+- Hold the remaining five histories pending owner review. First distinguish imported track and recording identifiers, calibrate exact recording claims against version and edition evidence, and rerun the paired masked benchmarks. Keep review examples, sample labels and mappings outside Git.
+- No canonical identity migration, online artwork lookup, external synchronization, deployment or M5 work is authorized.
 
 ## M5 — People and discovery
 
