@@ -2,7 +2,7 @@
 
 ## North star
 
-Listenome turns a person's listening life into an interactive record collection. Explore changing tastes and eventually compare histories and discover music through friends and family. Keep it inviting to nontechnical listeners while retaining credible analysis and transparent uncertainty.
+Listenome turns a person's listening life into an interactive record collection. Explore changing tastes, compare histories and discover music through friends and family. Keep it inviting to nontechnical listeners while retaining credible analysis and transparent uncertainty.
 
 ## Information architecture
 
@@ -13,8 +13,9 @@ Organize the application around what the listener wants to do. Show only working
 | History | Explore a listening life over time | Timeline, Artist heatmap, Artist ranks, Listening activity, years, months and daily diaries |
 | Library | Inspect a collection | Searchable artist, album and track rankings, spotlight and profiles |
 | On This Day | Rediscover music | Recorded years, music highlights, anniversaries and links to diaries |
+| Compare | Explore another collection | Shared favorites, distinctive artists and recordings, genres, suggestions and first recorded days |
 
-History is the landing page. An album, track or artist can be reached from any relevant context. Keep the period scope on profiles opened from a diary, summary or anniversary. Keep the previous range available on return. Compare and Discover are future destinations. The workflows below include future work.
+History is the landing page. An album, track or artist can be reached from any relevant context. Keep the period scope on profiles opened from a diary, summary or anniversary. Keep the previous range available on return. Discovery lives within Compare. The workflows below include future work.
 
 ## Shared listening context
 
@@ -81,25 +82,11 @@ Playback is not a reliable indicator of personal preference. Repeated bedtime li
 
 ## M5 — Shared musical interests and friend-powered discovery
 
-M5 focuses primarily on **shared musical interests and discovery through friends' listening libraries**, rather than simultaneous historical listening or collapsing a musical relationship into a single compatibility score.
+[Compare](compare.md) puts the selected listener and a friend side by side. Start with their shared favorites, switch to the music that matters more to one of them, or look for music with plays in only one library. Explore artists, recording families, genres and observed album groups. First recorded dates open each listener's diary independently.
 
-### Core M5 priorities
+The friend's shelf offers three paths into their library. Try an artist connected to a shared favorite, go deeper with a specific recording, or follow a genre both listeners return to. Each suggestion links to the actual listening evidence. Missing matches leave room for earlier listening or incomplete records.
 
-- **Shared favorites across identity levels**: Surface shared favorite artists, canonical recording families, named albums/release groups, and genres across consenting pairs or groups using M4.9's empirically calibrated identity policies (individual artists, canonical recording families, and release groups; keeping exact recordings and exact releases experimental). Clearly distinguish **observed album listening** from **inferred album associations** when comparing histories whose exports omit album metadata.
-- **Distinctive musical interests**: Highlight what makes each listener's library distinctive alongside what they hold in common, rather than reducing musical relationships to one similarity number.
-- **Visual exploration of taste intersection and divergence**: Provide clear, comparative views showing where friends' libraries overlap, diverge, and complement each other while disclosing coverage windows, history-size asymmetry, and unresolved/ambiguous shares.
-- **Explainable recommendations from friends' libraries**: Derive concrete, evidence-backed recommendations directly from friends' listening libraries, grounded in specific shared interests rather than opaque scores.
-
-### Examples of desired M5 observations
-
-- *"You and a friend share a strong interest in several artists. Here are some of their favorite artists that are largely absent from your listening history."*
-- *"A friend has listened extensively to albums by an artist you know primarily through one album."*
-- *"You and a friend share substantial interest in a genre, but their library contains artists within that genre you haven't explored."*
-
-### Scope boundaries for M5
-
-- **Shared historical listening periods** (whether two friends listened at the same time) remain an optional secondary lens, not the central purpose of M5.
-- **Explicitly deferred beyond M5**: Broader collaborative filtering, ListenBrainz-based population recommendation models, knowledge-graph recommendations, and AI-assisted exploration remain in future milestones (M7).
+The current experience compares one pair at a time. Group views, common-period analysis, relationship graphs, population recommendations and AI-assisted exploration remain future work.
 
 ## Future catalog-enabled capabilities (M4.9 foundation)
 
@@ -111,7 +98,7 @@ M4.9 establishes MusicBrainz as Listenome's local-first, provider-independent re
 - **Musical knowledge graph (artist relationships, side projects, collaborations, and shared creative credits)**: Treat MusicBrainz's typed, dated, directional relationship tables (`l_artist_artist`, `l_artist_recording`, `l_artist_work`, `l_artist_release`, `l_recording_work`, `l_artist_label`, etc.) as a structured musical knowledge graph. Explore band memberships, lineups over time, side projects, collaborations, producers, songwriters, remixers, cover versions of shared musical works, and shared labels—always anchored to verified relationship types, dates, direction, and credits.
 - **Geographic exploration of musical tastes**: Map artists' MusicBrainz areas, begin areas, places, and ISO-3166 country codes onto listening histories over time, revealing regional scenes, international shifts, and geographic diversity while preserving incomplete-area uncertainty.
 - **Album-centered listening insights**: Combine verified release-group structure, ordered track lists, and release status with local listening evidence to support deeper album journeys, track-list completeness views, and representative artwork—without inventing album playback history for source exports that lack reliable album identity.
-- **Cross-listener comparisons using harmonized catalog identities**: Unify listener-scoped Spotify, Last.fm, and future provider catalogs onto shared MusicBrainz artist, recording, and release-group MBIDs so M5 group and pairwise comparisons operate on consistent global entities across heterogeneous providers, while keeping each listener's private history, coverage windows, and denominators independent.
+- **Cross-listener comparisons using harmonized catalog identities**: Unify listener-scoped Spotify, Last.fm, and future provider catalogs onto shared MusicBrainz artist, recording, and release-group MBIDs so future group views and current pairwise comparisons operate on consistent global entities across heterogeneous providers, while keeping each listener's private history, coverage windows, and denominators independent.
 - **Explainable recommendations based on musical relationships**: Surface transparent, evidence-backed recommendations grounded in the musical knowledge graph (e.g., "side project of an artist you played 400 times," "produced by the same producer as three of your top albums," "shares band members with two artists you rediscovered") alongside friend-based overlap, with explicit citations to catalog relationships rather than opaque scores.
 - **ListenBrainz-based population-level recommendation models**: Incorporate future ListenBrainz derived datasets (artist/recording similarity, collaborative filtering models, and population listening statistics) as an optional, cleanly attributed population layer—evaluated rigorously with temporal holdouts and kept distinct from personal and friend-based evidence.
 - **AI-assisted research and exploration of listening histories and music catalog relationships**: Support optional, permission-aware conversational or guided research over bounded, deterministic analytical and knowledge-graph tools (answering questions that join personal listening trajectories with discographies, eras, genres, geography, and artist relationships), without transmitting raw listening histories to external services or replacing deterministic statistics with unverified model claims.

@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test'
 import react from '@vitejs/plugin-react'
+import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { createServer } from 'vite'
 import { localHistoryPlugin } from '../../scripts/local-history.ts'
-import { localArtworkRoute, localHistoryRoute } from '../../src/data/local-history.ts'
+import { localArtworkRoute, localCompareRoute, localHistoryRoute } from '../../src/data/local-history.ts'
 import { snapshot } from '../../src/data/snapshot.ts'
 import type { History } from '../../src/domain/model.ts'
 
@@ -193,6 +194,61 @@ test('local startup opens a prepared history and falls back to the demo when nec
     await page.goto(origin)
     await expect(demo).toBeVisible()
     await expect(page.locator('.notice[role=status]')).toContainText('Could not open the prepared history')
+  } finally {
+    await server.close()
+  }
+})
+
+test('private comparison checks snapshot binding and keeps both listeners out of navigation state', async ({page},info) => {
+  const path = info.outputPath('history.listenome.gz')
+  await mkdir(dirname(path), { recursive:true })
+  const bytes = gzipSync(JSON.stringify(snapshot({
+    ...fixture,
+    listeners: [...fixture.listeners,{id:'peer',name:'Second Person',timeZone:'UTC'}],
+    imports: [...fixture.imports,{...fixture.imports[0],id:'import-other',accountId:'other'}],
+    accounts: [...fixture.accounts,{id:'other',listenerId:'peer',provider:'spotify'}],
+    events: [...fixture.events,{...fixture.events[0],id:'second',listenerId:'peer',accountIds:['other'],observationIds:['observation-other:0']}],
+  })))
+  await writeFile(path,bytes)
+  const server = await createServer({
+    configFile:false,plugins:[react(),localHistoryPlugin(path)],
+    server:{host:'127.0.0.1',port:0,hmr:false,watch:null}, logLevel:'silent',
+  })
+  try {
+    await server.listen()
+    const origin = server.resolvedUrls!.local[0]
+    const url = new URL(localCompareRoute,origin).href
+    const denied = await page.request.get(url)
+    expect(denied.status()).toBe(204)
+    expect(denied.headers()['cache-control']).toBe('no-store')
+    let digest = 'wrong'
+    await page.route(url, route => {
+      const body = gzipSync(JSON.stringify({
+        provenance:{ resolution_schema_version:3, snapshot_id:'demo', catalog_fingerprint:'demo',
+          source_history_sha256:digest,generation_id:'test' },
+        artist:[['artist','verified','cross-artist']], recording:[['recording','probable','cross-recording']],
+        album:[['album','missing_source_album',null]], genres:[], tagsLicense:'CC-BY-NC-SA-3.0',
+      }))
+      return route.fulfill({ body, headers:{ 'Content-Length':String(body.length),'Content-Type':'application/gzip' } })
+    })
+    await page.goto(origin+'#/compare')
+    await expect(page.getByText(/Compare needs a prepared history/)).toBeVisible()
+    digest = createHash('sha256').update(bytes).digest('hex')
+    await page.reload()
+    await expect(page.locator('.pair-row')).toHaveCount(1)
+    await page.getByRole('button',{name:'Albums',exact:true}).click()
+    await expect(page.getByText(/need named albums/)).toBeVisible()
+    await page.getByRole('button',{name:'Recordings',exact:true}).click()
+    await page.getByLabel('Search comparison').fill('Fixture')
+    await page.locator('.pair-row').click()
+    expect(new URL(page.url()).hash).toBe('#/compare')
+    await expect(page).toHaveTitle('Compare · Listenome')
+    expect(await page.evaluate(() => JSON.stringify(history.state))).not.toMatch(/fixture|peer|second|cross|recording/i)
+    await page.locator('.pair-evidence button').last().click()
+    await expect(page).toHaveTitle('Library · Listenome')
+    expect(new URL(page.url()).hash).toBe('#/library')
+    await page.goBack()
+    await expect(page.getByLabel('Search comparison')).toHaveValue('Fixture')
   } finally {
     await server.close()
   }

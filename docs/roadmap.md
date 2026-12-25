@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 through M4.95 are accepted and consolidated on `main` at the annotated `m4.95-complete` checkpoint. M5 (shared musical interests and friend-powered discovery) is the next planned milestone.
+M1 through M4.95 are accepted and consolidated on `main` at the annotated `m4.95-complete` checkpoint. M5 is implemented on `milestone/m5` and awaits product-owner review. Consolidation, pushing, deployment and M6 have not started.
 
 ## M1 — Foundation and design exploration
 
@@ -68,17 +68,13 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Integrated cached artwork consistently across Archive: primary square artwork column (144–170 px desktop) and uncropped 1–3 cover compositions in On This Day memories and seasonal banners (preserving observed-album vs nearby-representative provenance), 1–3 covers in Artist Spotlight, favorite-album cover shelves in Artist Profiles, hero covers on Album Profiles, and a compact 6-card Album Gallery plus inline thumbnails in Library, cleanly collapsing missing-artwork slots without oversized placeholders.
 - Verified with Python `pytest`, TypeScript `typecheck`, `lint`, unit tests, production build, and Playwright desktop/tablet/mobile visual checks in light and dark themes. Optional larger overnight batches (~9.1–9.5 hours for the remaining 9,277 eligible owner RGs) remain opt-in under owner control.
 
-## M5 — People and discovery
+## M5 — Compare and discovery (awaiting acceptance)
 
-- **Primary focus**: Shared musical interests and explainable discovery through friends' listening libraries, rather than simultaneous historical listening or collapsing relationships into a single compatibility score. See [M5 product direction](product.md#m5--shared-musical-interests-and-friend-powered-discovery).
-- **Core priorities**:
-  - Shared favorite artists, canonical recording families, named albums/release groups, and genres across arbitrary pairs and groups.
-  - Distinctive musical interests within each listener's library alongside shared favorites.
-  - Visual exploration of where musical tastes intersect and diverge (listener-by-artist comparisons, normalized/absolute shares, and transparent coverage/abstention context) without reducing relationships to one similarity score.
-  - Explainable recommendations derived directly from friends' libraries and grounded in specific shared interests (e.g., favorite artists of a friend with whom you share several core artists; deeper discography/albums of a shared artist; unexplored artists inside a shared genre).
-- **Identity & metadata policy**: Use M4.9's calibrated read-only harmonization overlay at **individual artist**, **canonical recording-family**, and **release-group** levels; clearly distinguish observed album listening from inferred album associations, and keep exact recordings/releases experimental.
-- **Secondary / deferred scope**: Shared historical listening periods (and [cross-listener memories](memories.md#future-work)) remain an optional secondary lens, not the core focus of M5. Broader collaborative filtering, ListenBrainz-based population models, knowledge-graph recommendations, and AI-assisted exploration remain deferred to M7.
-- **Gate**: Analytically validated synthetic fixtures, accessibility, linked interactions, comparison denominator correctness, and optional virtual family profile with strict no-double-counting semantics.
+- Added pair selection, mirrored preferences, recording families, observed album groups, weighted genre tags and evidence links to both libraries. First recorded days open Pacific diaries. See [product direction](product.md#m5--shared-musical-interests-and-friend-powered-discovery).
+- Added deterministic artist, recording and shared-genre recommendations, with conservative checks for unresolved listening. The [methodology and private evaluation](compare.md) document the alternatives, ranking rules, metadata limitations and performance sample.
+- Checked the matching six-history generation across all 15 pairs and both directions. No private pair has named albums on both sides. All 495,569 qualifying plays were conserved. The private review file contains 164 suggestions. Independent review prompted title and same-name vetoes and a stricter discography breadth comparison.
+- Python and TypeScript tests, lint, typecheck, production build and synthetic Playwright checks passed. Desktop, tablet and phone captures in both themes are in the ignored screenshots directory.
+- Owner review should assess the usefulness of suggestions, the chart and the treatment of incomplete evidence. Group UI, aligned historical periods, listening attribution, external recommendations and graph or AI discovery remain outside M5. Next step is owner acceptance before consolidation.
 
 ## M6 — Private Cloudflare deployment and sharing (requires explicit approval)
 
@@ -109,7 +105,7 @@ Keep changes within approved roadmap scope.
 | Metrics | Evaluate short-play thresholds and track equivalents after reviewing duration confidence | Future curation |
 | Identity | Use M4.9 harmonized MBIDs as read-only overlay: individual artists (V+P, V-only toggle), canonical recording families (V+P), and named release groups; keep exact recordings/releases experimental and disclose coverage/abstention | M5 |
 | Storage | Keep gzip ledgers and bounded in-memory queries. Profile broader comparison workloads before considering a worker or columnar reads | M5/M6 |
-| Exact genre data/source | Multi-label, weighted/nonexclusive clearly documented; no dependency until authorized metadata | M5/M7 |
+| Exact genre data/source | Positive MusicBrainz artist genre tags, fractional weights, untagged residual and local CC BY-NC-SA limits | M5/M7 |
 | Recommendation scoring | Transparent normalized share gaps; predictive version requires temporal evaluation | M5/M7 |
 | Sharing granularity | Summary-level opt-in; owner raw access only; kids private | M6 |
 | Cloudflare persistence/hosting | Static first, evaluate Worker/D1/R2 after workload and privacy design | M6 |

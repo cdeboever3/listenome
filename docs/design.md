@@ -22,6 +22,10 @@ Keep the picker in reach. Use one optional cross-year observation with diary lin
 
 We considered a sleeve gallery, a year-by-year top-three list and a small artist trajectory in every entry. The local imports rarely supplied reliable album names outside the longest history. The gallery would fill with missing art, the list mixed unrelated music and the charts duplicated profile detail. The chosen layout spends that space on linked music, with full evidence behind disclosures. See [review notes](memories.md).
 
+## Compare
+
+[Side by side](compare.md) centers the music between mirrored shares. Keep both values visible at rest, move them above the bars on phones and preserve names when artwork is missing. The friend’s shelf sits alongside the chart on desktop. A jump control reaches it directly when the layout stacks. Pair-specific filters and open evidence survive a profile visit. Linked first recorded days come after the music. The [design comparison](compare.md#what-connects-two-libraries) records the scatterplot, composition and genre alternatives.
+
 ## Visualization principles
 
 - Favor Tufte-inspired information density. Use restrained rules and ticks, direct labels where space allows, and color that carries meaning. Let the editorial layout give the chart its context.
@@ -49,7 +53,7 @@ Archive uses inline chart disclosures and a short, optional temporal walkthrough
 ## Global interface
 
 - Desktop-first, responsive without losing core tasks on a tablet/phone. On smaller screens prioritize controls and content; allow labeled chart pan/zoom or accessible alternate summary views for dense plots, not tiny illegible axes.
-- Keep navigation, page titles and breadcrumbs consistent. Reserve Compare and Discover for later milestones.
+- Keep navigation, page titles and breadcrumbs consistent. Keep discovery in Compare.
 - A persistent context bar or equivalent controls selected listener, dates (presets/custom), metric and attribution view. Support entity level/time granularity where relevant.
 - Chart labels, tick fonts, tooltips, colors, margins and empty/error states use the same design tokens as the shell. Data first; avoid heavy card outlines, grid-of-KPI boilerplate or gratuitous chart descriptions.
 - Consistent artist/listener palettes within a view and stable identity assignments across views. With many artists, avoid promising a unique distinguishable color for every thousands of artists. Use direct labels, selection states, opacity and markers as necessary; avoid conveying meaning through color alone.

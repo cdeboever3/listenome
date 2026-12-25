@@ -1,6 +1,6 @@
 # Listenome
 
-Explore one person's music history across services. Archive brings together History, Library and On This Day. Five fictional listeners across 2015–2025 are included, with an optional local importer for Spotify and Last.fm. The demo runs independently of every private file.
+Explore music histories across services. Archive brings together History, Library, On This Day and Compare. Five fictional listeners across 2015–2025 are included, with an optional local importer for Spotify and Last.fm. The demo runs independently of every private file.
 
 ## Run locally
 
@@ -23,11 +23,17 @@ For static output in `dist/`, run `npm run build`, then `npm run preview` and vi
 4. Run `npm run import`. This rebuilds the private ledgers, browser file and aggregate diagnostics from the mapped originals. Check counts and rejections in `../listenome-private/diagnostics.json`. Repeat after changing the mapping or exports.
 5. Open or reload the local development app. For manual loading, choose **Open history** and select **`../listenome-private/history.listenome.gz`**.
 
-The dev server streams the prepared snapshot to same-origin requests on a loopback-only listener with caching disabled. A missing snapshot starts the demo. The file picker appears on loopback hosts, including the local production preview. The browser keeps the opened snapshot in memory. Private files contain all mapped histories and are unencrypted. Keep both sibling folders private and outside Git, static assets, screenshots and shared logs. Import and exploration require no credentials, Python, APIs or cloud services.
+The dev server streams the prepared snapshot to same-origin requests on a loopback-only listener with caching disabled. A missing snapshot starts the demo. The file picker appears on loopback hosts, including the local production preview. The browser keeps the opened snapshot in memory. Private files contain all mapped histories and are unencrypted. Keep both sibling folders private and outside Git, static assets, screenshots and shared logs. Single-listener exploration and imports need no Python environment. All browsing works offline.
 
 ### Optional local artwork
 
 Run `npm run artwork` for offline coverage. Review the [scope, cache and provider requirements](docs/artwork.md) before opting in. Only `npm run artwork -- --online --limit 25` or another explicit online batch sends artist and album identities or public IDs to MusicBrainz and Cover Art Archive. Use only with permission. No listening events, dates, frequencies or listener IDs are sent. The prepared history reads cached covers on reload. Missing covers retain the disc placeholder.
+
+## Compare libraries
+
+Open [Compare in the demo](http://127.0.0.1:5173/?demo=1#/compare). The header selects the listener receiving suggestions. Choose a friend with **Compare with**. Open a mirrored row for totals and profile links, or follow a suggested recording into the friend's library. See [methodology and evaluation](docs/compare.md).
+
+For private comparisons, start `npm run dev` in the Python environment from `pyproject.toml` with the [validated catalog and matching resolution generation](docs/reference-catalog.md#5-reproducibility--catalog-refresh-procedures) in place. The server uses `python` from PATH or the executable specified by `LISTENOME_PYTHON`. Open the prepared history and select Compare. Reload after a catalog refresh. A stale or missing generation, a manually selected private file or a missing Python dependency leaves single-listener features available. No artwork download is required.
 
 ## Explore
 
@@ -56,6 +62,8 @@ npm run benchmark
 
 The synthetic Chromium suite uses its own preview on port 4183. It writes ignored synthetic captures to `screenshots/`, including desktop, tablet, and phone views and dark-mode previews. The optional final command needs the private import and runs a separate Chromium check on port 4193 without screenshots or traces. It reports timings, heap, errors and blocked requests, including a [temporal workload](docs/imports.md#m45-performance-sample).
 
+Run `node scripts/compare.ts` with the prepared six-history generation to check all pairs. This writes sensitive examples and diagnostics to `../listenome-private/m5-evaluation.json` and prints only aggregates. The Compare browser tests use synthetic histories and write six ignored captures under `screenshots/Compare-*.png`.
+
 Run `node scripts/memories.ts` for a local aggregate calendar sweep and sampled evidence checks. See the [private inspector instructions](docs/memories.md#local-review). For the optional local MusicBrainz reference catalog pipeline (`pyproject.toml`), run `pytest` from `listenome/`.
 
-See [analysis and storage](docs/architecture.md), [import results](docs/imports.md), [reference catalog](docs/reference-catalog.md), [local artwork](docs/artwork.md), [design questions](docs/design.md) and the [roadmap](docs/roadmap.md). M4.95 (catalog-backed album artwork integration and expanded local cover coverage) is consolidated on `main`. M5 remains pending. Sharing and deployment require separate approval.
+See [analysis and storage](docs/architecture.md), [import results](docs/imports.md), [reference catalog](docs/reference-catalog.md), [local artwork](docs/artwork.md), [design questions](docs/design.md) and the [roadmap](docs/roadmap.md). M4.95 (catalog-backed album artwork integration and expanded local cover coverage) is consolidated on `main`. M5 is on `milestone/m5` for product-owner review. Sharing and deployment require separate approval.

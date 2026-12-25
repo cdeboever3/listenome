@@ -71,6 +71,10 @@ M4.95 connects `scripts/enrich-artwork.ts` cleanly to validated M4.9 local catal
   ```
 - **Listeners without album metadata**: Exports lacking album names (such as Spotify standard histories) keep placeholder albums local and unqueried; M4.95 never infers observed album playback from recording-level catalog links and omits empty placeholder chrome in the UI.
 
+## Compare
+
+Compare reuses the Archive cover component and provider. The chart selects an available sleeve from the matched row's observed albums, prioritizing plays and then local ID. It can use the other listener's observed sleeve when the first side lacks artwork. Artist suggestions can use a representative album by that artist. Go deeper uses only the proposed recording's observed albums. None of these choices creates album evidence for another listener or affects ranking. Missing artwork collapses without a provider request.
+
 ## Cache and provenance
 
 The cache lives in the private sibling at `../listenome-private/artwork/`. The versioned `artwork.json` contains canonical album IDs, matching evidence, source MusicBrainz IDs and artwork statuses. Available records include a relative image file and the approved-front flag, original thumbnail URL, retrieval time and a release artwork page for provenance. The CLI writes images and manifest updates atomically under an exclusive run lock. If interrupted before it can clean up the lock, verify no run is active before removing `.enrichment.lock`. To stop using covers, move the artwork directory out of this location and reload. To discard the cache, remove that directory and any preview file after stopping active runs. Treat the cache as private and keep it outside the repository, demo data and shared artifacts.

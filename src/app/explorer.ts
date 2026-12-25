@@ -4,15 +4,26 @@ import type { CalendarPeriod, ChartPeriod } from '../analytics/calendar.ts'
 import type { History, Query } from '../domain/model.ts'
 import type { Membership, Smoothing } from '../analytics/highlights.ts'
 import type { Aggregation } from '../domain/report.ts'
+import type { Lens, Order } from '../analytics/compare.ts'
 import { initialQuery, range } from './query.ts'
 
 export type EntityKind = 'artist' | 'album' | 'track'
 export type EntityRoute = { kind: EntityKind; id: string }
 export type HistoryChart = 'heatmap' | 'streamgraph' | 'ranks' | 'activity'
-export type Area = 'library' | 'history' | 'memories'
+export type Area = 'library' | 'history' | 'memories' | 'compare'
 export type Destination = CalendarPeriod | null
 
+export type CompareState = {
+  peer: string
+  lens: Lens
+  order: Order
+  strict: boolean
+  find: string
+  page: number
+  expanded: string
+}
 type Explorer = {
+  comparison: CompareState
   area: Area
   entity: EntityRoute | null
   destination: Destination
@@ -49,6 +60,7 @@ export const featuredLimit = 24
 
 function defaults(data: History, area: Area = 'history'): Explorer {
   return {
+    comparison: { peer: '', lens: 'artist', order: 'shared', strict: false, find: '', page: 0, expanded: '' },
     area,
     entity: null,
     destination: null,
@@ -85,11 +97,18 @@ function option<T extends string>(choices: T[], value: string | null, fallback: 
 function read(data: History, privateData: boolean): Explorer {
   const [path, search] = location.hash.slice(1).split('?')
   const [, area, scale, key, profileKind, profileId] = path.split('/')
-  const state = defaults(data, area === 'library' || area === 'memories' ? area : 'history')
+  const state = defaults(data, area === 'library' || area === 'memories' || area === 'compare' ? area : 'history')
   if (privateData) return state
 
   const params = new URLSearchParams(search)
   const listener = data.listeners.find(({ id }) => id === params.get('listener')) ?? data.listeners[0]
+  state.comparison = {
+    ...state.comparison,
+    peer: data.listeners.find(l => l.id === params.get('peer'))?.id ?? '',
+    lens: option<Lens>(['artist','album','recording','genre'], params.get('lens'), 'artist'),
+    order: option<Order>(['shared','left','right','only'], params.get('order'), 'shared'),
+    strict: params.has('verified'),
+  }
   const query = initialQuery(data, listener)
   const limits = range(data, listener.id)
   const startDate = params.get('from') ?? query.startDate
@@ -164,6 +183,13 @@ function hash(state: Explorer, privateData: boolean): string {
     chart: state.chart,
     interval: state.aggregation,
   })
+  if (state.area === 'compare') {
+    const { peer, lens, order, strict } = state.comparison
+    if (peer) params.set('peer', peer)
+    params.set('lens', lens)
+    params.set('order', order)
+    if (strict) params.set('verified', '1')
+  }
   if (query.metric === 'duration') params.set('metric', query.metric)
   if (query.view === 'complete') params.set('view', query.view)
   if (query.artistId) params.set('focus', query.artistId)
