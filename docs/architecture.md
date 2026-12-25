@@ -4,7 +4,7 @@
 
 React, strict erasable TypeScript, ES modules and Vite produce relative static assets. Node 26.5.0 and npm 11.17.0 run the CLI and tests. Native SVG and CSS retain control over gaps, labels, keyboard interaction and responsive layout. Fonts and Lucide icons ship locally. The only additional dependency is pinned development package `fflate` for reading selected ZIP members in memory in Node. Node zlib and browser DecompressionStream handle gzip.
 
-- `src/domain` defines listeners, accounts, imports, immutable observations, catalogs, canonical events, coverage, rules, queries and results. Artist, album, recording and release track have independent IDs. Local catalogs are scoped to a listener to avoid changing one history as a side effect of adding another. Shared artist IDs for comparisons require a later mapping.
+- `src/domain` defines listeners, accounts, imports, immutable observations, catalogs, canonical events, coverage, rules, queries and results. Artist, album, recording and release track have independent IDs. Local catalogs are scoped to a listener to avoid changing one history as a side effect of adding another. Cross-listener harmonization is supplied as a separate read-only M4.9 overlay without mutating local IDs.
 - `scripts/files.ts` validates a private directory-to-account mapping. `src/ingest` turns documents into observations and resolves entity references in a separate pass. A new provider needs discovery, format parsing, explicit time semantics and a reconciliation policy. Preserve the core event and query interface.
 - `src/analytics/reconcile.ts` groups observations per listener and returns a History plus review candidates. Each event carries the primary observation ID, all supporting IDs and accounts, alternate track IDs, a confidence class and evidence. Matching policies and measured results are in [imports](imports.md).
 - `scripts/process.ts` checks conservation, writes private ledgers and exports a compact History projection. `src/data/snapshot.ts` restores it at loopback development startup or on explicit file selection. The dev-only route reads one prepared snapshot, checks the actual loopback bind address and browser request metadata, and disables caching. Static previews start with synthetic data. The independent synthetic adapter uses the same reconciliation and analysis. Change `generateLibrary({ seed, scale })` to vary fictional sessions for tests.
@@ -82,6 +82,18 @@ The demo bypasses the cache. Static builds, previews and histories selected thro
 ## Contextual help and tour state
 
 Chart help uses a named button and an inline disclosure with reading and interaction guidance for the active visualization modes. Essential axes, units and coverage stay visible beside the data. Opening or closing inline help keeps focus on the trigger. The optional temporal walkthrough uses a native modal with local completion or dismissal stored separately by tour ID. Escape dismisses, focus returns to the trigger and restarting clears the preference. The walkthrough leaves the current route and query intact.
+
+## Reference catalog and harmonization overlay (M4.9)
+
+`catalog/` implements a local-first Python and DuckDB pipeline over official MetaBrainz snapshots stored in `../listenome-catalog/`, physically disjoint from `../listenome-private/` and outside Git. Extracted Parquet tables are separated by license tier (`cc0/` vs `supplementary_cc_by_nc_sa/`) and exposed through read-only `catalog.duckdb` views anchored to a deterministic `catalog_fingerprint`.
+
+Entity resolution (`resolution_schema_version = 3`) runs offline against `../listenome-private/history.listenome.gz` (or a listener-scoped subset) without modifying source histories, local IDs, qualifying play totals, or M2 duration semantics. Each run stages owner-only (`0700`/`0600`) Parquet outputs (`resolved_artists`, `resolved_albums`, `resolved_recordings`, `resolved_tracks`, `ambiguous_candidates`, `source_summary`), verifies 1-to-1 entity cardinality and exact analytical conservation, and atomically updates `current-generation.json` bound to `snapshot_id`, `catalog_fingerprint`, `source_history_sha256`, and all output SHA-256 digests.
+
+Future M5 code consumes validated generations strictly as a disposable, read-only left-join overlay over the active `History`:
+
+- **Authoritative history preservation**: Unresolved, ambiguous, conflicting, and unidentified entities remain in every listener's canonical totals and denominators; missing harmonization degrades cleanly to single-listener behavior.
+- **Default analytical join levels**: Individual artists (`match_scope = 'exact_artist'`, `verified + probable` with `verified`-only toggle), canonical recording families (`COALESCE(canonical_recording_mbid, resolved_recording_mbid)`, `verified + probable` required for identifier-free exports), and named release groups (`resolved_release_group_mbid` where source album metadata exists). Exact recording and exact release IDs remain experimental.
+- **No browser DuckDB or new database**: Projecting the verified generation into a compact in-memory overlay (served only on loopback dev routes with `no-store`, mirroring `history.listenome.gz`) avoids shipping DuckDB-Wasm or duplicating private data in a new database. See [the reference catalog closure record](reference-catalog.md#4-reusable-local-reference-data--minimal-m5-data-interfaces).
 
 ## Private storage and scaling
 

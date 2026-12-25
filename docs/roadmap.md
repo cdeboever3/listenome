@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 through M4.8 are accepted and consolidated on `main` at the annotated `m4.8-complete` checkpoint. M4.9 is in progress on the reference catalog branch. Owner evaluation is complete and awaits review.
+M1 through M4.8 are accepted and consolidated on `main` at the annotated `m4.8-complete` checkpoint. M4.9 is implemented and verified across all six local histories on `feat/m4.9-reference-catalog` and awaits final product-owner acceptance before consolidation.
 
 ## M1 — Foundation and design exploration
 
@@ -53,12 +53,13 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - The approved artwork refresh left 41 provider failures eligible for an explicitly authorized retry. The cache held 96 displayable covers at consolidation. See the [refresh evaluation](artwork.md#evaluation-on-the-original-150-albums).
 - [Five visualization ideas](visual-explorations.md) remain proposals. Broader browser and assistive technology verification, sharing and deployment remain future work.
 
-## M4.9 — Local reference catalog
+## M4.9 — Local reference catalog (ready for acceptance)
 
-- The [validated snapshot and owner run](reference-catalog.md) passed Gate 2 at `13f0f5c` and completed empirical entity-resolution calibration (resolution schema v3). Private resolution preserved the validated catalog, baseline evaluation, canonical history hashes, and exact analytical conservation.
-- Calibration distinguished imported release-track vs recording MBID namespaces, stopped promoting release-group evidence to exact recording claims, enabled true canonical family self-membership with version/duration guards, and reduced conflicting artist plays by 44.6%. Paired identifier-free exact concordance rose from 46.1% to 86.6% (0 verified exact disagreements) while canonical-family recovery rose from 43.2% to 64.6% (97.0% concordance; 81.9% recovery / 96.7% concordance provider-assisted).
-- Feature readiness: individual artists, canonical recording families, and release groups are ready as default M5 identity levels; exact-recording and exact-release analytics remain experimental. Recommended next step: run the five remaining listeners as a private evaluation batch before starting M5. Keep private evaluation reports and review samples outside Git.
-- No canonical identity migration, online artwork lookup, external synchronization, deployment or M5 work is authorized.
+- Delivered the local-first MusicBrainz reference catalog pipeline (`catalog/`), license-separated CC0 and CC BY-NC-SA 3.0 Parquet extraction, DuckDB catalog build (`mb-20261216-002810__canon-20261217-080002`, 147 tables, 411.4M rows), calibrated entity resolution (resolution schema v3), atomic digest-bound generations, and independent evaluation. See [reference catalog and M4.9 closure record](reference-catalog.md).
+- Completed empirical owner calibration and the authorized six-listener local batch evaluation (500,490 events, 495,569 qualifying plays) with exact per-listener analytical conservation, unchanged canonical source history, zero leftover spill, and zero entity diffs between individual and combined generations.
+- Empirical multi-listener findings: individual artists resolve at **88.1%** unique / **95.5%** identified plays (**3,717** shared by 2+ listeners; **3,201** verified-only) and canonical recording families resolve at **64.9%** unique / **73.2%** identified plays (**5,290** shared by 2+ listeners, **2.06x** exact recordings). Spotify-standard exports lack identifiers and album names, capping their recordings at `probable` (0 `verified` recordings, 32.1%–75.5% play-weighted recording-family coverage, 0 named albums) and making `verified + probable` mandatory for cross-listener recording-family comparisons.
+- **M5 readiness & identity defaults**: Ready for M5 using **individual artists** (`verified + probable`, with verified-only toggle), **canonical recording families** (`verified + probable`), and **release groups** (where named album metadata exists; inferred single-official-RG or canonical recording-derived RG strictly opt-in and clearly labeled). **Exact recordings** and **exact releases** remain experimental. Minimal M5 overlay contracts are documented in [reference-catalog.md](reference-catalog.md#4-reusable-local-reference-data--minimal-m5-data-interfaces) and [architecture.md](architecture.md#reference-catalog-and-harmonization-overlay-m49).
+- **Explicitly deferred**: live artwork retrieval and `enrich-artwork.ts` hint-refresh fixes, S3 synchronization (`sync-s3` / `--s3-bucket`), canonical identity migration, hosted databases/services, and M5 user-facing features. Keep all private histories, generations, and evaluation reports in `../listenome-private/` outside Git.
 
 ## M5 — People and discovery
 
@@ -96,7 +97,7 @@ Keep changes within approved roadmap scope.
 | --- | --- | --- |
 | Account attribution | Preview local rules on linked events, keep complete history | Future curation |
 | Metrics | Evaluate short-play thresholds and track equivalents after reviewing duration confidence | Future curation |
-| Identity | Assess edition ambiguity, overrides and shared entity keys before comparisons | M5 |
+| Identity | Use M4.9 harmonized MBIDs as read-only overlay: individual artists (V+P, V-only toggle), canonical recording families (V+P), and named release groups; keep exact recordings/releases experimental and disclose coverage/abstention | M5 |
 | Storage | Keep gzip ledgers and bounded in-memory queries. Profile broader comparison workloads before considering a worker or columnar reads | M5/M6 |
 | Exact genre data/source | Multi-label, weighted/nonexclusive clearly documented; no dependency until authorized metadata | M5/M7 |
 | Recommendation scoring | Transparent normalized share gaps; predictive version requires temporal evaluation | M5/M7 |

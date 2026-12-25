@@ -1,16 +1,16 @@
-# Listenome Reference Music Catalog & M4.9C Execution Plan
+# Listenome Reference Music Catalog & M4.9 Closure Record
 
-This document specifies the local-first MusicBrainz reference catalog lifecycle, safety boundaries,
-explicitly deferred capabilities, and the operational runbook for **M4.9C** real-data processing.
+This document specifies the local-first MusicBrainz reference catalog lifecycle, safety and licensing boundaries, empirical M4.9C multi-listener evaluation findings, minimal M5 consumption interfaces, reproducibility/refresh procedures, and explicitly deferred capabilities.
 
 ---
 
-## 1. Selected Snapshot & Verified Acquisition State
+## 1. Completed M4.9 Capabilities & Validated Snapshot
 
 - **Snapshot ID**: `mb-20261216-002810__canon-20261217-080002`
-- **State**: `validated` in `manifests/latest.json`. The 147 tables contain 411,359,149 rows. The validated snapshot occupies 22.42 GiB including archives.
+- **Catalog Fingerprint**: `8a223a98041c717bec8d287a1050007cfb1cf3ff8ab50d83294a0d05b033835d`
+- **State**: `validated` in `../listenome-catalog/manifests/latest.json` (147 tables, 411,359,149 rows; 22.42 GiB total on disk across compressed archives, license-separated ZSTD Parquet, and `catalog.duckdb`).
 - **Inclusion profile**: `core: true`, `derived: true`, `caa: true`, `canonical: true`
-- **Public catalog root**: `../listenome-catalog/` (physically disjoint from `../listenome-private/` and outside Git)
+- **Physical boundary**: Public catalog in `../listenome-catalog/` (disjoint from owner-only `0700`/`0600` `../listenome-private/`, both strictly outside Git).
 
 | Source Archive | License Tier | Compressed Size | SHA-256 Verified | Schema / Replication Seq |
 | --- | --- | ---: | :---: | --- |
@@ -20,149 +20,275 @@ explicitly deferred capabilities, and the operational runbook for **M4.9C** real
 | `musicbrainz-canonical-dump-20261217-080002.tar.zst` | `cc0` (CC0-1.0) | 2,444,061,073 B (2.28 GiB) | Yes | Canonical CSV bundle |
 | **Total** | Separated by prefix & DuckDB schema | **11,014,320,946 B (10.26 GiB)** | **4 / 4** | Compatible |
 
+### Delivered pipeline capabilities (M4.9A–M4.9C)
+
+- **Acquisition, extraction, and validation**: SHA-256 verified downloads, `SCHEMA_SEQUENCE` / `REPLICATION_SEQUENCE` header checks, resumable atomic streaming to license-separated ZSTD Parquet (`cc0/` vs `supplementary_cc_by_nc_sa/`), deterministic `catalog_fingerprint`, and read-only DuckDB views/materialized lookup tables (`ref.*`).
+- **Calibrated provider-independent entity resolution (resolution schema v3)**:
+  - Preserves original `history.listenome.gz`, listener-scoped local IDs, play counts, and M2 duration semantics completely untouched.
+  - Classifies imported `source_recording_mbid` namespaces (`recording`, `recording_redirect`, `release_track`, `release_track_redirect`, `unknown`) and resolves release-track identifiers via explicit `track -> recording / medium / release / release_group` joins with artist, title, version, duration, and release-context guards.
+  - Separates individual artists from multi-artist credits, exact releases from release groups, and exact recordings from canonical recording families (`canonical_recording_redirect` + `canonical_musicbrainz_data`), guarding multi-candidate family collapse against music videos, version-divergent disambiguation comments, and `>15s` catalog duration spread.
+  - Publishes atomic, digest-bound generations (`current-generation.json` -> immutable `generations/<id>/`) verified against `resolution_schema_version`, `snapshot_id`, `catalog_fingerprint`, `source_history_sha256`, and every Parquet SHA-256 digest.
+- **Independent evaluation & conservation verification**: Enforces 1-to-1 entity cardinality, exact play and duration conservation, separated identifier-free vs provider-assisted masked-ID concordance benchmarks, ungated duration concordance, missing-album multiplicity classification, cross-listener harmonization metrics, and private `0600` stratified manual audit samples.
+
 ---
 
-## 2. M4.9C execution record and runbook
+## 2. Empirical Evaluation Summary (Owner Calibration & All Six Listeners)
 
-**Gate 2 baseline passed for the owner** on 2026-12-24 at `13f0f5c`, followed by **empirical entity-resolution calibration** (resolution schema v3) preserving the validated snapshot (`8a223a98041c717bec8d287a1050007cfb1cf3ff8ab50d83294a0d05b033835d`), baseline evaluation (`../listenome-private/owner-evaluation/`), and canonical history hashes untouched.
+### 2.1 Owner-only calibration (Gate 2 -> resolution schema v3)
 
-### Empirical calibration summary (owner-only before-and-after)
+- **Preserved baselines**: The validated catalog (`8a223a98041c...`), baseline owner evaluation (`../listenome-private/owner-evaluation/`), calibrated owner evaluation (`../listenome-private/owner-evaluation-calibrated/`), and canonical `history.listenome.gz` were preserved byte-for-byte unchanged.
+- **Calibration impact on owner (multi-provider Spotify + Last.fm, 376,410 qualifying plays)**:
+  - On 25,638 played release-track MBIDs, family-or-exact coverage rose from 76.5% to **90.6%** while 648 contradictory track MBIDs were quarantined as `conflicting`.
+  - Paired identifier-free masked-ID concordance: exact-recording concordance rose from 46.09% (476 disagreements) to **86.60%** (13 disagreements, 0 verified disagreements); canonical-family recovery rose from 43.20% to **64.60%** at **96.98%** concordance (provider-assisted: **81.89%** recovery at **96.67%** concordance, vs 53.85% exact concordance due to cross-provider edition drift).
+  - Artist conflicting plays dropped **44.6%** (20,332 -> 11,257 plays).
+  - Expanded blinded held-out manual review (n = 71 across 9 strata, local catalog evidence only): **66 / 71** supported or appropriately abstained, 4 indeterminate, 1 suspect family, **0 confirmed wrong exact/artist assignments**.
 
-1. **Imported identifier namespace correction**: Explicitly classifies `source_recording_mbid` into `recording`, `recording_redirect`, `release_track`, `release_track_redirect`, or `unknown` while preserving the original identifier and adding `resolved_track_mbid` and `source_recording_mbid_namespace` provenance. Release-track identifiers resolve through explicit `track -> recording / medium / release / release_group` relationships with artist, title, version, duration, and release-context checks, abstaining on contradictory evidence. On the owner's 25,638 played release-track MBIDs (25,466 direct + 172 redirected), family-or-exact coverage rose from 76.5% to 90.6% (+397 newly exact / +3,160 plays; +3,870 newly canonical family / +15,315 plays), while 648 previously matched recordings with contradictory track metadata were quarantined as `conflicting`.
-2. **Hierarchical identity calibration**: Resolves true canonical family membership across both `canonical_recording_redirect` and canonical representatives in `canonical_musicbrainz_data`, stops promoting release-group-only track matches (`artist_rg_track_family`) to `exact_recording`, and guards multi-candidate canonical family collapse against music videos, version-divergent disambiguation comments, and >15s catalog duration spread.
-   - Paired identifier-free masked-ID concordance (same 2,000/1,192 cohorts): exact-recording concordance rose from 46.09% (476 disagreements) to **86.60%** (13 disagreements, 0 verified disagreements); canonical-family recovery rose from 43.20% to **64.60%** at **96.98%** concordance.
-   - Paired provider-assisted concordance (same 1,040/602 cohorts): canonical-family recovery rose from 63.95% to **81.89%** at **96.67%** concordance, while exact-recording concordance remained 53.85% because cross-provider merged recordings frequently link a Spotify digital recording alongside a Last.fm CD/LP recording in the same canonical family.
-   - Overall owner listening-weighted coverage (identified qualifying plays): individual artists **95.5%** (93.2% verified, 2.3% probable), named-album release groups **75.5%** (73.7% verified, 1.8% probable), recording family-or-exact **76.0%** (50.7% verified, 25.3% probable; up from 68.9%), and exact recordings **56.1%** (47.8% verified, 8.3% probable; down from 62.1% as unsupported exact claims shifted to family level).
-3. **Consequential artist conflict calibration**: Recording-level Spotify track crosswalks pointing to a different artist name no longer veto an otherwise-valid artist (they remain quarantined at the recording level), overwhelmingly corroborated artist MBIDs (>=5 matching child entities and >=10x entity/play dominance) are not vetoed by isolated stray homonym scrobbles, punctuation/single-credit name variants on explicit artist MBIDs are accepted, and child release-track MBIDs participate in homonym cross-checks. Conflicting artist plays dropped 44.6% (from 20,332 to 11,257 plays), while genuine wrong-homonym artist MBIDs remain honestly abstained as `conflicting`.
-4. **Resource profile & held-out review**: Single-scan Stage 0 semi-joins reduced `resolve` to 71.55s / 3,423 MiB RSS / 1.73 GiB spill (from 83.33s / 3,746 MiB / 2.64 GiB) and `evaluate` to 104.87s / 3,771 MiB RSS / 1.65 GiB spill (from 121.19s / 4,031 MiB / 4.04 GiB). An expanded blinded manual review of 71 strictly held-out cases across 9 strata (disjoint from the 32 baseline review cases, using local catalog evidence only) found 66/71 supported or appropriately abstained, 4 indeterminate, 1 suspect family, and 0 confirmed wrong exact/artist assignments. Private reports live in `../listenome-private/owner-evaluation-calibrated/report.md`.
+### 2.2 Six-listener local batch evaluation (aggregate results)
 
-### Feature-specific readiness & M5 default identity levels
+All six authorized local histories (500,490 canonical events; 495,569 qualifying plays: 493,692 identified, 1,877 unidentified; 21,960 local artists; 37,366 local albums; 128,691 local recordings; 133,216 local tracks) were processed independently per listener and as a combined six-listener generation (`../listenome-private/catalog-resolution/`, schema v3). Private per-listener and pairwise diagnostics live in `../listenome-private/multi-listener-evaluation/report.md`.
 
-| Feature / Identity Level | Readiness | M5 Default Policy |
-| --- | --- | --- |
-| Individual artist comparisons | **Ready** | **Default for M5** (keep multi-artist credits separate; abstain on conflicts) |
-| Recording-family comparisons | **Ready** | **Default for M5** (canonical family level; preserve live/remix/acoustic/demo separation) |
-| Release-group analytics & artwork leads | **Ready** | **Default for M5** (group-level analytics & offline cover-metadata leads; no live fetch) |
-| Exact-recording & exact-release analytics | **Experimental** | **Experimental only** (edition drift across providers makes exact IDs unsuitable as default join keys) |
+- **Conservation & determinism**: Every individual listener generation and the combined generation passed source-history SHA-256 verification, 1-to-1 entity cardinality, exact play conservation, exact observed/estimated/unknown-duration conservation, owner-only `0700`/`0600` permissions, and zero leftover spill. Comparing all six independent per-listener runs against the combined generation yielded **0 entity diffs** across all four Parquet tables, confirming strict listener isolation.
+- **Resource bounds (`--memory-limit 4GB --max-temp-size 8GB --threads 4`)**:
+  - Single-listener Spotify-standard `resolve`: 32.9–34.7s wall time, 3,164–3,951 MiB peak RSS, 1.39–1.42 GiB peak spill; `evaluate`: 10.0–10.3s, 655–781 MiB RSS, 0 GiB spill.
+  - Combined six-listener `resolve`: **77.24s**, **3,446.8 MiB peak RSS**, **1.78 GiB peak spill**, **31.2 MiB** Parquet output; combined `evaluate` (including masked-ID benchmarks): **116.98s**, **3,819.3 MiB peak RSS**, **1.71 GiB peak spill**.
 
-**Next gate recommendation**: Owner calibration supports processing the **five remaining listeners as a private evaluation batch** (`--all-listeners` into a dedicated private evaluation directory) to validate cross-listener artist, recording-family, and release-group harmonization before starting M5. Keep exact-recording/exact-release experimental and do not begin M5, live artwork retrieval, S3 sync, merge, push, or deployment until the batch evaluation is reviewed.
+| Scope / Provider Profile | Played Artists V+P (Ent / Ident Plays) | Played Recs Family-or-Exact (Ent / Ident Plays) | Played Recs Verified Only (Ident Plays) | Named Albums RG V+P (Named Plays) | Placeholder Single-Official-RG Hypothesis (Placeholder Plays) |
+| --- | --- | --- | --- | --- | --- |
+| Owner (Spotify std+ext + Last.fm; 14.6 yr; IDs + albums) | 87.6% / **95.6%** (93.2% ver) | 69.1% / **76.0%** (50.7% ver) | 50.7% | 50.6% / **75.5%** (73.7% ver) | 25.4% (of 7.7% placeholder plays) |
+| Five Spotify-standard listeners (1–2 yr; 0 IDs, 0 named albums) | 85.2%–92.6% / **87.9%–97.7%** (79.8%–93.0% ver) | 33.3%–62.4% / **32.1%–75.5%** (0.0% ver) | **0.0%** | N/A (0 named albums) | **9.8%–55.5%** (of 100% placeholder plays) |
+| **Combined (all 6 listeners)** | **88.1% / 95.5%** (91.9% ver) | **64.9% / 73.2%** (38.5% ver) | **38.5%** | **50.6% / 75.5%** (owner only) | **33.9%** across 148,085 placeholder plays |
 
-### Pre-flight Requirements
+- **Ungated duration concordance (combined 6-listener generation)**: Across 6,020 recordings with supported observed lengths where duration was never inspected during matching, median absolute difference vs catalog `recording.length` is **99.0 ms** (p90 = 1,601.3 ms; **92.39%** within 2s, **98.04%** within 5s, **98.87%** within 10s).
+- **Offline Cover Art Archive metadata availability**: Named-album CAA front-cover metadata covers **74.07%** of owner named-album plays (10,841 albums) and **0%** on Spotify-standard listeners (no named albums). Recording-derived canonical release groups (`mb_canonical.canonical_musicbrainz_data`) have offline CAA front metadata for **31.3%–71.6%** of plays on Spotify-standard listeners (9.6%–52.3% strictly under unambiguous single-official-RG hypotheses), providing metadata leads only with no offline image files.
 
-- **Disk headroom**: Maintain at least **30 GiB** free disk space throughout every step (`MIN_FREE_DISK_GIB = 30.0`, enforced automatically before download and extraction). Check current space with `df -h .`.
-  - Expected footprint during M4.9C: ~10.3 GiB compressed snapshots + ~12–18 GiB ZSTD Parquet tables + ~0.5–1.5 GiB `catalog.duckdb` + up to 8 GiB bounded transient DuckDB spill = ~30–38 GiB peak total (~247+ GiB remaining headroom).
-- **Resource caps**: Pass explicit DuckDB limits on every command:
-  - `--memory-limit 4GB` (adjust to `6GB` only if host RAM permits)
-  - `--max-temp-size 8GB` (bounds spill inside `../listenome-catalog/.duckdb-tmp/` for build and owner-only `0700` `../listenome-private/.duckdb-tmp/` for private queries)
-  - `--threads 4` (prevents excessive per-thread hash-table memory amplification)
-- **Private spill hygiene**: Run `python3 -m catalog cleanup-tmp` before and after runs if any previous run terminated abnormally.
+### 2.3 Cross-listener harmonization findings (aggregate)
 
-### Ordered Execution Steps
+| Identity Level | Baseline Shared (Local IDs / Raw Source IDs) | Normalized-Name Baseline (2+ / 3+ Listeners) | Harmonized Verified Only (2+ / 3+) | Harmonized Verified + Probable (2+ / 3+) | Key Harmonization Effect |
+| --- | :---: | ---: | ---: | ---: | --- |
+| Individual artists | 0 / 0 | 4,049 / 1,444 | **3,201 / 1,133** | **3,717 / 1,324** (26 across all 6) | Confirms 3,716 shared names, recovers **11** variant-name artists missed by text folding, avoids **4** confirmed homonym false merges, abstains on 228 ambiguous/conflicting homonyms. |
+| Canonical recording families | 0 / 0 | 10,218 / 1,597 (raw); 10,332 / 1,610 (unremastered) | **0 / 0** | **5,290 / 719** (1 across all 6) | **2.06x** more 2+ shared tracks than exact recordings (2,571); recovers **132** shared families missed by raw normalized titles (34 even after remaster stripping); avoids **69** false merges while abstaining on 3,470 ambiguous/conflicting titles. |
+| Exact recordings (experimental) | 0 / 0 | — | 0 / 0 | 2,571 / 301 (0 across all 6) | Severely under-counts cross-listener overlap due to edition/mastering drift. |
+| Named release groups | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | Only one listener has named album metadata; requires named albums on both sides. |
+| Recording-derived release groups (inferred, opt-in) | 0 / 0 | — | 0 / 0 | 1,385 / 249 (strict single-RG); 3,266 / 686 (canonical `cmd`) | Feasible only when explicitly labeled as recording-inferred rather than observed album playback. |
 
-1. **Re-verify snapshot archives & headers (read-only, ~10s)**:
+---
+
+## 3. Empirical Limitations & Identity-Level Recommendations
+
+### Observed empirical limitations
+
+1. **Identifier-free, album-free exports never produce `verified` recordings**: Spotify-standard exports omit track URIs, MBIDs, ISRCs, and album titles, so schema v3 conservatively caps text-only recording matches at `probable`. Restricting cross-listener recording-family comparisons to `verified` only drops shared recording overlap to **0** for all pairs involving Spotify-standard histories.
+2. **Conservative `>15s` canonical duration-spread guard trades recall for precision on mainstream catalogs**: Across the five Spotify-standard listeners, **82.5%** of ambiguous recordings (5,610 / 6,803) map to a single canonical family in `mb_canonical` but remain `ambiguous` because catalog recordings sharing `(artist, title)` span `>15s` (e.g., radio edit vs album/extended cuts). Listeners with mainstream/classic catalogs experience higher recording abstention (down to 32.1% play-weighted recording coverage) than indie/niche catalogs (up to 75.5%).
+3. **Unflagged podcasts and Spotify title formatting**: Spotify-standard exports lack media-type flags, so podcast shows (`>15 min` mean duration) remain in listening rows and account for **38%–80%** of unresolved artist plays on affected listeners. Spotify's ` - <suffix>` conventions and embedded `(feat. ...)` / `(with ...)` title credits explain a large share of unresolved recordings under resolved artists.
+4. **Coverage-window and history-size distortions**: Mixing a 14.6-year, 376k-play archive with 1–2 year, 5.8k–40k-play archives heavily skews raw overlap counts and Jaccard denominators. Restricting all six listeners to their common 2020 calendar window cuts owner-vs-peer shared artist counts by ~67%–68% and changes the highest-overlap pair entirely.
+5. **Raw identity overlap is not musical taste similarity**: Listener pairs with more shared distinct artists or higher Jaccard can have substantially lower play-share cosine similarity (3.7x difference observed) when shared artists reflect incidental single plays rather than core rotation.
+
+### Identity-level recommendations for M5
+
+| Identity Level | Readiness | M5 Default Policy | Confidence & Disclosure Rule |
+| --- | --- | --- | --- |
+| **Individual artist** (`match_scope = 'exact_artist'`) | **Ready** | **Default for M5** | Default `verified + probable` (retains 88.1% entities / 95.5% plays); expose `verified`-only toggle (retains 86.1% of 2+ shared artists). Keep multi-artist credits separate; abstain on conflicts/ambiguities. |
+| **Canonical recording family** (`COALESCE(canonical_recording_mbid, resolved_recording_mbid)`) | **Ready** | **Default for M5** | **Must include `verified + probable`** by default so ID-free exports participate. Preserve live/remix/acoustic/demo separation and disclose unresolved/ambiguous recording share per listener. |
+| **Release group** (`resolved_release_group_mbid`) | **Ready (metadata-conditional)** | **Default where named album metadata exists** | Compare named albums directly when both listeners have album metadata. Never silently fabricate album plays for placeholder-album histories; if M5 offers recording-derived RG rollups, label them explicitly as inferred (`single_official_release_group` or canonical `cmd`) and keep separate from observed album playback. |
+| **Exact recording & exact release** | **Experimental** | **Experimental only** | Never use as default cross-listener join keys in M5 due to cross-provider digital/physical edition drift and low identifier-free recovery. |
+
+---
+
+## 4. Reusable Local Reference Data & Minimal M5 Data Interfaces
+
+The combined six-listener generation at `../listenome-private/catalog-resolution/` is ready for read-only local consumption by future M5 code without adding a database, hosted service, or canonical identity migration.
+
+### Safe consumption contract
+
+1. **Read-only left-join overlay**: `../listenome-private/history.listenome.gz` and its listener-scoped local IDs (`artist.id`, `album.id`, `recording.id`, `track.id`) remain the sole authoritative source for canonical events, timestamps, qualifying plays, attribution rules, and durations. Unresolved, ambiguous, conflicting, and unidentified entities stay intact in every listener's totals and denominators.
+2. **Cryptographic generation verification before use**: Any consumer (Python CLI projector or local dev-server loader) must resolve `../listenome-private/catalog-resolution/current-generation.json`, verify `resolution_schema_version === 3`, confirm `snapshot_id` and `catalog_fingerprint` against `../listenome-catalog/manifests/latest.json`, confirm `source_history_sha256` matches the loaded `history.listenome.gz`, and verify Parquet SHA-256 digests (`catalog.generations.load_verified_generation`). On mismatch or missing generation, degrade cleanly to single-listener mode rather than joining stale IDs.
+3. **Privacy & runtime boundary**: Keep resolution outputs strictly inside `../listenome-private/` (`0700`/`0600`), serve any projected dev-time overlay only over loopback same-origin routes with `Cache-Control: no-store` (matching `history.listenome.gz`), keep private state in memory out of URLs/titles/localStorage, and use synthetic harmonized IDs for static builds, previews, and tests.
+
+### Minimal M5 data interfaces (contract only — no M5 features implemented)
+
+Future M5 application code does **not** need DuckDB or Parquet parsing in the browser. A thin offline build/projection step (or loopback dev-route projector reading the verified generation) can emit one compact, disposable in-memory overlay matching the active `history.listenome.gz`:
+
+```ts
+export type HarmonizationConfidence = 'verified' | 'probable';
+export type HarmonizationStatus =
+  | 'verified'
+  | 'probable'
+  | 'ambiguous'
+  | 'conflicting'
+  | 'unresolved'
+  | 'missing_source_album';
+
+export interface HarmonizationGenerationProvenance {
+  resolutionSchemaVersion: 3;
+  generationId: string;
+  snapshotId: string;
+  catalogFingerprint: string;
+  sourceHistorySha256: string;
+  resolvedAtUtc: string;
+}
+
+export interface ArtistHarmonizationEntry {
+  status: HarmonizationStatus;
+  matchScope: 'exact_artist' | 'artist_credit' | 'none';
+  artistMbid?: string;          // Cross-listener join key when matchScope === 'exact_artist'
+  canonicalName?: string;
+}
+
+export interface RecordingFamilyHarmonizationEntry {
+  status: HarmonizationStatus;
+  matchScope: 'exact_recording' | 'canonical_recording' | 'none';
+  familyMbid?: string;          // COALESCE(canonical_recording_mbid, resolved_recording_mbid)
+  canonicalName?: string;
+  albumMultiplicityClass?: string;
+  inferredReleaseGroupMbid?: string; // Opt-in inferred lead only; never observed album playback
+}
+
+export interface ReleaseGroupHarmonizationEntry {
+  status: HarmonizationStatus;
+  matchScope: 'exact_release' | 'release_group' | 'none';
+  isPlaceholder: boolean;
+  releaseGroupMbid?: string;    // Cross-listener join key when !isPlaceholder
+  canonicalName?: string;
+}
+
+export interface LocalHarmonizationOverlay {
+  provenance: HarmonizationGenerationProvenance;
+  artistsByLocalId: Record<string, ArtistHarmonizationEntry>;
+  recordingFamiliesByLocalId: Record<string, RecordingFamilyHarmonizationEntry>;
+  releaseGroupsByLocalId: Record<string, ReleaseGroupHarmonizationEntry>;
+}
+```
+
+**Minimal M5 analytical query helpers required over this overlay**:
+- `resolveHarmonizedKey(overlay, level, localId, minConfidence)` returning a global MBID only for eligible scopes/tiers and `null` otherwise (preserving unresolved plays inside each listener's denominator as an explicit non-matched bucket).
+- `computePairwiseCoverageContext(history, overlay, listenerA, listenerB, range)` returning overlapping vs non-overlapping active date spans, each listener's resolved/ambiguous/unresolved play share, and normalized per-listener share distributions so M5 distinguishes binary identity overlap from play-share taste similarity.
+
+---
+
+## 5. Reproducibility & Catalog Refresh Procedures
+
+### Pre-flight requirements
+
+- **Disk headroom**: Maintain at least **30 GiB** free disk space (`MIN_FREE_DISK_GIB = 30.0`, enforced automatically before download and extraction). Current validated snapshot footprint: ~10.26 GiB compressed archives + ~11.93 GiB ZSTD Parquet (`11.24 GiB` CC0 + `0.69 GiB` CC BY-NC-SA) + ~0.23 GiB `catalog.duckdb` + up to 8 GiB bounded transient DuckDB spill.
+- **Resource caps**: Pass `--memory-limit 4GB --max-temp-size 8GB --threads 4` on every DuckDB-backed command.
+- **Spill hygiene**: Run `python3 -m catalog cleanup-tmp` if any previous run terminated abnormally.
+
+### Standard execution & refresh runbook
+
+Run from `listenome/` with the pinned Python environment (`pyproject.toml`: `duckdb==2.0.1`, `pyarrow==22.0.0`, `zstandard==0.23.0`, `Unidecode==1.4.0`):
+
+1. **Inspect or acquire a new MetaBrainz snapshot** (skip for local re-runs on existing snapshot):
+   ```bash
+   python3 -m catalog inspect-remote
+   python3 -m catalog download
+   ```
+   Or execute the full catalog refresh chain (`download -> extract -> build-db`) into a new versioned snapshot directory without mutating prior snapshots:
+   ```bash
+   python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 refresh
+   ```
+2. **Verify archive checksums and MusicBrainz schema headers**:
    ```bash
    python3 -m catalog verify \
-     --snapshot-id mb-20261216-002810__canon-20261217-080002 \
+     --snapshot-id <snapshot_id> \
      --check-headers
    ```
-2. **Stream verified archives to license-separated ZSTD Parquet (resumable, ~15–35 min)**:
+3. **Stream verified archives to license-separated ZSTD Parquet (resumable)**:
    ```bash
-   python3 -m catalog extract \
-     --snapshot-id mb-20261216-002810__canon-20261217-080002
+   python3 -m catalog extract --snapshot-id <snapshot_id>
    ```
-   - **Monitoring**: Watch per-table progress lines and verify `df -h /` stays well above 30 GiB free.
-   - **Restart behavior**: Each table is written via atomic temp-file rename and recorded with its `parquet_sha256`, `source_archive_sha256`, and `extraction_schema_version` in `table_inventory.json`. An interrupted run leaves `extraction_complete: false` (`state: extracted_partial`) and re-running the exact same `extract` command safely skips already-verified tables without re-extracting them.
-3. **Build & validate DuckDB catalog (~2–5 min)**:
+4. **Build and validate `catalog.duckdb` and advance `manifests/latest.json`**:
    ```bash
    python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 build-db \
-     --snapshot-id mb-20261216-002810__canon-20261217-080002
+     --snapshot-id <snapshot_id>
    ```
-   - Verifies `extraction_complete == true`, complete table inventory for `inclusion_profile`, and every Parquet SHA-256 digest.
-   - Computes deterministic `catalog_fingerprint`, stores it in `ref.catalog_info`, `snapshot_manifest.json`, and advances `manifests/latest.json` (`state: validated`) strictly after `CHECKPOINT` + atomic rename succeed.
-4. **Prepare & resolve owner-only listening history first (Gate 2 — do NOT run until Gate 2 is approved)**:
-   - The default `../listenome-private/history.listenome.gz` contains 6 listeners. The CLI `resolve` command refuses to process multi-listener histories unless `--all-listeners` is explicitly passed.
-   - Prepare the reproducible owner-only input (read-only against canonical `history.listenome.gz`):
+5. **Resolve and evaluate private histories** (re-run whenever `history.listenome.gz` or `catalog_fingerprint` changes):
+   - Single-listener scoped run:
      ```bash
      python3 -m catalog prepare-listener-history \
-       --listener-id owner \
-       --output ../listenome-private/owner-evaluation/owner-history.listenome.gz \
-       --manifest ../listenome-private/owner-evaluation/owner-history-manifest.json
+       --listener-id <listener_id> \
+       --output ../listenome-private/<subdir>/listener-history.listenome.gz \
+       --manifest ../listenome-private/<subdir>/listener-history-manifest.json
+
+     python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 resolve \
+       --snapshot-id <snapshot_id> \
+       --history ../listenome-private/<subdir>/listener-history.listenome.gz \
+       --out-dir ../listenome-private/<subdir>/catalog-resolution \
+       --listener-id <listener_id>
+
+     python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 evaluate \
+       --snapshot-id <snapshot_id> \
+       --history ../listenome-private/<subdir>/listener-history.listenome.gz \
+       --resolution-dir ../listenome-private/<subdir>/catalog-resolution \
+       --listener-id <listener_id>
      ```
-   - Resolve the owner-only history into dedicated private output paths (after Gate 2 approval):
+   - Combined multi-listener generation (explicit `--all-listeners` required):
      ```bash
      python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 resolve \
-       --snapshot-id mb-20261216-002810__canon-20261217-080002 \
-       --history ../listenome-private/owner-evaluation/owner-history.listenome.gz \
-       --out-dir ../listenome-private/owner-evaluation/catalog-resolution \
-       --listener-id owner
+       --snapshot-id <snapshot_id> \
+       --history ../listenome-private/history.listenome.gz \
+       --out-dir ../listenome-private/catalog-resolution \
+       --all-listeners
+
+     python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 evaluate \
+       --snapshot-id <snapshot_id> \
+       --history ../listenome-private/history.listenome.gz \
+       --resolution-dir ../listenome-private/catalog-resolution \
+       --all-listeners
      ```
-   - Writes exclusively into an owner-only (`0700`/`0600`) staging directory under `../listenome-private/owner-evaluation/catalog-resolution/generations/`.
-   - Verifies strict 1-to-1 entity cardinality, exact listener scope (`owner` only), and exact analytical conservation before atomically publishing `current-generation.json` bound to `catalog_fingerprint`, `source_history_sha256`, and all Parquet output digests.
-   - Records `peak_rss_mib` and stage timings in `resolution-manifest.json`.
-5. **Run independent evaluation & generate private stratified manual audit sample (owner-only, after Gate 2 approval)**:
+6. **Check status and storage headroom**:
    ```bash
-   python3 -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 evaluate \
-     --snapshot-id mb-20261216-002810__canon-20261217-080002 \
-     --history ../listenome-private/owner-evaluation/owner-history.listenome.gz \
-     --resolution-dir ../listenome-private/owner-evaluation/catalog-resolution \
-     --listener-id owner
-   ```
-   - Verifies `catalog_fingerprint`, listener scope, and generation output digests before reading.
-   - Outputs strictly aggregate, anonymized metrics to `../listenome-private/owner-evaluation/catalog-resolution/evaluation-report.json` and writes the private `0600` stratified audit sample (`artists`, `albums`, `recordings`) to `../listenome-private/owner-evaluation/catalog-resolution/manual-validation-sample.json`.
-   - Full multi-listener execution (`--all-listeners` against `../listenome-private/history.listenome.gz`) remains gated behind owner-only review sign-off.
-6. **Inspect status and storage footprint**:
-   ```bash
-   python3 -m catalog status --snapshot-id mb-20261216-002810__canon-20261217-080002
+   python3 -m catalog status --snapshot-id <snapshot_id>
    ```
 
-### Actionable Failure Diagnostics
+### Actionable failure diagnostics
 
 | Failure Symptom | Likely Cause | Recovery Action |
 | --- | --- | --- |
-| `Insufficient free disk space` | Available disk fell below `30.0 GiB` | Free space or remove older unused snapshot directories; never delete active verified archives. |
-| `Out of Memory Error` / `max_temp_directory_size` exceeded | Large join spilled past DuckDB cap | Run `python3 -m catalog cleanup-tmp`, reduce `--threads 2`, or increase `--max-temp-size 12GB` while confirming >= 30 GiB free headroom. |
-| `Missing required SCHEMA_SEQUENCE` or `Unsupported MusicBrainz SCHEMA_SEQUENCE` | Upstream schema changed or archive corrupted | Inspect archive headers via `verify --check-headers`; update `catalog/schema.py` and `SUPPORTED_MB_SCHEMA_SEQUENCES` before extracting. |
-| `Refusing to validate incomplete or partial extraction` | `extract` was interrupted or invoked with `--tables` | Re-run full `python3 -m catalog extract --snapshot-id <id>` (resumes automatically) before `build-db`. |
-| `Catalog fingerprint mismatch` during `evaluate` | Manifest, inventory, or Parquet changed after `resolve` | Re-run `python3 -m catalog resolve --snapshot-id <id>` to publish a fresh generation bound to the current catalog. |
-| `Unsafe symlink ... rejected` | Symlink present in target or ancestor path | Remove the symlink and use physical disjoint paths under `../listenome-catalog/` and `../listenome-private/`. |
+| `Insufficient free disk space` | Available disk fell below `30.0 GiB` | Free space or prune retired snapshot directories; never delete the active validated snapshot. |
+| `Out of Memory Error` / `max_temp_directory_size` exceeded | Large join spilled past DuckDB cap | Run `python3 -m catalog cleanup-tmp`, reduce `--threads 2`, or raise `--max-temp-size 12GB` with >= 30 GiB free headroom. |
+| `Missing required SCHEMA_SEQUENCE` or `Unsupported MusicBrainz SCHEMA_SEQUENCE` | Upstream schema bumped or archive corrupted | Run `verify --check-headers`; update `catalog/schema.py` and `SUPPORTED_MB_SCHEMA_SEQUENCES` before extracting. |
+| `Refusing to validate incomplete or partial extraction` | `extract` interrupted or invoked with `--tables` | Re-run full `python3 -m catalog extract --snapshot-id <id>` (resumes automatically) before `build-db`. |
+| `Catalog fingerprint mismatch` / `Source history digest mismatch` | Catalog or `history.listenome.gz` changed after `resolve` | Re-run `resolve` to publish a fresh generation bound to the current inputs. |
+| `Unsafe symlink ... rejected` | Symlink present in target or ancestor path | Remove symlink and use physical disjoint paths under `../listenome-catalog/` and `../listenome-private/`. |
 
 ---
 
-## 3. Snapshot exploration
+## 6. Snapshot Exploration & Knowledge-Graph Opportunities
 
-Read-only DuckDB counts below use the validated MusicBrainz snapshot. Counts describe catalog metadata, with uneven coverage and overlapping roles. They do not establish listenership or popularity.
+Read-only DuckDB counts on the validated snapshot (`mb-20261216-002810__canon-20261217-080002`). Across the combined six-listener evaluation, matched artists already connect to **93.2%** of plays with CC0 geography/area, **84.3%** of plays with CC BY-NC-SA genre votes, and **69.1%** of distinct matched artists with CC0 artist relationships (**1,908 internal relationship edges** directly connecting listened artists).
 
-| Catalog observation | Count |
-|---|---:|
-| Artists / artist credits / multi-artist credits | 3,072,060 / 4,017,789 / 2,187,181 |
-| Releases / groups / recordings / works | 6,022,216 / 4,719,421 / 41,427,998 / 2,938,858 |
-| Artists with area / begin area | 1,526,506 / 508,601 |
-| Artists with begin / end year | 615,213 / 158,590 |
-| Member-of-band / collaboration links | 669,540 / 9,490 |
-| Recordings linked to works by performance / with producer | 7,983,010 / 1,833,606 |
-| Works with composer / writer / lyricist | 2,085,402 / 548,878 / 870,016 |
-| Genre / community tag vocabulary | 2,232 / 247,910 |
-| Artists with positive genre votes / tags | 224,089 / 277,092 |
-| Groups with positive genre votes / tags | 1,642,293 / 1,682,500 |
-| Recordings with positive genre votes / tags | 2,065,312 / 2,398,757 |
-| Cover Art Archive rows / releases / groups with front metadata (last two counts) | 7,801,031 / 4,008,066 / 3,266,404 |
+| Catalog observation | License Tier | Count |
+| --- | --- | ---: |
+| Artists / artist credits / multi-artist credits | CC0 | 3,072,060 / 4,017,789 / 2,187,181 |
+| Releases / groups / recordings / works | CC0 | 6,022,216 / 4,719,421 / 41,427,998 / 2,938,858 |
+| Artists with area / begin area / begin year / end year | CC0 | 1,526,506 / 508,601 / 615,213 / 158,590 |
+| Member-of-band / collaboration links | CC0 | 669,540 / 9,490 |
+| Recordings linked to works by performance / with producer | CC0 | 7,983,010 / 1,833,606 |
+| Works with composer / writer / lyricist | CC0 | 2,085,402 / 548,878 / 870,016 |
+| Genre / community tag vocabulary | CC0 / CC BY-NC-SA | 2,232 / 247,910 |
+| Artists / groups / recordings with positive genre votes | CC BY-NC-SA | 224,089 / 1,642,293 / 2,065,312 |
+| Cover Art Archive rows / releases / groups with front metadata | CC BY-NC-SA | 7,801,031 / 4,008,066 / 3,266,404 |
 
-Begin area and lifespan fields can refer to birth or formation. They are imperfect proxies for origin and activity. Credit co-occurrence and explicit collaborations describe different relationships. Cover metadata alone provides no offline image files.
+**Future knowledge-graph opportunities (post-M5 / M7)**:
+- Typed, dated band-membership, side-project, collaboration, producer, songwriter, and shared-work paths over CC0 relationship tables (`l_artist_artist`, `l_artist_recording`, `l_recording_work`, `l_artist_work`, `l_artist_label`).
+- Release-date age curves (CC0 `release_group_first_dates_cc0`), artist career/discography exploration, and geographic listening distributions (with explicit incomplete-area uncertainty).
+- Multi-label, weighted longitudinal genre trajectories with explicit CC BY-NC-SA 3.0 attribution and coverage-gap disclosure.
 
-## 4. Explicitly Disabled or Deferred Functionality
+---
 
-The following capabilities remain intentionally disabled or deferred beyond M4.9C:
+## 7. Licensing Considerations & Explicitly Deferred Capabilities
 
-1. **S3 synchronization and remote catalog access (`sync-s3`, `build-db --s3-bucket`)**:
-   - Explicitly disabled (`S3_SYNC_ENABLED = False`; CLI and `S3CatalogStore.plan_sync` / `execute_sync` raise clear errors).
-   - **Outstanding findings to address before enabling post-M4.9C**: enforce strict `snapshots/` prefix containment for all manifest-declared archive entries in `plan_sync`, validate IAM least-privilege policies, verify remote manifest integrity, and test against provisioned AWS credentials.
-2. **Live artwork provider requests & direct thumbnail retrieval optimization**:
-   - No live MusicBrainz or Cover Art Archive requests are triggered by M4.9.
-   - `scripts/enrich-artwork.ts` does **not** auto-load `artwork-hints.json` by default (explicit `--catalog-hints <path>` opt-in required), preventing unsafe hints from activating while artwork cache/refresh items remain deferred.
-   - **Outstanding artwork cache/refresh issues documented from audit (`art-check.mjs`)**:
-     - During `--refresh-artwork`, an existing `previous.releaseGroupMbid` takes precedence over an updated `hint.releaseGroupMbid`, causing `hint.releaseGroupMbid === group` to fail and fall back to live MusicBrainz API lookup instead of refreshing from the local hint.
-     - On transient HTTP `503` failures during Cover Art Archive fetch under a local hint, `enrichAlbum` returns `reason: 'provider-error'` without recording the local hint's snapshot/evidence provenance.
-3. **Production canonical identity migration**:
-   - Existing Listenome canonical histories (`history.listenome.gz`), entity IDs, play totals, and M2 duration semantics are preserved completely unchanged.
-4. **Additional databases, distributed infrastructure, user-facing UI features, and M5**:
-   - Deferred to future milestones per `docs/product.md` and `docs/roadmap.md`.
+### Licensing separation
+
+- **CC0 (`cc0/` Parquet prefix, `mb_core` + `mb_canonical`)**: Core entities, relationships, credits, areas, release dates, and canonical recording tables are public-domain dedicated (CC0-1.0) and safe for unrestricted local or future hosted analytical use.
+- **CC BY-NC-SA 3.0 (`supplementary_cc_by_nc_sa/` Parquet prefix, `mb_derived` + `mb_caa`)**: Community genre tags, ratings, and Cover Art Archive metadata carry **NonCommercial** and **ShareAlike** obligations. Physical directory separation, `ref.manifest_metadata.license_spdx`, and per-view license columns keep supplementary tables strictly opt-in and removable (e.g., `--skip-derived --skip-caa`) if commercial or incompatible redistribution is ever contemplated. Cover images themselves remain subject to underlying third-party rights (CAA metadata grants no image redistribution rights).
+
+### Explicitly deferred capabilities
+
+1. **Live artwork retrieval & hint-refresh remediation**:
+   - M4.9 triggers zero live MusicBrainz or Cover Art Archive HTTP requests. `scripts/enrich-artwork.ts` does not auto-load `artwork-hints.json` (explicit `--catalog-hints <path>` opt-in required).
+   - Outstanding `enrich-artwork.ts` items to resolve before enabling catalog-hint live refreshes: (a) during `--refresh-artwork`, `previous.releaseGroupMbid` currently overrides an updated `hint.releaseGroupMbid`, causing fallback to live MusicBrainz lookup; (b) transient HTTP `503` failures under a local hint return `reason: 'provider-error'` without preserving hint provenance.
+2. **S3 synchronization & remote catalog views (`sync-s3`, `build-db --s3-bucket`)**:
+   - Explicitly disabled (`S3_SYNC_ENABLED = False`). Before enabling post-M4.9: enforce strict `snapshots/` prefix containment for manifest-declared archive entries in `plan_sync`, validate IAM least-privilege policies, verify remote manifest digests, and test against provisioned AWS credentials.
+3. **Production canonical identity migration, new databases, hosted services, and M5 UI**:
+   - No canonical identity rewrite, no external database or cloud deployment, and no M5 UI/application features are included in M4.9.
