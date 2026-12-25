@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import type { ServerResponse } from 'node:http'
@@ -5,7 +6,7 @@ import { dirname, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { Plugin } from 'vite'
 import {
-  artworkImageName, localArtworkRoute, localHistoryRoute, loopbackHosts,
+  artworkImageName, localCompareRoute, maxOverlayBytes, localArtworkRoute, localHistoryRoute, loopbackHosts,
   maxArtworkImageBytes, maxArtworkManifestBytes, maxCompressedSnapshotBytes,
 } from '../src/data/local-history.ts'
 
@@ -53,7 +54,8 @@ export function localHistoryPlugin(snapshotPath?: string): Plugin {
         const image = url.startsWith(localArtworkRoute + '/')
           ? artworkImageName.exec(url.slice(localArtworkRoute.length + 1))
           : null
-        if (url !== localHistoryRoute && !manifest && !image) {
+        const compare = url === localCompareRoute
+        if (!compare && url !== localHistoryRoute && !manifest && !image) {
           next()
           return
         }
@@ -79,7 +81,15 @@ export function localHistoryPlugin(snapshotPath?: string): Plugin {
           response.writeHead(204).end()
           return
         }
-        if (manifest) {
+        if (compare) {
+          if (snapshotPath) return response.writeHead(204).end()
+          execFile(process.env.LISTENOME_PYTHON || 'python', ['-m', 'catalog.compare'], {
+            cwd: server.config.root, maxBuffer: maxOverlayBytes, encoding: 'buffer', timeout: 30000,
+          }, (error, bytes) => {
+            if (error) return response.writeHead(204).end()
+            response.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Length': bytes.length }).end(bytes)
+          })
+        } else if (manifest) {
           void sendPrivateFile(resolve(cache, 'artwork.json'), response, 'application/json', maxArtworkManifestBytes, true)
         } else if (image) {
           const extension = image[2] === 'jpg' ? 'jpeg' : image[2]

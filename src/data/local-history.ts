@@ -6,3 +6,6 @@ export const localArtworkRoute = '/__listenome/local-artwork'
 export const maxArtworkManifestBytes = 32 * 1024 * 1024
 export const maxArtworkImageBytes = 2 * 1024 * 1024
 export const artworkImageName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-[0-9a-f]{16})?\.(jpg|png|webp)$/
+
+export const localCompareRoute = '/__listenome/local-compare'
+export const maxOverlayBytes = 48 * 1024 * 1024

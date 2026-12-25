@@ -123,6 +123,8 @@ export function openLocal(file: File): Promise<History> {
   return readCompressedHistory(file.stream())
 }
 
+export const preparedDigests = new WeakMap<History, string>()
+
 export async function readDevelopmentHistory(): Promise<History | undefined> {
   const response = await fetch(localHistoryRoute, {
     mode: 'same-origin',
@@ -136,5 +138,9 @@ export async function readDevelopmentHistory(): Promise<History | undefined> {
     await response.body?.cancel()
     throw Error('Local history unavailable')
   }
-  return readCompressedHistory(response.body)
+  const bytes = await response.arrayBuffer()
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  const history = await readCompressedHistory(new Blob([bytes]).stream())
+  preparedDigests.set(history, Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''))
+  return history
 }

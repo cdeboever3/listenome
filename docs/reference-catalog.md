@@ -96,7 +96,7 @@ All six authorized local histories (500,490 canonical events; 495,569 qualifying
 
 ## 4. Reusable Local Reference Data & Minimal M5 Data Interfaces
 
-The combined six-listener generation at `../listenome-private/catalog-resolution/` is ready for read-only local consumption by future M5 code without adding a database, hosted service, or canonical identity migration.
+The combined six-listener generation at `../listenome-private/catalog-resolution/` is ready for read-only local consumption by Compare without adding a database, hosted service, or canonical identity migration.
 
 ### Safe consumption contract
 
@@ -104,7 +104,13 @@ The combined six-listener generation at `../listenome-private/catalog-resolution
 2. **Cryptographic generation verification before use**: Any consumer (Python CLI projector or local dev-server loader) must resolve `../listenome-private/catalog-resolution/current-generation.json`, verify `resolution_schema_version === 3`, confirm `snapshot_id` and `catalog_fingerprint` against `../listenome-catalog/manifests/latest.json`, confirm `source_history_sha256` matches the loaded `history.listenome.gz`, and verify Parquet SHA-256 digests (`catalog.generations.load_verified_generation`). On mismatch or missing generation, degrade cleanly to single-listener mode rather than joining stale IDs.
 3. **Privacy & runtime boundary**: Keep resolution outputs strictly inside `../listenome-private/` (`0700`/`0600`), serve any projected dev-time overlay only over loopback same-origin routes with `Cache-Control: no-store` (matching `history.listenome.gz`), keep private state in memory out of URLs/titles/localStorage, and use synthetic harmonized IDs for static builds, previews, and tests.
 
-### Minimal M5 data interfaces (contract only — no M5 features implemented)
+### M5 implementation
+
+[Compare](compare.md) projects the active generation on demand with `python -m catalog.compare` through a private process pipe. The projector checks the validated latest pointer, recomputes the fingerprint from the registered inventory, hashes the three public tables used by the genre view and checks the read-only database identity. It checks schema, pointer, source history and all six private Parquet digests with the generation loader and additional completeness checks. A fresh projection does not rehash unrelated public tables. Full public revalidation remains part of catalog maintenance.
+
+The wire format carries compact local ID, status and eligible key tuples per level, positive genre labels per matched artist and source provenance. Unsupported scopes carry no join key. The browser checks source compatibility against the exact compressed bytes it opened and requires complete, unique local key sets. Projection failure disables private comparison. No persistent overlay or new catalog output is required.
+
+### Original M4.9 interface sketch
 
 Future M5 application code does **not** need DuckDB or Parquet parsing in the browser. A thin offline build/projection step (or loopback dev-route projector reading the verified generation) can emit one compact, disposable in-memory overlay matching the active `history.listenome.gz`:
 
@@ -159,7 +165,7 @@ export interface LocalHarmonizationOverlay {
 }
 ```
 
-**Minimal M5 analytical query helpers required over this overlay**:
+The original query contracts follow. The implementation factors listener and range selection into reusable single-library collections before comparing a pair.
 - `resolveHarmonizedKey(overlay, level, localId, minConfidence)` returning a global MBID only for eligible scopes/tiers and `null` otherwise (preserving unresolved plays inside each listener's denominator as an explicit non-matched bucket).
 - `computePairwiseCoverageContext(history, overlay, listenerA, listenerB, range)` returning overlapping vs non-overlapping active date spans, each listener's resolved/ambiguous/unresolved play share, and normalized per-listener share distributions so M5 distinguishes binary identity overlap from play-share taste similarity.
 
