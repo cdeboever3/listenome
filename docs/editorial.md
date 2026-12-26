@@ -14,6 +14,8 @@ Compare can show a collection written in advance by a curator model. The curator
 
 **Other curators.** `… prepare --backend manual --model <label>` writes the same packets, instructions and schema for a person, a local model or any other service. Listenome never sends that file. Bring back one answer per line as `{"id": …, "value": …}` with `… import <job> <file>`. The answers pass the same checks. Taking the file to an outside service needs the same approval as sending it.
 
+**A small pilot.** `… prepare --only <recipient>:<friend>` limits a job to the named directions and can be repeated. A pilot is for evaluation and can never be published. See [the blinded comparison](#a-blinded-comparison).
+
 **Going back.** `… releases` lists every kept release. `… rollback <release>` makes an earlier one current after confirming that its contents still match its name. A release made for an older history or older rules stays hidden in the app.
 
 If a crash falls between a service accepting a batch and our saving its reference, submitting again could start a second batch. Look at the service's batch list first in that case.
@@ -29,7 +31,7 @@ Weak candidates stay in, so that the curator has something to reject.
 | Artist, song and album names | Listener names, accounts and local IDs |
 | Up to six reasons per candidate, with short IDs and a strong, moderate or weak level | Plays, shares, ranks and raw scores |
 | Familiar artists marked core, regular or occasional | Dates, times and individual listens |
-| MusicBrainz tags, origin and, for groups only, the year they formed | Catalog identifiers |
+| MusicBrainz tags, origin, up to eight dated records and, for groups only, the year they formed | Catalog identifiers |
 | Up to four starting points, each with what we know about it and the full credit when it differs from the artist | Listening levels for anyone outside the pair |
 
 Every reason names its basis.
@@ -37,9 +39,11 @@ Every reason names its basis.
 | Basis | Example of what it supports |
 | --- | --- |
 | `reference` | A shared member or producer, as MusicBrainz documents it |
-| `co-listening` | The public plays both artists in the same sessions, with a rough closeness such as “among the other's ten closest” |
+| `co-listening` | The artists sit near each other in public listening sessions, with a rough place such as “among the other's ten closest” |
 | `tags` | Contributors gave both artists the same specific tags |
 | `listening` | The recipient knows some songs and the friend knows more |
+
+Each reason also names its relationship, so that a shared band, a production credit, a hired player, a remix, two guests on someone else's song and mere listening proximity stay apart.
 
 A `reference` reason about shared songs or credits also carries a `detail`, so that the curator can recognize a thin link.
 
@@ -65,19 +69,26 @@ Artists appear alphabetically so the order does not reveal our ranking.
 
 ## What the curator must return
 
-The [contract](../src/editorial/contract.ts) uses a strict JSON schema. Each pick has a category, headline, short description, starting point, familiar artists, evidence IDs, confidence, limitations, a private rationale and a list of claims marked documented or interpretation. Rejections carry a reason.
+The [contract](../src/editorial/contract.ts) uses a strict JSON schema. Each pick has a category, headline, short description, starting point, familiar artists, evidence IDs, confidence, limitations, a private rationale and a list of claims. Rejections carry a reason. Nine picks is a ceiling, and none is a valid answer.
+
+| Claim | Rests on |
+| --- | --- |
+| Documented | The packet, with the evidence, starting point or candidate cited |
+| Background | The model's own knowledge of that artist's history. A person must check it. It may not link the artist to anyone else in the packet. |
+| Interpretation | How the music sounds |
 
 A schema guarantees shape, not truth. Local checks hold back a pick when it
 
 - cites a candidate, reason, artist or starting point outside its packet
 - calls something a musical connection without a documented relationship, or rests only on weak evidence or on two guests who appear on someone else's song
-- includes a name, number or decade that the packet lacks
+- includes a name, number or decade that neither the packet nor a background claim contains
+- uses a background claim to link the artist with another one in the packet
 - says the friend plays an album when the packet shows only its songs, or nothing
 - says the listener plays an artist missing from their history, or has never heard one
 - asserts influence, mentorship, touring, sales or awards, none of which the packet documents
 - uses stock phrases, links or markup, or runs too long.
 
-The checks cannot judge a description of sound. They also miss a false claim made only from known names. That is why sound is labelled as interpretation and `review.md` exists. The name check is strict and can hold back a harmless word such as a nationality.
+The checks cannot judge a description of sound. They also miss a false claim made only from known names, and cannot tell whether a background claim is true. That is why claims are labelled, `review.md` lists all background claims, and the app says that some history is unchecked. The name check is strict and can hold back a harmless word such as a nationality.
 
 ## Comparing the curator with the automatic picks
 
@@ -90,6 +101,21 @@ The fictional example shows both sides.
 
 These answers were written by hand. They show the format and the checks, not a model's quality.
 
+### A blinded comparison
+
+`node scripts/editorial-pilot.ts <command> <job>` handles a pilot. It makes no request and keeps every file in the job's private folder.
+
+| Command | Result |
+| --- | --- |
+| `packets` | `packets.md`, with the settings, cost, instructions and complete packets in readable form |
+| `compare` | `evaluation.html` for rating, `evaluation-key.json` with the hidden sources, and `claims.md` listing each claim beside its support |
+| `score <job> <ratings file>` | Aggregates for each method |
+| `demo` | An example page with fictional music |
+
+The automatic picks are frozen when the job is prepared. Part one of the page shows only artists and starting points, mixed together, so that good prose cannot sell a poor choice. Part two sets both lists side by side in a hidden order. It asks separately about the connection, the explanation, accuracy and the wish to listen. When both methods chose the same artist, it also asks which note is better.
+
+Two limits remain. Writing style will often give the method away in part two. A reader can only report errors they recognize, so background claims also need checking against sources.
+
 ## Versions and reuse
 
 A release records the source history digest, identity generation, catalog snapshot and fingerprint, ListenBrainz dataset version, ranking, packet, prompt and output versions, service, model and time. The app compares all sources and rules with the open history and ignores a release that differs in any of them. The server also checks the file's SHA-256.
@@ -100,7 +126,9 @@ A later run reuses a direction when its packet, rules, service and model are unc
 
 `CurationBackend` in [editorial-backend.ts](../scripts/editorial-backend.ts) has five operations: encode, submit, poll, retrieve and remove. Packets, checks and releases know nothing about the service, so another batch provider or a local model can be added there.
 
-The first backend uses the [OpenAI Batch API](https://developers.openai.com/api/docs/guides/batch), at half the standard price with a 24-hour window. We propose `gpt-6.2-sol`. [Prices](https://developers.openai.com/api/docs/pricing) were read on 2026-12-25.
+The first backend uses the [OpenAI Batch API](https://developers.openai.com/api/docs/guides/batch), at half the standard price with a 24-hour window. A full run was planned with `gpt-6.2-sol`. The pilot proposes `gpt-6.3-astra` at high reasoning effort, because musical knowledge and taste are what it tests. [Prices](https://developers.openai.com/api/docs/pricing) were read again on 2026-12-26.
+
+The pilot has 2 requests and about 55,000 input tokens. With 15,000 output tokens per direction it would cost $0.82, and $1.50 at the limit of 32,000. On `gpt-6.2-sol` those figures are $0.20 and $0.37. The table below is an earlier estimate for all 30 directions with a lower limit. `prepare` prints current figures.
 
 | Model | Expected | At the output limit |
 | --- | --- | --- |

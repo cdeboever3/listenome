@@ -29,9 +29,11 @@ export const prices: Record<string, Price> = {
   'claude-haiku-5-5': { ...anthropic, input: .05, output: .25 },
 }
 export const proposedModel = 'gpt-6.2-sol'
-// Hidden reasoning is billed as output, so the limit covers both.
-export const maxOutputTokens = 16_000
-const expectedOutputTokens = 9_000
+// Hidden reasoning is billed as output, so the limit covers both. OpenAI advises leaving at least 25,000.
+export const maxOutputTokens = 32_000
+export const effort = 'high'
+// A guess until a real run reports its usage.
+const expectedOutputTokens = 15_000
 
 /** A planning estimate from the exact request file. The provider's count is final. */
 export function estimate(payload: string, model: string) {
@@ -112,7 +114,7 @@ export class OpenAIBatch implements CurationBackend {
     return requests.map(({ id, packet }) => JSON.stringify({
       custom_id: id, method: 'POST', url: '/v1/responses',
       body: {
-        model, instructions, input: JSON.stringify(packet), store: false, max_output_tokens: maxOutputTokens,
+        model, instructions, input: JSON.stringify(packet), store: false, max_output_tokens: maxOutputTokens, reasoning: { effort },
         text: { format: { type: 'json_schema', name: 'curation', strict: true, schema: outputSchema } },
       },
     }) + '\n').join('')

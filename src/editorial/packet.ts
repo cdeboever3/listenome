@@ -6,7 +6,8 @@ import { evidenceText, list, songTitle } from '../app/discoveryText.ts'
 import type { Overlay } from '../data/harmonization.ts'
 import { fold } from '../domain/names.ts'
 import { packetVersion } from './contract.ts'
-import type { LinkScope, Packet, Pick, ReleasedPick, Strength, Support } from './contract.ts'
+import type { LinkScope, Packet, Pick, Relationship, ReleasedPick, Strength, Support } from './contract.ts'
+import type { LinkKind } from '../data/context.ts'
 
 /** Stays local. Translates the packet's short IDs back into artists, songs, albums and evidence. */
 export type PacketKeys = {
@@ -16,6 +17,15 @@ export type PacketKeys = {
 
 const strength = (s: number): Strength => s >= .4 ? 'strong' : s >= .2 ? 'moderate' : 'weak'
 const basis = { link: 'reference', similarity: 'co-listening', style: 'tags', depth: 'listening' } as const
+/** Keeps a shared band, a studio credit and a chance meeting on one song apart. */
+const relationships: Record<LinkKind, Relationship> = {
+  member: 'band_membership', alias: 'same_artist', renamed: 'same_artist', subgroup: 'band_membership', founder: 'band_membership', project: 'band_membership',
+  'shared-member': 'shared_member', support: 'session_or_live_player', together: 'joint_recording', featured: 'guest_appearance', guests: 'both_guests_on_another_artists_song',
+  produced: 'production_credit', wrote: 'songwriting_credit', covered: 'cover_version', played: 'session_or_live_player', remixed: 'remix',
+  'shared-produced': 'shared_producer', 'shared-wrote': 'shared_songwriter', 'shared-played': 'shared_session_player',
+}
+const relationship = (e: Evidence): Relationship => e.kind === 'link' ? relationships[e.link.kind]
+  : ({ similarity: 'listening_proximity', style: 'shared_tags', depth: 'listening_depth' } as const)[e.kind]
 const share = (side: Side, item: Interest) => item.plays / side.plays
 const byName = (a: Interest, b: Interest) => compareIds(a.name, b.name) || compareIds(a.key, b.key)
 
@@ -56,7 +66,10 @@ export function buildPacket(a: Side, b: Side, overlay: Overlay, limit = 32): { p
         recipient_exposure: c.novelty === 'familiar' ? 'familiar' : c.here ? 'slight' : 'none_recorded',
         friend_affinity: c.rank <= 10 || share(b, c.artist) >= .01 ? 'essential' : share(b, c.artist) >= .003 ? 'favorite' : 'regular',
         suggested_category: c.category,
-        evidence: evidence.map((e, n) => ({ id: id + '-e' + (n + 1), basis: basis[e.kind], strength: strength(e.strength),
+        discography: (overlay.context?.artistAlbums.get(c.key) ?? []).filter(x => x.year && !x.seasonal && sameName(x.credit, c.artist.name))
+          .filter((x, i, all) => all.findIndex(y => y.title === x.title && y.year === x.year) === i)
+          .map(x => ({ title: x.title, year: x.year! })).sort((x, y) => x.year - y.year || compareIds(x.title, y.title)),
+        evidence: evidence.map((e, n) => ({ id: id + '-e' + (n + 1), basis: basis[e.kind], relationship: relationship(e), strength: strength(e.strength),
           text: describe(e, c, name), familiar_artist: 'anchor' in e ? ids.get(e.anchor.key)! : null, detail: scope(e) })),
         starts: starts.map(({ kind, title, credited_to, year, support }, n) => ({ id: id + '-s' + (n + 1), kind, title, credited_to, year, support })),
       }
@@ -68,8 +81,10 @@ export function buildPacket(a: Side, b: Side, overlay: Overlay, limit = 32): { p
 export const supportFor = (x: AlbumStart): Support => x.observed ? 'friend_export_names_album' : x.songs ? 'album_contains_songs_friend_plays' : 'our_suggestion'
 // The strongest reason of each kind, then the next best. Six reasons are plenty for a short note.
 function evidenceFor(c: Candidate): Evidence[] {
-  const first = c.evidence.filter((e, i) => c.evidence.findIndex(x => x.kind === e.kind) === i)
-  return [...new Set([...first, ...c.evidence])].slice(0, 6)
+  // MusicBrainz credits some remixers as producers. One remix is not a production partnership.
+  const all = c.evidence.filter(e => !(e.kind === 'link' && e.link.kind === 'produced' && e.link.songs[1] < 2 && /\b(re)?mix\b/i.test(e.link.examples[1] ?? '')))
+  const first = all.filter((e, i) => all.findIndex(x => x.kind === e.kind) === i)
+  return [...new Set([...first, ...all])].slice(0, 6)
 }
 const sameName = (x: string, y: string) => bareName(x) === bareName(y)
 const bareName = (name: string) => fold(name).replace(/^the /, '').replace(/\band\b|[^\p{L}\p{N}]/gu, '')
@@ -90,9 +105,10 @@ function describe(e: Evidence, c: Candidate, name: (key: string) => string) {
   // Places in public listening say how close two artists are. Raw scores would invite false precision.
   if (e.kind === 'similarity') {
     const { rank, farther } = e.neighbor
-    const near = (place: number) => place <= 10 ? 'ten' : place <= 30 ? 'thirty' : 'hundred'
-    return evidenceText(e, c, name, '', '') + (farther !== null && farther <= 100 ? ' Each is among the other’s ' + near(farther) + ' closest neighbors.'
-      : ' One is among the other’s ' + near(rank) + ' closest neighbors.')
+    const near = (place: number) => place <= 10 ? 'ten' : place <= 30 ? 'thirty' : place <= 100 ? 'hundred' : 'few hundred'
+    const best = near(rank), worst = farther !== null && farther <= 100 ? near(farther) : null
+    return evidenceText(e, c, name, '', '') + (best === worst ? ' Each is among the other’s ' + best + ' closest.'
+      : ' One is among the other’s ' + best + ' closest, ' + (worst ? 'and among the ' + worst + ' closest in return.' : 'and farther away or unlisted in return.'))
   }
   return evidenceText(e, c, name, 'the recipient', 'the friend')
 }

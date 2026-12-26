@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { collection } from '../src/analytics/compare.ts'
 import type { Side } from '../src/analytics/compare.ts'
 import { candidates, discover, evidenceId, isSeasonal, linkStrength, shelfFloor, shortlist, slightLink, specificReach } from '../src/analytics/discovery.ts'
+import type { Candidate, Evidence } from '../src/analytics/discovery.ts'
 import { reconcile } from '../src/analytics/reconcile.ts'
 import { evidenceText, headline, linkText, reasons, songTitle } from '../src/app/discoveryText.ts'
 import { initialQuery } from '../src/app/query.ts'
@@ -158,4 +159,11 @@ test('music the recipient hears only in December leads nowhere', () => {
   for (const key of ferry.families) a.items.recording.set(key, { ...a.items.recording.get(key)!, name: 'Silent Night' })
   assert.ok(!leads(a,b))
   assert.ok(isSeasonal('Season’s Greetings') && isSeasonal('Home for the Holidays') && !isSeasonal('Four Seasons'))
+})
+test('similarity wording gives a place and never a frequency', () => {
+  const a = { key: 'a', name: 'Glass Orchard' }, b = { key: 'b', name: 'Soft Meridian' }
+  const text = (rank: number) => evidenceText({ kind: 'similarity', anchor: b, strength: .5, neighbor: { rank, farther: null, strength: .5, score: 1, mutual: false } } as unknown as Evidence,
+    { artist: a } as unknown as Candidate, k => k, 'A', 'B')
+  assert.equal(text(4), 'Public ListenBrainz sessions place Glass Orchard close to Soft Meridian.')
+  assert.equal(text(80), 'Public ListenBrainz sessions place Glass Orchard in the wider neighborhood of Soft Meridian.')
 })

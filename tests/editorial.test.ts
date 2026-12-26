@@ -7,8 +7,9 @@ import { join } from 'node:path'
 import { ManualExport, OpenAIBatch, estimate, parseLine, prices } from '../scripts/editorial-backend.ts'
 import type { CurationBackend, CurationResult } from '../scripts/editorial-backend.ts'
 import {
-  assemble, bindingsFor, demoRelease, importAnswers, listReleases, loadJob, rollback, prepareDirections, prepareJob, publishJob, retrieveJob, retryJob, submitJob,
+  assemble, bindingsFor, demoRelease, directionIds, importAnswers, listReleases, loadJob, rollback, prepareDirections, prepareJob, publishJob, retrieveJob, retryJob, submitJob,
 } from '../scripts/editorial.ts'
+import { claims, evaluation, readable, score } from '../scripts/editorial-pilot.ts'
 import { reconcile } from '../src/analytics/reconcile.ts'
 import { demoOverlay } from '../src/data/harmonization.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
@@ -105,13 +106,55 @@ test('a packet says how much a connection rests on and whose song it is', () => 
   assert.ok(packet.candidates.every(c => c.starts.every(s => s.credited_to === null)))
   const check = () => checkCuration(packet, answer).dropped.find(x => x.pick.candidate_id === pier.id)?.problems ?? []
   assert.deepEqual(check(), [])
-  reference.detail!.main_artist = 'Somebody Else'
+  assert.equal(reference.relationship, 'shared_member')
+  reference.relationship = 'both_guests_on_another_artists_song'
   assert.match(check().join(), /two guests/)
-  reference.detail!.main_artist = 'Hollow Pier'
+  reference.relationship = 'guest_appearance'
   assert.deepEqual(check(), [])
   reference.detail!.example_albums = ['Paper Tides']
   const said = checkCuration(packet, edit({ description: 'Tessa Maro has been a member of both bands. Your friend plays Paper Tides.' })).dropped[0].problems
   assert.match(said.join(), /friend plays an album/)
+})
+test('background knowledge must be claimed, and may not invent a link', () => {
+  const text = answer.picks[0].description + ' The album came out of the Porto scene in 1987.'
+  const claim = (text: string) => ({ claims: [{ text, basis: 'background' as const, evidence_ids: [] }] })
+  assert.match(problems({ description: text }).join(), /unsupported number 1987.*unsupported name Porto/)
+  const checked = checkCuration(first.packet, edit({ description: text, ...claim('Hollow Pier recorded in Porto in 1987') }))
+  assert.equal(checked.accepted.length, 1)
+  assert.match(checked.notes.map(n => n.note).join(), /to verify: Hollow Pier recorded in Porto/)
+  assert.match(problems(claim('Hollow Pier once shared a rehearsal room with Velvet Coast')).join(), /undocumented link with Velvet Coast/)
+})
+test('a pilot covers the named directions and is never published', t => {
+  const { root, backend, bindings } = setup(t)
+  const only = directionIds(history, ['mira:rowan'])
+  assert.deepEqual(only, [[first.recipient, first.friend]])
+  assert.throws(() => directionIds(history, ['mira:nobody']), /one listener/)
+  const wanted = prepareDirections(history, overlay, 'test', only)
+  assert.deepEqual(wanted.map(d => d.id), [first.id])
+  const job = prepareJob(root, wanted, bindings, backend, true)
+  assert.notEqual(job.id, prepareJob(root, wanted, bindings, backend).id)
+  assert.throws(() => publishJob(root, job.id), /never published/)
+  assert.doesNotMatch(JSON.stringify(wanted[0].automatic), /\b(ME|FRIEND)\b|\b[Yy]ou has\b/)
+})
+test('the blinded page separates choices from writing and hides which method wrote what', () => {
+  const { job } = demoRelease(answers), { html, key } = evaluation(job)
+  assert.doesNotMatch(html, /curator|automatic|deterministic|https?:/i)
+  assert.ok(html.indexOf(answer.picks[0].headline) > html.indexOf('id="two"'))
+  assert.equal(Object.values(key.cards).filter(c => c.method === 'curator').length, 5)
+  const shared = Object.values(key.choices).filter(c => c.methods.length === 2).length
+  assert.ok(shared > 0)
+  assert.equal(Object.keys(key.pairs).length, shared)
+  const ratings = Object.fromEntries([
+    ...Object.entries(key.cards).map(([id, c]) => ['writing-' + id, c.method === 'curator' ? '3' : '1']),
+    ...Object.entries(key.pairs).map(([id, sides]) => ['pair-' + id, sides.A === 'curator' ? '0' : '1']),
+    ...Object.keys(key.starts).map(id => ['start-' + id, '3'])])
+  const result = JSON.parse(JSON.stringify(score(key, ratings))) as Record<string, Record<string, { rated: number; mean: number | null }>>
+  assert.deepEqual([result.curator.writing.mean, result.automatic.writing.mean, result.curator.start.rated], [3, 1, 0])
+  assert.deepEqual(result.preferredNoteForTheSameArtist, { automatic: 0, curator: shared, noDifference: 0 })
+  const payload = new OpenAIBatch().encode(job.directions, model)
+  const copy = readable({ ...job, bindings: { ...job.bindings, model }, attempts: [{ file: 'requests-1.jsonl', requests_sha256: 'x', ids: [], remote: { state: 'prepared' } }] }, payload)
+  for (const c of job.directions[0].packet.candidates) for (const e of c.evidence) assert.ok(copy.includes(e.text))
+  assert.match(claims(job), /documented/)
 })
 test('strict output lists every property as required', () => {
   function visit(node: unknown) {

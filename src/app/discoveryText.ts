@@ -46,7 +46,7 @@ export function linkText(link: Link, name: Names): string {
 
 export function evidenceText(e: Evidence, c: Candidate, name: Names, me: string, friend: string): string {
   if (e.kind === 'link') return linkText(e.link, name)
-  if (e.kind === 'similarity') return 'ListenBrainz listeners often play ' + c.artist.name + ' and ' + e.anchor.name + ' in the same session.'
+  if (e.kind === 'similarity') return proximity(c.artist.name, [e])
   if (e.kind === 'style') return 'MusicBrainz contributors tag both ' + c.artist.name + ' and ' + e.anchor.name + ' as ' + list(e.tags) + '.'
   return me + ' has played ' + songs(e.songs[0]) + ' by ' + c.artist.name + '. ' + friend + ' has played ' + e.songs[1] + '.'
 }
@@ -55,7 +55,7 @@ export function headline(c: Candidate, name: Names, friend: string): string {
   const e = c.category === 'essential' ? undefined : c.evidence[0]
   if (!e) return 'One of ' + friend + '’s essentials'
   if (e.kind === 'similarity') {
-    const [x, y] = neighbors(c)
+    const [x, y] = neighbors(c).map(n => n.anchor)
     return y ? 'Between ' + x.name + ' and ' + y.name : 'A neighbor of ' + x.name
   }
   if (e.kind === 'style') return e.tags[0][0].toUpperCase() + e.tags[0].slice(1) + ', like ' + e.anchor.name
@@ -83,7 +83,16 @@ export function headline(c: Candidate, name: Names, friend: string): string {
 }
 
 /** Familiar artists that sit closest to the candidate in public listening. */
-const neighbors = (c: Candidate) => c.evidence.flatMap(e => e.kind === 'similarity' && e.strength >= .15 ? [e.anchor] : []).slice(0, 3)
+const neighbors = (c: Candidate) => {
+  const all = c.evidence.flatMap(e => e.kind === 'similarity' && e.strength >= .15 ? [e] : [])
+  const close = all.filter(isClose)
+  return (close.length ? close : all).slice(0, 3)
+}
+type Near = Extract<Evidence, { kind: 'similarity' }>
+const isClose = (e: Near) => e.neighbor.rank <= 30
+/** The data gives places in a popularity-adjusted list. It never says how often anyone plays both artists. */
+const proximity = (artist: string, near: Near[]) => 'Public ListenBrainz sessions place ' + artist +
+  (near.every(isClose) ? ' close to ' : ' in the wider neighborhood of ') + list(near.map(e => e.anchor.name)) + '.'
 
 export function reasons(c: Candidate, name: Names, me: string, friend: string): string[] {
   if (c.category === 'essential') return [
@@ -91,7 +100,7 @@ export function reasons(c: Candidate, name: Names, me: string, friend: string): 
     'We found no strong musical link to ' + me + '’s library. This one is here because ' + friend + ' plays it so often.',
   ]
   const first = c.evidence[0], near = neighbors(c)
-  const nearby = near.length > 1 ? 'ListenBrainz listeners often play ' + c.artist.name + ' in the same sessions as ' + list(near.map(x => x.name)) + '.' : null
+  const nearby = near.length ? proximity(c.artist.name, near) : null
   const lines = [first.kind === 'similarity' && nearby ? nearby : evidenceText(first, c, name, me, friend)]
   // Add a second reason only when it brings a different kind of evidence.
   const next = c.evidence.find(e => e.strength >= .15 && e.kind !== first.kind)

@@ -125,12 +125,13 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
               {' '}{item.here ? left + ' has ' + count(item.here.plays) + '.' : 'No matched plays in ' + left + '’s history.'}</p>
             {!!item.evidence.length && <ul>{item.evidence.slice(0, 6).map(e => <li key={evidenceId(e)}>
               {evidenceText(e, item, nameOf, left, right)} <span>({level(e.strength)})</span></li>)}</ul>}
-            {item.evidence.some(e => e.kind === 'similarity') && <p>Shared sessions show what the public plays together. They don’t prove a musical relationship.</p>}
+            {item.evidence.some(e => e.kind === 'similarity') && <p>Session places are adjusted for popularity. They don’t show how often people play both artists or prove a musical relationship.</p>}
             {album && <p>{album.observed ? right + '’s export names ' + album.fact.title + '.'
               : album.songs ? album.fact.title + ' comes from the reference catalog. It contains ' + (album.songs === 1 ? 'a song ' : album.songs + ' songs ') + right +
                 ' played. We don’t know which release ' + right + ' heard.'
               : album.fact.title + ' is our suggestion from the reference catalog. Nothing shows that ' + right + ' has played it.'}</p>}
             {note && <>{note.claims.some(c => c.basis === 'interpretation') && <p>Descriptions of sound are the curator’s interpretation.</p>}
+              {note.claims.some(c => c.basis === 'background') && <p>Some history comes from the curator’s general knowledge. We haven’t checked it against the catalog.</p>}
               {note.limitations && <p>{note.limitations}</p>}<p>Curator’s confidence is {note.confidence}.</p></>}
           </div></details>
         </div>

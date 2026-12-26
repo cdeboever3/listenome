@@ -60,7 +60,7 @@ Each category answers a different question. They are guides, not quotas, and an 
 | Evidence | Meaning |
 | --- | --- |
 | Documented link | MusicBrainz records a membership, project, collaboration, production, writing or performance credit |
-| [ListenBrainz similarity](similarity.md) | The two artists sit close to each other in public listening sessions, after adjusting for fame |
+| [ListenBrainz similarity](similarity.md) | The two artists sit close to each other in public listening sessions, after adjusting for fame. The text says “close to” within thirty places and “in the wider neighborhood of” beyond. It never says how often people play both. |
 | Specific tags | At least two shared tags that each reach at most 1% of tagged artists, or one very rare tag with further agreement |
 | Depth | Distinct songs known on each side |
 

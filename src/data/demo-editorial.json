@@ -8,9 +8,9 @@
   "catalog_fingerprint": "demo",
   "similarity_version": "fictional-1",
   "engine_version": "hybrid-5",
-  "packet_version": 4,
-  "prompt_version": "curator-3",
-  "output_version": 2,
+  "packet_version": 5,
+  "prompt_version": "curator-4",
+  "output_version": 3,
   "backend": "fixture",
   "model": "handwritten"
  },
@@ -18,7 +18,7 @@
   {
    "recipient": "mira-ellis",
    "friend": "rowan-vale",
-   "input_sha256": "0b9a3a56083470c3d5806a5592382bf878915977022d41763d12665efe67f047",
+   "input_sha256": "e20002efebcee572e987328399d78c009f3c1109b97ffccb01e1a2ef9b40d76c",
    "status": "curated",
    "picks": [
     {
@@ -115,7 +115,7 @@
      "artist": "low-tide-assembly",
      "category": "similar",
      "headline": "For the quiet between Soft Meridian songs",
-     "description": "People who play Soft Meridian and Glass Orchard often reach for Low Tide Assembly in the same sitting. All three leave plenty of space around a melody. Start with the album and let it drift, because this band wanders further from the song than either.",
+     "description": "Like Soft Meridian and Glass Orchard, Low Tide Assembly leaves plenty of space around a melody. Start with the album and let it drift, because this band wanders further from the song than either.",
      "start": {
       "kind": "album",
       "key": "low-tide-assembly-1",
@@ -131,10 +131,10 @@
       "similarity:glass-orchard"
      ],
      "confidence": "medium",
-     "limitations": "Shared sessions show habit, not a musical relationship.",
+     "limitations": "Public listening sessions show nearness, not a musical relationship.",
      "claims": [
       {
-       "text": "Often played in the same session as Soft Meridian and Glass Orchard",
+       "text": "Close to Soft Meridian and Glass Orchard in public listening sessions",
        "basis": "documented"
       },
       {
@@ -168,5 +168,5 @@
    ]
   }
  ],
- "release_id": "7a0bb32e5fc6f480"
+ "release_id": "ad533e6bae303fe4"
 }

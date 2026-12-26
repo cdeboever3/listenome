@@ -7,14 +7,14 @@ import { collection } from '../src/analytics/compare.ts'
 import type { Side } from '../src/analytics/compare.ts'
 import { discover } from '../src/analytics/discovery.ts'
 import { reconcile } from '../src/analytics/reconcile.ts'
-import { headline } from '../src/app/discoveryText.ts'
+import { headline, reasons, songTitle } from '../src/app/discoveryText.ts'
 import { initialQuery } from '../src/app/query.ts'
 import { demoOverlay } from '../src/data/harmonization.ts'
 import type { Overlay } from '../src/data/harmonization.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
 import { checkCuration, currentRules, releaseVersion } from '../src/editorial/contract.ts'
-import type { Bindings, Direction, Packet, Release } from '../src/editorial/contract.ts'
-import { buildPacket, resolvePick } from '../src/editorial/packet.ts'
+import type { Bindings, Direction, Packet, Release, Support } from '../src/editorial/contract.ts'
+import { buildPacket, resolvePick, supportFor } from '../src/editorial/packet.ts'
 import type { PacketKeys } from '../src/editorial/packet.ts'
 import type { History } from '../src/domain/model.ts'
 import { ManualExport, OpenAIBatch, estimate, finished, parseAnswers, prices, proposedModel } from './editorial-backend.ts'
@@ -26,12 +26,16 @@ export const sha256 = (text: string | Buffer) => createHash('sha256').update(tex
 export type Prepared = {
   id: string; recipient: string; friend: string; input_sha256: string; packet: Packet; keys: PacketKeys
   /** The automatic picks for the same pool, kept for comparison in the review file. */
-  automatic: { artist: string; category: string; headline: string }[]
+  automatic: Automatic[]
 }
+export type Automatic = { artist: string; category: string; headline: string; body: string
+  start: { kind: 'song' | 'album'; title: string; year: number | null; credited_to: string | null; support: Support } | null }
 type Attempt = { file: string; requests_sha256: string; ids: string[]; remote: RemoteBatch; saved?: boolean }
 export type Job = {
   id: string; created_at_utc: string; bindings: Bindings; reused: Direction[]; directions: Prepared[]; attempts: Attempt[]
   results: Record<string, CurationResult>
+  /** A few directions for evaluation. Never published, because a release describes every direction. */
+  pilot?: boolean
 }
 
 function write(path: string, text: string) {
@@ -48,9 +52,19 @@ const saveJob = (root: string, job: Job) => write(join(jobPath(root, job.id), 'j
 export const loadJob = (root: string, id: string) => JSON.parse(readFileSync(join(jobPath(root, id), 'job.json'), 'utf8')) as Job
 
 /** One packet for each ordered pair, using every listener's full history. */
-export function prepareDirections(history: History, overlay: Overlay, salt: string): Prepared[] {
+export function prepareDirections(history: History, overlay: Overlay, salt: string, only?: [string, string][]): Prepared[] {
   const sides = history.listeners.map(l => collection(history, overlay, initialQuery(history, l)))
-  return sides.flatMap(a => sides.flatMap(b => a === b ? [] : [prepareDirection(a, b, overlay, salt)]))
+  return sides.flatMap(a => sides.flatMap(b => a === b || only && !only.some(([me, friend]) => me === a.query.listenerId && friend === b.query.listenerId)
+    ? [] : [prepareDirection(a, b, overlay, salt)]))
+}
+/** “mira:rowan” means Mira receives from Rowan. A prefix is enough when it fits one listener. */
+export function directionIds(history: History, wanted: string[]): [string, string][] {
+  const find = (text = '') => {
+    const found = history.listeners.filter(l => text && l.name.toLowerCase().startsWith(text.toLowerCase()))
+    if (found.length !== 1) throw Error('Name one listener on each side, as recipient:friend')
+    return found[0].id
+  }
+  return wanted.map(x => { const [me, friend] = x.split(':'); return [find(me), find(friend)] })
 }
 export function prepareDirection(a: Side, b: Side, overlay: Overlay, salt: string): Prepared {
   const recipient = a.query.listenerId, friend = b.query.listenerId
@@ -59,9 +73,17 @@ export function prepareDirection(a: Side, b: Side, overlay: Overlay, salt: strin
   return {
     id: 'd-' + sha256([salt, recipient, friend].join('\n')).slice(0, 16), recipient, friend,
     input_sha256: sha256(JSON.stringify([packet, keys])), packet, keys,
-    automatic: discover(a, b, overlay).map(c => ({ artist: c.artist.name, category: c.category, headline: headline(c, name, 'your friend') })),
+    automatic: discover(a, b, overlay).map(c => {
+      const album = c.albums[0], song = c.songs[0]
+      return { artist: c.artist.name, category: c.category, headline: address(headline(c, name, 'FRIEND')), body: address(reasons(c, name, 'ME', 'FRIEND').join(' ')),
+        start: album ? { kind: 'album' as const, title: album.fact.title, year: album.fact.year, credited_to: album.fact.credit === c.artist.name ? null : album.fact.credit, support: supportFor(album) }
+          : song ? { kind: 'song' as const, title: songTitle(song.name), year: null, credited_to: null, support: 'friend_plays_song' as const } : null }
+    }),
   }
 }
+/** The app names both people. Here the automatic text speaks to “you”, as the curator does. */
+const address = (text: string) => text.replace(/\bME’s/g, 'your').replace(/\bME has\b/g, 'you have').replace(/\bME plays\b/g, 'you play').replace(/\bME\b/g, 'you')
+  .replace(/\bFRIEND\b/g, 'your friend').replace(/(^|[.!?] )(you)/g, (_, stop: string, word: string) => stop + word[0].toUpperCase() + word.slice(1))
 export function bindingsFor(overlay: Overlay, source: string, backend: string, model: string): Bindings {
   const p = overlay.provenance
   return { source_history_sha256: source, generation_id: p?.generation_id ?? 'demo', snapshot_id: p?.snapshot_id ?? 'demo',
@@ -104,15 +126,15 @@ export function rollback(root: string, id: string) {
 }
 
 /** A dry run. Writes the exact request file and sends nothing. */
-export function prepareJob(root: string, prepared: Prepared[], bindings: Bindings, backend: CurationBackend): Job {
-  const old = current(root)
+export function prepareJob(root: string, prepared: Prepared[], bindings: Bindings, backend: CurationBackend, pilot = false): Job {
+  const old = pilot ? null : current(root)
   const rules = ['engine_version', 'packet_version', 'prompt_version', 'output_version', 'backend', 'model'] as const
   const reusable = old && rules.every(k => old.bindings[k] === bindings[k]) ? old.directions : []
   const reused = prepared.flatMap(d => reusable.find(r => r.input_sha256 === d.input_sha256 && r.recipient === d.recipient && r.friend === d.friend) ?? [])
-  const id = sha256(JSON.stringify([bindings, prepared.map(d => [d.id, d.input_sha256])])).slice(0, 16)
+  const id = sha256(JSON.stringify([bindings, prepared.map(d => [d.id, d.input_sha256]), ...pilot ? ['pilot'] : []])).slice(0, 16)
   // Preparing the same inputs again must not forget a batch that was already sent.
   if (existsSync(join(jobPath(root, id), 'job.json'))) return loadJob(root, id)
-  const job: Job = { id, created_at_utc: new Date().toISOString(), bindings, reused, directions: prepared, attempts: [], results: {} }
+  const job: Job = { id, created_at_utc: new Date().toISOString(), bindings, reused, directions: prepared, attempts: [], results: {}, ...(pilot && { pilot }) }
   for (const d of prepared) write(join(jobPath(root, id), 'packets', d.id + '.json'), JSON.stringify(d.packet, null, 2))
   return addAttempt(root, job, backend)
 }
@@ -242,7 +264,9 @@ export function assemble(job: Job, now = new Date().toISOString()) {
 
 /** The pointer moves last. Until then the app keeps reading the previous release. */
 export function publishJob(root: string, id: string) {
-  const { release, review, totals } = assemble(loadJob(root, id))
+  const job = loadJob(root, id)
+  if (job.pilot) throw Error('A pilot is for evaluation and is never published')
+  const { release, review, totals } = assemble(job)
   write(join(jobPath(root, id), 'review.md'), review)
   if (!release.directions.length) throw Error('No direction passed the checks. The previous release stays in place')
   const text = JSON.stringify(release)
@@ -278,7 +302,7 @@ function report(root: string, job: Job) {
 
 if (import.meta.main) {
   const { positionals, values } = parseArgs({ allowPositionals: true,
-    options: { model: { type: 'string', default: proposedModel }, approve: { type: 'string', default: '' }, backend: { type: 'string', default: 'openai-batch' } } })
+    options: { only: { type: 'string', multiple: true }, model: { type: 'string', default: proposedModel }, approve: { type: 'string', default: '' }, backend: { type: 'string', default: 'openai-batch' } } })
   const [command = 'prepare', id = ''] = positionals
   const root = join(output, 'recommendations')
   const kind = id && command !== 'rollback' ? loadJob(root, id).bindings.backend : values.backend
@@ -287,7 +311,8 @@ if (import.meta.main) {
   const print = (value: unknown) => console.log(JSON.stringify(value, null, 1))
   if (command === 'prepare') {
     const { history, overlay, digest } = openPrivate()
-    print(report(root, prepareJob(root, prepareDirections(history, overlay, digest), bindingsFor(overlay, digest, backend.name, values.model), backend)))
+    const only = values.only && directionIds(history, values.only)
+    print(report(root, prepareJob(root, prepareDirections(history, overlay, digest, only), bindingsFor(overlay, digest, backend.name, values.model), backend, !!only)))
   } else if (command === 'retry') print(report(root, retryJob(root, id, backend)))
   else if (command === 'submit') print({ state: await submitJob(root, id, values.approve, backend) })
   else if (command === 'status') print({ state: await pollJob(root, id, backend) })
