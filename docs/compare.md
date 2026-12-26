@@ -66,16 +66,16 @@ Each category answers a different question. They are guides, not quotas, and an 
 
 - **Interest.** A reason weighs more when it leads to an artist the recipient plays often.
 - **Several anchors.** Three familiar artists pointing the same way beat one, each adding less than the last. Six credits for one familiar artist are one reason.
-- **Slight credits.** One session, one cover, one joint song or a member who joined late cannot lead alone. It counts once co-listening or tags agree.
-- **Tags last.** Tags alone never lift a pick far, and at most one tag-only pick reaches a shelf. Broad tags such as electronic never count. That rule began with Sofi Tukker suggested beside Nine Inch Nails.
+- **Slight credits.** One session, one cover, one or two joint songs or a member who joined late cannot lead alone. It counts once co-listening or tags agree.
+- **Tags last.** Tags alone never lift a pick far, and at most one tag-only pick reaches a shelf. Broad tags such as electronic never count. That rule began with two unrelated artists joined only by *electronic*.
 - **Specific people.** A link loses weight as its connecting person reaches more artists in the libraries.
 - **Affinity.** Music the friend returns to over years and across songs outranks one enthusiastic week.
 - **Fame.** Artists with the very widest public audiences step back, because nearly everyone has met them. Silence in a history is not proof of never having heard someone.
 - **Novelty.** Twenty recipient plays, or more than two plays above 0.05%, make an artist familiar. A familiar artist can appear only under Go deeper.
-- **Variety.** At most nine picks, with four connections, four under You might love and two in each other category. A familiar artist leads one pick, except for Go deeper.
+- **Variety.** At most nine picks, with up to four connections, four under You might love, two each to go deeper and to step outside, and one essential. The best two chances to go deeper are placed first, because they are the surest. A familiar artist leads one pick, except for Go deeper.
 - **Missing data.** An absent pair, tag or credit removes a reason. It never counts against an artist.
 
-**Where to start.** An album is chosen by the friend's plays of its songs, public ratings and editions, the record behind the connection and the styles of the artist it is recommended beside. Records the recipient knows step back. Holiday albums never appear. Songs exclude holiday music and talking, and prefer studio versions and the artist's own material. The page says whether the friend's export names the album, contains only some of its songs, or shows nothing and the album is our suggestion.
+**Where to start.** An album is chosen by the friend's plays of its songs, public ratings and editions, the record behind the connection and the styles of the artist it is recommended beside. Records the recipient knows step back. Holiday albums never appear, and an artist the recipient hears mainly in December leads nowhere. Songs exclude holiday music and talking, and prefer studio versions and the artist's own material. The page says whether the friend's export names the album, contains only some of its songs, or shows nothing and the album is our suggestion.
 
 **Why this pick** shows the supporting facts as strong, moderate or slight. These levels order evidence. They are not the probability of liking an artist. Rules live in [discovery.ts](../src/analytics/discovery.ts) and wording in [discoveryText.ts](../src/app/discoveryText.ts).
 
@@ -105,29 +105,50 @@ Run `node scripts/compare.ts` in the catalog environment after [local preparatio
 
 ### Comparing sources of evidence
 
-> These are the M5 results. M5.1 changed the evidence and the ranking, and its comparison waits for the finished similarity catalog.
+Every method saw the same 30 directions. Picks for all of them were pooled and rated from 0 to 3 for whether they suit the recipient, are worth hearing about and are not already obvious. *Good* means 2 or 3, *poor* means 0.
 
-Every strategy saw the same 30 directions.
-
-| Strategy | Suggestions | Different artists | Outside friend's top ten | Links / similar / deeper / genre / essential |
+| Method | Picks | Different artists | Rated good | Rated poor |
 | --- | --- | --- | --- | --- |
-| Earlier genre method | 164 | 77 | 77 | 113 of its 114 tag-based picks relied on a broad tag |
-| MusicBrainz links | 190 | 117 | 99 | 90 / 0 / 45 / 0 / 55 |
-| Specific tags | 202 | 121 | 115 | 0 / 87 / 45 / 11 / 59 |
-| ListenBrainz similarity | Not evaluated | | | The dataset has not been acquired |
-| **Hybrid** | **280** | **178** | **188** | 90 / 83 / 45 / 10 / 52 |
+| Public popularity | 270 | 124 | 8%* | 54%* |
+| Friend's favorites | 270 | 120 | 21%* | 34%* |
+| M5 genre method | 164 | 77 | 30% | 23% |
+| MusicBrainz links and tags | 104 | 65 | 61% | 15% |
+| ListenBrainz similarity | 169 | 109 | 64% | 11% |
+| Hybrid without links | 172 | 114 | 65% | 10% |
+| Hybrid without tags | 230 | 151 | 71% | 7% |
+| **Hybrid** | **234** | **152** | **71%** | **6%** |
 | Curator model | Not evaluated | | | No real data has been sent |
 
-Hybrid gives 6–11 suggestions per direction. 252 have a song and 266 an album. It shares 66 suggestions with the earlier method.
+\* Rated on 12 of the 30 directions.
 
-Counts cannot show quality. The implementer also read all 53 hybrid suggestions for six contrasting directions and rated 15 strong, 33 fair and 5 weak. This was one unblinded reading, not a listener study. In the same directions, all 22 tag-based picks from the earlier method relied on broad tags such as rock or electronic.
+**The hybrid is the best of these.** Similarity more than doubles the picks that links and tags support alone, at higher quality. Links add another third, and explain themselves best. Tags add almost nothing once the other two are present. 152 of the 234 picks rest on several kinds of evidence, and none on tags alone.
 
-- **Works well.** Shared members, side projects, long collaborations and a producer both people know. These explain something and lead somewhere specific.
-- **Still weak.** A single guest or writing credit, including covers. Two fairly loose tags. Seasonal songs as a starting point.
-- **Fixed after reading results.** Mashup links, touring players shown as members, legal names in place of familiar ones, and artists with 50–110 plays shown as new in a very large library.
+| Hybrid category | Picks | Good | Poor |
+| --- | --- | --- | --- |
+| Go deeper | 23 | 96% | 0% |
+| You might love | 98 | 79% | 4% |
+| Musical connection | 75 | 75% | 1% |
+| Outside your usual rotation | 24 | 50% | 4% |
+| A friend's essential | 14 | 0% | 50% |
 
-Tags carry most of the Similar artist suggestions and are the least convincing evidence. [ListenBrainz](reference-catalog.md#listenbrainz-similarity) is the best candidate to improve them.
+**How far to trust this.** One reader, the implementer, rated everything. The method was hidden, but cards from the simple methods show no reasons and can be recognized. The rules were tuned on 23 directions in two rounds. On the 7 directions kept for the end, the hybrid was good 65% of the time, similarity alone 46%, links and tags 59% and the M5 method 26%. The hybrid still leads by a smaller margin, and links and tags did better than similarity there. Listeners have not rated anything yet.
 
-In one Node 26.5.0 run the projection took about 1.1 s, decoding 1.4 s, all twelve collections 2.8 s and all pair diagnostics 2.8 s. The compressed projection was 11.8 MB and the heap 877 MiB.
+**A shorter shelf.** In the second round, picks under a score of .28 were good only about four times in ten, so they no longer reach the shelf. A direction now shows 2–9 picks, and the median is still 9. Above that line the score only loosely tracks quality.
+
+**Missing data.** Removing half of all similarity pairs keeps 153 of the 234 picks. Removing every tag keeps 211.
+
+**Looking back in time.** We hid the last 18 months and asked which suggestions the recipient then tried on their own. Hybrid picks were tried 40% of the time (60 of 149), against 19% for any artist the friend plays, 39% for the M5 method and public popularity, and 40% for similarity alone. This favors artists people would meet anyway, so it is a weak check on discovery.
+
+**What still goes wrong**
+
+- Two stars who share a guest credit. Fame and joint songs now count for less, but some remain.
+- A side trip supported by one or two neighbors. *Outside your usual rotation* is the weakest reasoned category.
+- Holiday listening that is not recognizable by title or tag, which leads to mid-century crooners.
+- MusicBrainz trivia, such as a drummer who briefly passed through two famous bands.
+- A friend's essentials have no link by definition. At most one appears, and it says so.
+
+Real examples, with every rating, are in the private `m51-recommendation-review.md`. To repeat the reading, run `node scripts/discovery-review.ts make <name> [earlier names]`, write one `<id> <0-3>` per line in the ratings file, then run `… score <name>`.
+
+One Node 26.5.0 run opened the history and projection in 5.2 s, built all collections in 3.3 s and compared every method in 9.8 s. The compressed projection is 16.8 MB and the heap 1,075 MiB.
 
 The production Chromium suite writes synthetic `screenshots/Compare-{light,dark}-{desktop,tablet,mobile}.png` locally. It covers touch and keyboard, profile and diary return, filters, layout and themes. The dev-server fixture separately exercises stale-source rejection and private navigation. Live private browser capture and network enrichment are outside this review.

@@ -31,6 +31,16 @@ test('the committed demo collection matches its handwritten source', () => {
   assert.deepEqual([totals.accepted,totals.dropped,totals.rejected],[5,0,1])
   assert.equal(overlay.editorial?.release_id, release.release_id)
 })
+test('a birth year is never offered as the start of a career', () => {
+  const key = Object.values(first.keys.candidates)[0].artist
+  const year = (type: string | null) => {
+    const artists = new Map([...overlay.context!.artists, [key, { type, area: null, begin: 1949, end: null, note: null }]])
+    const packet = prepareDirections(history, { ...overlay, context: { ...overlay.context!, artists } }, 'test')
+      .find(d => d.recipient === first.recipient && d.friend === first.friend)!.packet
+    return packet.candidates[0].group_formed
+  }
+  assert.deepEqual([year('Person'), year(null), year('Group')], [null, null, 1949])
+})
 test('packets hold no names, identifiers, plays or dates of listening', () => {
   assert.equal(directions.length, history.listeners.length * (history.listeners.length - 1))
   const payload = new OpenAIBatch().encode(directions, model)

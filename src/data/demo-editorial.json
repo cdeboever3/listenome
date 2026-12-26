@@ -7,8 +7,8 @@
   "snapshot_id": "demo",
   "catalog_fingerprint": "demo",
   "similarity_version": "fictional-1",
-  "engine_version": "hybrid-2",
-  "packet_version": 2,
+  "engine_version": "hybrid-4",
+  "packet_version": 3,
   "prompt_version": "curator-2",
   "output_version": 2,
   "backend": "fixture",
@@ -18,7 +18,7 @@
   {
    "recipient": "mira-ellis",
    "friend": "rowan-vale",
-   "input_sha256": "b564bb3ca3b159e7f4b4ab10b389484fa9d2984e8dfa3f96b778b1836d8fefcc",
+   "input_sha256": "0d04669c8c1dc144fce74d3515f2735126f7618b4b8e369381fe6039f192a003",
    "status": "curated",
    "picks": [
     {
@@ -168,5 +168,5 @@
    ]
   }
  ],
- "release_id": "0e0b21610b84e641"
+ "release_id": "c388fedd1440dda4"
 }

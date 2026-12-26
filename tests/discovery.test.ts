@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { collection } from '../src/analytics/compare.ts'
 import type { Side } from '../src/analytics/compare.ts'
-import { candidates, discover, evidenceId, isSeasonal, linkStrength, shortlist, specificReach } from '../src/analytics/discovery.ts'
+import { candidates, discover, evidenceId, isSeasonal, linkStrength, shelfFloor, shortlist, slightLink, specificReach } from '../src/analytics/discovery.ts'
 import { reconcile } from '../src/analytics/reconcile.ts'
 import { evidenceText, headline, linkText, reasons, songTitle } from '../src/app/discoveryText.ts'
 import { initialQuery } from '../src/app/query.ts'
@@ -126,4 +126,25 @@ test('holiday music, talking and covers do not introduce an artist', () => {
   assert.equal(find(flagged(songs,{ spoken: true }),'hollow-pier')!.songs.length, 0)
   const first = find(demo,'hollow-pier')!.songs[0].key
   assert.notEqual(find(flagged([first],{ cover: true }),'hollow-pier')!.songs[0].key, first)
+})
+test('one or two joint songs are a curiosity, and a lasting collaboration is not', () => {
+  const songs = (n: number): Link => ({ kind: 'together', from: 'x', to: 'y', via: null, reach: 1, songs: [n,n],
+    examples: ['Song','Song'], roles: null, begin: null, end: null, early: true })
+  assert.ok(linkStrength(songs(2)) < slightLink)
+  assert.ok(linkStrength(songs(8)) > slightLink)
+})
+test('a short shelf beats a full one, while the curator still sees weaker entries', () => {
+  const [a,b] = pair(demo), picks = discover(a,b,demo)
+  assert.ok(picks.every(p => p.category === 'essential' || p.score >= shelfFloor))
+  assert.ok(picks.filter(p => p.category === 'essential').length <= 1)
+  assert.ok(shortlist(a,b,demo).some(p => p.score < shelfFloor))
+})
+test('music the recipient hears only in December leads nowhere', () => {
+  const leads = (side: Side, b: Side) => candidates(side,b,demo).some(c => c.evidence.some(e => 'anchor' in e && e.anchor.name === 'Night Ferry'))
+  const [a,b] = pair(demo)
+  assert.ok(leads(a,b))
+  const ferry = [...a.items.artist.values()].find(x => x.name === 'Night Ferry')!
+  for (const key of ferry.families) a.items.recording.set(key, { ...a.items.recording.get(key)!, name: 'Silent Night' })
+  assert.ok(!leads(a,b))
+  assert.ok(isSeasonal('Season’s Greetings') && isSeasonal('Home for the Holidays') && !isSeasonal('Four Seasons'))
 })

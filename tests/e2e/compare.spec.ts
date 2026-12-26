@@ -94,7 +94,8 @@ test('the collection explains itself, falls back to automatic picks and keeps a 
   await expect(lead).toContainText('Curator’s confidence is high')
   await page.getByRole('button',{name:'Automatic',exact:true}).click()
   await expect(lead).toContainText('Tessa Maro connects this to Night Ferry')
-  await expect(page.locator('.find')).toHaveCount(6)
+  // Four reasoned picks and a single friend's essential.
+  await expect(page.locator('.find')).toHaveCount(5)
   const save = lead.getByRole('button',{name:'Save for later'})
   await save.click()
   await expect(page.getByRole('status').filter({hasText:'Hollow Pier added'})).toBeVisible()

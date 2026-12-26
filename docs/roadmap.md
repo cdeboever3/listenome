@@ -85,13 +85,15 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - The [offline curator](editorial.md) is ready with a fictional collection and a dry run for all 30 directions. No real data has been sent.
 - **Owner decisions.** The visual design, the ListenBrainz acquisition, the curator's exact payload, service and cost, covers for suggested albums, and whether saved picks should last.
 
-## M5.1 — Similarity catalog and editorial discovery (in progress)
+## M5.1 — Similarity catalog and editorial discovery (ready for product-owner review)
 
-- Found no bulk similarity export. Built a resumable [similarity catalog](similarity.md) from public seeds. The approved acquisition of up to 20,000 artists started on 2026-12-25.
-- Rebuilt the [ranking](compare.md#how-suggestions-earn-a-place) around several familiar artists, corroborated credits, sustained interest and better starting points. Shared genre is no longer a category.
+- Found no bulk similarity export. Built a [similarity catalog](similarity.md) of 2.8 million artist pairs from 20,000 public requests, with no failures.
+- Rebuilt the [ranking](compare.md#how-suggestions-earn-a-place). In a [blinded reading](compare.md#comparing-sources-of-evidence) of all 30 directions, 71% of its picks were good, against 30% for the M5 genre method. One reader rated them, and on untouched directions the figure was 65%.
+- Shelves stop early when nothing else holds up. Shared genre is no longer a category.
 - Saved recommendations now last. The curator has stricter checks, imported answers and [rollback](editorial.md).
-- **Waiting for the acquisition.** Calibration, coverage, the comparison of methods, a blinded private review, new curator packets with costs, and the cover queue.
-- **Needs the owner's decision.** Sending any packet to a model service, fetching covers for suggestions, contacting MetaBrainz, and acceptance. The similarity [license question](similarity.md#policy-and-license) must be settled before any commercial or hosted use.
+- Prepared fresh curator packets and a queue of covers. Nothing derived from listening has been sent.
+- **Needs the owner's decision.** Sending the packets to a model service, fetching covers for suggestions, contacting MetaBrainz, and acceptance. The similarity [license question](similarity.md#policy-and-license) must be settled before any commercial or hosted use.
+- **Next for quality.** Ratings from the listeners themselves, better detection of holiday listening, and a trial of [shared audiences](similarity.md#could-we-compute-similarity-ourselves) for artists the endpoint does not know.
 
 ## M6 — Private Cloudflare deployment and sharing (requires explicit approval)
 

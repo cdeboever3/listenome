@@ -5,7 +5,7 @@ import { compareIds } from './events.ts'
 import type { Interest, Side } from './compare.ts'
 
 /** Bump whenever a rule below can change a candidate, its evidence or its order. */
-export const engineVersion = 'hybrid-2'
+export const engineVersion = 'hybrid-4'
 
 /** Each category answers a different question. See docs/compare.md. */
 export type Category = 'connection' | 'similar' | 'deeper' | 'outside' | 'essential'
@@ -44,7 +44,7 @@ const days = (item: Interest) => (Date.parse(item.last) - Date.parse(item.first)
 
 const weights: Record<LinkKind, number> = {
   member: 1, alias: 1, renamed: 1, subgroup: .9, 'shared-member': .9, project: .8, support: .6, founder: .6,
-  together: .65, produced: .75, wrote: .5, played: .45, covered: .3, remixed: .3,
+  together: .55, produced: .75, wrote: .5, played: .45, covered: .3, remixed: .3,
   'shared-produced': .5, 'shared-wrote': .35, 'shared-played': .3,
 }
 /** One producer behind everything connects nothing in particular, so discount people by how widely they reach. */
@@ -56,11 +56,11 @@ export function linkStrength(link: Link) {
   const direct = link.via && !link.kind.startsWith('shared-') ? .65 : 1
   return weights[link.kind] * direct * volume * (link.early ? 1 : .5) / Math.max(1, Math.log2(link.reach))
 }
-/** A single credit, one joint song, a cover or a late arrival is a curiosity until something else agrees. */
+/** A single credit, one or two joint songs, a cover or a late arrival is a curiosity until something else agrees. */
 export const slightLink = .4
 
 const alternate = /\b(live|remix(es|ed)?|demo|dub|instrumental|karaoke|sessions?|edit|mix|acoustic|commentary|interview|skit|intro|outro|interlude|reprise|medley|version|take \d+|alternate|outtake|soundtrack)\b/i
-const seasonal = /\b(christmas|xmas|x-mas|santa|jingle bells?|mele kalikimaka|no[eë]l|navidad|sleigh|reindeer|rudolph|frosty the|silent night|o holy night|holy night|winter wonderland|let it snow|auld lang syne|little drummer|hanukk?ah|deck the hall|mistletoe|yule(tide)?|away in a manger|chestnuts roasting)\b/i
+const seasonal = /\b(christmas|xmas|x-mas|santa|jingle bells?|mele kalikimaka|no[eë]l|navidad|sleigh|reindeer|rudolph|frosty the|silent night|o holy night|holy night|winter wonderland|let it snow|auld lang syne|little drummer|hanukk?ah|deck the hall|mistletoe|yule(tide)?|away in a manger|chestnuts roasting|season[’']?s greetings|happy holidays?|(home|songs?|music) for the holidays)\b/i
 export const isSeasonal = (title: string) => seasonal.test(title)
 const plainEdition = /\s+-\s+[^-]*\b(remaster(ed)?|single version|album version|mono|stereo)\b[^-]*$/i
 
@@ -111,7 +111,7 @@ function albumsToTry(a: Side, b: Side, artist: Interest, songs: Interest[], over
   }
   for (const key of a.items.artist.get(artist.key)?.families ?? []) for (const fact of context.songAlbums.get(key) ?? [])
     if (found.has(fact.group)) found.get(fact.group)!.known++
-  const list = [...found.values()].filter(x => !x.fact.seasonal)
+  const list = [...found.values()].filter(x => !x.fact.seasonal && !seasonal.test(x.fact.title))
   const fame = (x: AlbumStart) => Math.log1p(2 * x.fact.votes + x.fact.editions)
   const most = Math.max(1, ...list.map(x => x.plays)), known = Math.max(1, ...list.map(fame))
   const lead = evidence.find(e => 'anchor' in e)
@@ -163,7 +163,8 @@ export function candidates(a: Side, b: Side, overlay: Overlay, use: Signals = {}
   const { context } = overlay
   const reach = context?.tagReach ?? new Map<string, number>()
   const near = similarity ? overlay.similarity?.near : undefined
-  const anchors = [...a.items.artist.values()].filter(x => x.plays >= 5 && playShare(a, x) >= .0005).sort(rank)
+  // Music the recipient hears only in December says little about what they would like in March.
+  const anchors = [...a.items.artist.values()].filter(x => x.plays >= 5 && playShare(a, x) >= .0005 && introductions(a, x, overlay).festive <= x.plays / 2).sort(rank)
   // Artists around 1% of a library count fully. Smaller interests still count for something.
   const interest = new Map(anchors.map(x => [x.key, .3 + .7 * clamp(Math.sqrt(playShare(a, x) / .01))]))
   const found: Candidate[] = []
@@ -219,7 +220,7 @@ export function candidates(a: Side, b: Side, overlay: Overlay, use: Signals = {}
     if (!supported ? !essential : there < .001 && !(connection || alike >= .3)) return
     // Everybody has met the most famous names, so silence there says more about taste than about discovery.
     const place = similarity ? overlay.similarity?.audience.get(artist.key) : undefined
-    const famous = place && !deep ? clamp(1 - Math.log10(Math.max(1, place / 50)) / 1.3) : 0
+    const famous = place && !deep ? clamp(1 - Math.log10(Math.max(1, place / 50)) / 1.6) : 0
     const profile = artist.labels.reduce((n, tag) => n + (a.items.genre.get(tag)?.plays ?? 0), 0) / a.plays
     const main: Category = deep ? 'deeper' : connection >= .2 && connection >= .5 * alike ? 'connection' : 'similar'
     const lead = main === 'connection' ? 'link' : alike >= threshold ? 'similarity' : 'style'
@@ -233,7 +234,7 @@ export function candidates(a: Side, b: Side, overlay: Overlay, use: Signals = {}
       category: !supported ? 'essential' : main !== 'deeper' && artist.labels.length > 1 && profile < .015 && (connection || alike >= .25) ? 'outside' : main,
       novelty: familiar || deep ? 'familiar' : here ? 'light' : 'new',
       evidence: kept,
-      score: supported ? reason * (.35 + .65 * affinity) * (1 - .4 * famous) * (deep && !unexplored ? .5 : 1) : .25 * affinity * (1 - .4 * famous),
+      score: supported ? reason * (.35 + .65 * affinity) * (1 - .55 * famous) * (deep && !unexplored ? .5 : 1) : .25 * affinity * (1 - .55 * famous),
       songs: songsToTry(a, open, overlay, here, albums[0]?.fact).slice(0, 3), albums,
     })
   })
@@ -245,8 +246,12 @@ export function evidenceId(e: Evidence) {
   return e.kind === 'depth' ? 'depth' : e.kind + ':' + e.anchor.key
 }
 
-const caps: Record<Category, number> = { connection: 4, similar: 4, deeper: 2, outside: 2, essential: 2 }
-const floors: Record<Category, number> = { connection: .12, similar: .12, deeper: .12, outside: .1, essential: 0 }
+const caps: Record<Category, number> = { connection: 4, similar: 4, deeper: 2, outside: 2, essential: 1 }
+/**
+ * About four in ten picks below this held up in a blinded private reading, against seven in ten above it.
+ * A quiet pair of libraries gets a short shelf instead of filler. See docs/compare.md.
+ */
+export const shelfFloor = .28
 export const shelfSize = 9
 const anchorOf = (c: Candidate) => c.evidence[0] && 'anchor' in c.evidence[0] ? c.evidence[0].anchor.key : ''
 /** Support that rests on tags alone, which is the least convincing kind. */
@@ -258,11 +263,14 @@ export function discover(a: Side, b: Side, overlay: Overlay, use?: Signals): Can
   const used = new Map<string, number>()
   const count = (key: string) => used.get(key) ?? 0
   const pool = candidates(a, b, overlay, use).filter(item => item.songs.length || item.albums.length)
+  // A record the recipient has missed by somebody they know is the surest suggestion, so the best two go first.
+  const deeper = pool.filter(c => c.category === 'deeper' && c.score >= shelfFloor && c.albums.some(x => x.songs >= 2 && !x.known)).slice(0, caps.deeper)
+  const first = new Set(deeper)
   // Essentials wait until every reasoned pick has had its turn.
-  for (const item of [...pool.filter(c => c.category !== 'essential'), ...pool.filter(c => c.category === 'essential')]) {
+  for (const item of [...deeper, ...pool.filter(c => c.category !== 'essential' && !first.has(c)), ...pool.filter(c => c.category === 'essential')]) {
     if (shelf.length === shelfSize) break
     const keys = ['category:' + item.category, 'anchor:' + anchorOf(item), 'style:' + (item.artist.labels[0] ?? item.key), 'tags']
-    if (item.score < floors[item.category] || count(keys[0]) >= caps[item.category] || (tagsOnly(item) && count('tags'))) continue
+    if ((item.category !== 'essential' && item.score < shelfFloor) || count(keys[0]) >= caps[item.category] || (tagsOnly(item) && count('tags'))) continue
     // One familiar artist or one style should not lead the whole shelf.
     if ((item.category !== 'deeper' && anchorOf(item) && count(keys[1]) >= 1) || count(keys[2]) >= 3) continue
     for (const key of keys) if (key !== 'tags' || tagsOnly(item)) used.set(key, count(key) + 1)

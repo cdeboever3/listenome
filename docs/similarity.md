@@ -2,7 +2,7 @@
 
 A local, versioned dataset of public co-listening between artists, built from ListenBrainz. Compare reads it offline. Nothing in the app calls ListenBrainz.
 
-**Status on 2026-12-25.** No bulk file exists, so we are building the dataset from the official endpoint. The product owner approved up to 20,000 requests at no more than one per second, with a public repository link as the contact. [Results](#results) stay empty until the run finishes.
+**Status.** Published on 2026-12-26 as `lb-374520c5f37d0f30`. No bulk file exists, so it was built from the official endpoint with the product owner's approval, at no more than one request per second and with a public repository link as the contact.
 
 ## Three kinds of knowledge
 
@@ -89,9 +89,56 @@ Compare then uses places rather than scores. Being close in both lists counts mo
 
 ## Results
 
-Pending the end of the acquisition. This section will report size, runtime, coverage and calibration.
+| | |
+| --- | --- |
+| Requests | 20,000 in 6 hours 20 minutes. 19,311 returned neighbors, 689 returned none, 0 failed. |
+| Rows | 3,842,557, covering 2,764,893 distinct pairs and 130,626 neighbors |
+| Neighbors per artist | Median 140. Only 1,639 lists reached the limit of 500. |
+| Size | 66 MB published, 177 MB of raw answers kept for rebuilding |
+| Private projection for Compare | 2.7 seconds and 16.8 MB, with every other layer included |
 
-An earlier plan said 20,000 artists would answer 91% of anchor and candidate pairs. That figure counted a pair as answered when either artist had been *asked about*. It never claimed that the pair was *returned*. `--coverage` reports three separate things.
+**Symmetry.** Of 1,077,664 pairs seen from both sides, 99.98% had equal scores. Another 576,899 pairs came back from only one side although both artists were asked about. A pair missing from one list is therefore common, and says nothing about likeness.
+
+### Choosing the popularity adjustment
+
+Each artist's ten nearest neighbors, judged only by public MusicBrainz facts.
+
+| Power | Share a specific tag | Documented link | Among the 200 widest audiences | Linked pairs found in the top ten |
+| --- | --- | --- | --- | --- |
+| 0, raw scores | 64% | 2.2% | 20.1% | 29% |
+| 0.25 | 69% | 3.1% | 5.7% | 39% |
+| **0.4, in use** | **69%** | **3.5%** | **1.9%** | **42%** |
+| 0.5 | 68% | 3.6% | 0.9% | 44% |
+
+0.4 keeps the tag agreement of 0.25, finds more documented pairs and lets fewer famous names crowd in. Tags and links favor well-documented artists, so neither yardstick is truth.
+
+### Reading the neighborhoods
+
+We read the twelve nearest neighbors of 28 public artists. Indie rock, ambient, jazz, electronic, metal, Brazilian music and classic country read very well. Tim Hecker leads to Stars of the Lid, William Basinski and Loscil. Three weaknesses recur.
+
+- **Guests and soundtracks.** Performers known mostly through one artist's record crowd that artist's list. Kendrick Lamar leads first to guests on his albums, and Gillian Welch to the *O Brother, Where Art Thou?* cast.
+- **Aliases.** MF DOOM's nearest neighbors are largely his own other names.
+- **Outside the seeds.** Mary Halvorson and Mdou Moctar were not among the 20,000 artists asked about. Each still appears in 25 other lists, but not near the top of any list we read. A few thousand more seeds for jazz and music from outside Europe and North America would help.
+
+### Coverage of the six libraries
+
+Figures are the lowest, middle and highest listener or direction. An artist counts when a catalog match is verified or probable.
+
+| Measure | Lowest | Median | Highest |
+| --- | --- | --- | --- |
+| Artists present, all | 80% | 87% | 93% |
+| Plays on artists present | 91% | 97% | 97% |
+| Top 100 artists present | 91% | 97% | 99% |
+| Top 100 artists asked about | 61% | 87% | 93% |
+| Shared favorites present, 14 pairs that have any | 98% | 100% | 100% |
+| Candidates with any edge to something the recipient plays, 30 directions | 50% | 80% | 90% |
+| Candidates with an edge within the nearest 100 | 28% | 61% | 85% |
+
+Niche artists are covered less. Presence stays above 96% for the 100,000 most popular public artists and falls to 73% beyond them.
+
+### What the earlier 91% meant
+
+An earlier plan said 20,000 artists would answer 91% of anchor and candidate pairs. It counted a pair as answered when either artist had been *asked about*. By that definition the finished dataset reaches **95%** of 1,410,863 pairs. Only **4.2%** of them have an observed edge, which is normal because most pairs of artists are unrelated. The figure says nothing about useful coverage. `--coverage` reports three separate things.
 
 1. **Asked.** We requested this artist's own list.
 2. **Present.** The artist appears somewhere in the dataset.

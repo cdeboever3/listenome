@@ -48,7 +48,9 @@ export function buildPacket(a: Side, b: Side, overlay: Overlay, limit = 32): { p
       keys.candidates[id] = { artist: c.key, evidence: Object.fromEntries(evidence.map((e, n) => [id + '-e' + (n + 1), evidenceId(e)])),
         starts: Object.fromEntries(starts.map(({ kind, key, title, support }, n) => [id + '-s' + (n + 1), { kind, key, title, support }])) }
       return {
-        id, artist: c.artist.name, origin: fact?.area ?? null, active_from: fact?.begin ?? null, tags: [...c.artist.labels],
+        id, artist: c.artist.name, origin: fact?.area ?? null,
+        // MusicBrainz stores a person's birth year in the same place, which says nothing about a career.
+        group_formed: fact?.type && fact.type !== 'Person' ? fact.begin : null, tags: [...c.artist.labels],
         recipient_exposure: c.novelty === 'familiar' ? 'familiar' : c.here ? 'slight' : 'none_recorded',
         friend_affinity: c.rank <= 10 || share(b, c.artist) >= .01 ? 'essential' : share(b, c.artist) >= .003 ? 'favorite' : 'regular',
         suggested_category: c.category,

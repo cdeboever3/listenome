@@ -2,7 +2,7 @@ import { engineVersion } from '../analytics/discovery.ts'
 import type { Category } from '../analytics/discovery.ts'
 
 // Bump the matching version for any change that could alter a packet, the instructions or the result.
-export const packetVersion = 2
+export const packetVersion = 3
 export const promptVersion = 'curator-2'
 export const outputVersion = 2
 
@@ -16,7 +16,7 @@ export type Packet = {
   packet_version: number
   recipient: { familiar_artists: { id: string; name: string; affinity: 'core' | 'regular' | 'occasional'; tags: string[] }[] }
   candidates: {
-    id: string; artist: string; origin: string | null; active_from: number | null; tags: string[]
+    id: string; artist: string; origin: string | null; group_formed: number | null; tags: string[]
     recipient_exposure: 'none_recorded' | 'slight' | 'familiar'; friend_affinity: 'essential' | 'favorite' | 'regular'
     suggested_category: Category
     evidence: { id: string; basis: Basis; strength: Strength; text: string; familiar_artist: string | null }[]
@@ -143,7 +143,7 @@ export function checkCuration(packet: Packet, value: unknown): Checked {
       // Claims about people and numbers must appear in this candidate's evidence or among familiar artists.
       const source = JSON.stringify(candidate)
       const known = ' ' + plain(source) + everyone
-      const years = [candidate.active_from, ...candidate.starts.map(x => x.year)]
+      const years = [candidate.group_formed, ...candidate.starts.map(x => x.year)]
       for (const [number, decade] of [...copy.matchAll(/(\d[\d,.]*\d|\d)(s\b)?/g)].map(m => [m[1], m[2]])) {
         const documented = decade ? years.some(y => y && Math.floor(y / 10) % (number.length > 2 ? 1000 : 10) === Number(number) / 10)
           : new RegExp('(?<![\\d])' + escape(number) + '(?!\\d)').test(source)

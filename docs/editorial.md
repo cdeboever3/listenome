@@ -29,7 +29,7 @@ Weak candidates stay in, so that the curator has something to reject.
 | Artist, song and album names | Listener names, accounts and local IDs |
 | Up to six reasons per candidate, with short IDs and a strong, moderate or weak level | Plays, shares, ranks and raw scores |
 | Familiar artists marked core, regular or occasional | Dates, times and individual listens |
-| MusicBrainz tags, origin and first active year | Catalog identifiers |
+| MusicBrainz tags, origin and, for groups only, the year they formed | Catalog identifiers |
 | Up to four starting points, each with what we know about it | Listening levels for anyone outside the pair |
 
 Every reason names its basis.
@@ -95,14 +95,17 @@ The first backend uses the [OpenAI Batch API](https://developers.openai.com/api/
 
 | Model | Expected | At the output limit |
 | --- | --- | --- |
-| gpt-6.3-astra | $7.10 | $11.30 |
-| **gpt-6.2-sol** | **$1.77** | **$2.82** |
-| gpt-6.1-terra | $0.89 | $1.41 |
-| gpt-6-luna | $0.09 | $0.14 |
+| gpt-6.3-astra | $7.86 | $12.06 |
+| **gpt-6.2-sol** | **$1.96** | **$3.01** |
+| gpt-6.1-terra | $0.98 | $1.51 |
+| gpt-6-luna | $0.10 | $0.15 |
+| claude-opus-5-6 | $4.29 | $6.39 |
+| claude-sonnet-5-6 | $2.15 | $3.20 |
+| claude-haiku-5-5 | $0.11 | $0.16 |
 
-This covers 30 requests in a 1.49 MB file, about 424,000 input tokens and 270,000 output tokens. Input is estimated from characters. Output assumes 9,000 tokens per direction including hidden reasoning, which we have not measured. The limit is 16,000. A retry costs extra for the directions it repeats.
+This covers 30 requests in a 2.16 MB file, with 21 to 32 candidates each. We estimate 614,000 input tokens for OpenAI, 797,000 for Claude, and 270,000 output tokens. Input is estimated from characters. Output assumes 9,000 tokens per direction including hidden reasoning, which we have not measured. The limit is 16,000. A retry costs extra for the directions it repeats.
 
-Anthropic's [batch prices](https://platform.claude.com/docs/en/about-claude/pricing), read the same day, are recorded beside OpenAI's for comparison. A backend for it is not built, because its official SDK would be a new dependency. The manual path works with any service meanwhile.
+Anthropic's [batch prices](https://platform.claude.com/docs/en/about-claude/pricing), read the same day, are in the same table. A backend for it is not built, because its official SDK would be a new dependency. The manual path works with any service meanwhile.
 
 | | OpenAI Batch | Anthropic Message Batches |
 | --- | --- | --- |

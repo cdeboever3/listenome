@@ -75,6 +75,18 @@ M4.95 connects `scripts/enrich-artwork.ts` cleanly to validated M4.9 local catal
 
 Compare reuses the Archive cover component and provider. The chart selects an available sleeve from the matched row's observed albums, prioritizing plays and then local ID. It can use the other listener's observed sleeve when the first side lacks artwork. Artist suggestions can use a representative album by that artist. Go deeper uses only the proposed recording's observed albums. None of these choices creates album evidence for another listener or affects ranking. Missing artwork collapses without a provider request.
 
+### Covers for suggestions
+
+`node scripts/artwork-queue.ts` lists albums worth fetching for discovery and touches no network. It writes the private `discovery-artwork-queue.json` with public release-group IDs only, most useful first. On 2026-12-26 the automatic shelves showed 234 album suggestions, and 71 already had covers.
+
+| Batch | Albums | Rough time |
+| --- | --- | --- |
+| Leading picks | 17 | 1 minute |
+| Rest of the shelves | 100 | 6 minutes |
+| Candidates a curator might choose | 327 | 20 minutes |
+
+Times use the 3.6 seconds per album measured in M4.95. Fetching needs separate approval, because the list derives from listening. Many of these albums are absent from the histories, so the app would also need a small lookup by release group. Until then, a colored fallback cover stands in.
+
 ## Cache and provenance
 
 The cache lives in the private sibling at `../listenome-private/artwork/`. The versioned `artwork.json` contains canonical album IDs, matching evidence, source MusicBrainz IDs and artwork statuses. Available records include a relative image file and the approved-front flag, original thumbnail URL, retrieval time and a release artwork page for provenance. The CLI writes images and manifest updates atomically under an exclusive run lock. If interrupted before it can clean up the lock, verify no run is active before removing `.enrichment.lock`. To stop using covers, move the artwork directory out of this location and reload. To discard the cache, remove that directory and any preview file after stopping active runs. Treat the cache as private and keep it outside the repository, demo data and shared artifacts.

@@ -1,5 +1,5 @@
 // A private, blinded reading of suggestions. `make` pools several methods and hides which one chose each card.
-// `score` joins the ratings with the hidden key. Every file stays in the private directory.
+// `make <name> <earlier...>` leaves out the directions of earlier reviews. `score` joins the ratings with the hidden key. Every file stays in the private directory.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,10 +13,10 @@ import { save } from './save.ts'
 import { names, strategies } from './strategies.ts'
 import type { Strategy } from './strategies.ts'
 
-type Card = { id: string; direction: number; artist: string; tags: readonly string[]; chosenBy: Partial<Record<Strategy, number>>; category: string | null; tagsOnly: boolean }
+type Card = { id: string; direction: number; artist: string; tags: readonly string[]; chosenBy: Partial<Record<Strategy, number>>; category: string | null; tagsOnly: boolean; score: number | null }
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
-const [command = 'make', name = 'review'] = process.argv.slice(2)
-if (!/^[a-z0-9-]+$/.test(name)) throw Error('Use a simple review name')
+const [command = 'make', name = 'review', ...earlier] = process.argv.slice(2)
+if (![name, ...earlier].every(x => /^[a-z0-9-]+$/.test(x))) throw Error('Use a simple review name')
 const file = (kind: string) => 'discovery-' + name + '-' + kind
 
 if (command === 'make') {
@@ -24,12 +24,17 @@ if (command === 'make') {
   const sides = history.listeners.map(l => collection(history, overlay, initialQuery(history, l)))
   const all = sides.flatMap(a => sides.flatMap(b => a === b ? [] : [{ a, b }]))
   // Twelve directions that give and receive evenly, fixed by hash rather than chosen by how good they look.
-  const given = new Map<unknown, number>(), wanted: typeof all = []
-  for (const x of all.sort((x, y) => hash(name + x.a.query.listenerId + x.b.query.listenerId) < hash(name + y.a.query.listenerId + y.b.query.listenerId) ? -1 : 1)) {
-    if (wanted.length === 12 || (given.get(x.a) ?? 0) >= 2 || wanted.filter(w => w.b === x.b).length >= 2) continue
-    given.set(x.a, (given.get(x.a) ?? 0) + 1)
-    wanted.push(x)
+  const choose = (seed: string, from: typeof all) => {
+    const place = (x: typeof all[number]) => hash(seed + x.a.query.listenerId + x.b.query.listenerId)
+    const wanted: typeof all = []
+    for (const x of [...from].sort((x, y) => place(x) < place(y) ? -1 : 1))
+      if (wanted.length < 12 && wanted.filter(w => w.a === x.a).length < 2 && wanted.filter(w => w.b === x.b).length < 2) wanted.push(x)
+    return wanted
   }
+  // Tuning on one review needs a second one with directions it never saw.
+  const seen: typeof all = []
+  for (const other of earlier) seen.push(...choose(other, all.filter(x => !seen.includes(x))))
+  const wanted = choose(name, all.filter(x => !seen.includes(x)))
   const cards: Card[] = [], sheet: string[] = []
   wanted.forEach(({ a, b }, direction) => {
     const pooled = new Map<string, Card & { lines: string[]; start: string | null }>()
@@ -37,9 +42,9 @@ if (command === 'make') {
       const label = (key: string) => a.items.artist.get(key)?.name ?? b.items.artist.get(key)?.name ?? '?'
       const old = pooled.get(pick.key)
       const card = old ?? { id: hash(name + direction + pick.key).slice(0, 8), direction, artist: pick.artist.name, tags: pick.artist.labels, chosenBy: {},
-        category: null, tagsOnly: false, lines: [], start: null }
+        category: null, tagsOnly: false, score: null, lines: [], start: null }
       card.chosenBy[strategy] = place + 1
-      if (pick.candidate && (!old?.category || strategy === 'Hybrid')) Object.assign(card, { category: pick.candidate.category, tagsOnly: tagsOnly(pick.candidate),
+      if (pick.candidate && (!old?.category || strategy === 'Hybrid')) Object.assign(card, { category: pick.candidate.category, tagsOnly: tagsOnly(pick.candidate), score: pick.candidate.score,
         lines: reasons(pick.candidate, label, 'the recipient', 'the friend'), start: pick.start })
       else if (!card.lines.length) card.start ??= pick.start
       pooled.set(pick.key, card)
