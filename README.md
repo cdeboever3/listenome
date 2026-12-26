@@ -25,6 +25,23 @@ For static output in `dist/`, run `npm run build`, then `npm run preview` and vi
 
 The dev server streams the prepared snapshot to same-origin requests on a loopback-only listener with caching disabled. A missing snapshot starts the demo. The file picker appears on loopback hosts, including the local production preview. The browser keeps the opened snapshot in memory. Private files contain all mapped histories and are unencrypted. Keep both sibling folders private and outside Git, static assets, screenshots and shared logs. Single-listener exploration and imports need no Python environment. All browsing works offline.
 
+### Update an existing history
+
+A newer export can overlap older ones. Matching plays merge, so leave the old exports in place. See [how overlaps merge](docs/imports.md#newer-exports-that-overlap).
+
+1. Copy `../listenome-private/` somewhere private as a backup. The import replaces the prepared history.
+2. Put the new ZIP in the account's existing folder under `../listenome-data/`, then run `npm run import`. Compare the counts in `diagnostics.json` with the backup.
+3. Compare needs new matches for the new history. In the Python environment, run these offline steps:
+
+```sh
+python -m catalog --memory-limit 4GB --max-temp-size 8GB --threads 4 resolve --all-listeners
+python -m catalog musical-context
+python -m catalog export-artwork-hints
+node --max-old-space-size=6144 scripts/artwork-queue.ts
+```
+
+Saved recommendations and downloaded covers carry over. Curator packets and evaluations describe the old history, so prepare them again.
+
 ### Optional local artwork
 
 Run `npm run artwork` for offline coverage. Review the [scope, cache and provider requirements](docs/artwork.md) before opting in. Only `npm run artwork -- --online --limit 25` or another explicit online batch sends artist and album identities or public IDs to MusicBrainz and Cover Art Archive. Use only with permission. No listening events, dates, frequencies or listener IDs are sent. The prepared history reads cached covers on reload. Missing covers retain the disc placeholder.
@@ -47,6 +64,7 @@ These commands read private data and write private reports. None contacts a serv
 | `node --max-old-space-size=6144 scripts/compare.ts` | Comparison of recommendation methods |
 | `node --max-old-space-size=6144 scripts/discovery-review.ts make` | A blinded review sheet |
 | `node --max-old-space-size=6144 scripts/artwork-queue.ts` | Covers worth fetching, in order |
+| `node scripts/fetch-queue-artwork.ts` | What a [cover download](docs/artwork.md#covers-for-suggestions) would do |
 | `node --max-old-space-size=6144 scripts/editorial.ts prepare` | Curator packets and their cost |
 
 ## Explore

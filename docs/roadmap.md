@@ -91,8 +91,10 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Rebuilt the [ranking](compare.md#how-suggestions-earn-a-place). In a [blinded reading](compare.md#comparing-sources-of-evidence) of all 30 directions, 71% of its picks were good, against 30% for the M5 genre method. One reader rated them, and on untouched directions the figure was 65%.
 - Shelves stop early when nothing else holds up. Shared genre is no longer a category.
 - Saved recommendations now last. The curator has stricter checks, imported answers and [rollback](editorial.md).
-- Prepared fresh curator packets and a queue of covers. Nothing derived from listening has been sent.
-- **Needs the owner's decision.** Sending the packets to a model service, fetching covers for suggestions, contacting MetaBrainz, and acceptance. The similarity [license question](similarity.md#policy-and-license) must be settled before any commercial or hosted use.
+- Prepared fresh curator packets, which have not been sent.
+- With approval, fetched [covers for suggested albums](artwork.md#covers-for-suggestions). 216 of the 234 suggested albums now have one, up from 71.
+- Imports now merge [newer exports that overlap](imports.md#newer-exports-that-overlap) older ones. The new export has only been rehearsed on a copy.
+- **Needs the owner's decision.** Sending the packets to a model service, importing the new export, contacting MetaBrainz, and acceptance. The similarity [license question](similarity.md#policy-and-license) must be settled before any commercial or hosted use.
 - **Next for quality.** Ratings from the listeners themselves, better detection of holiday listening, and a trial of [shared audiences](similarity.md#could-we-compute-similarity-ourselves) for artists the endpoint does not know.
 
 ## M6 — Private Cloudflare deployment and sharing (requires explicit approval)

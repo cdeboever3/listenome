@@ -62,6 +62,30 @@ function repeatGroups(rows: Observation[], repeatable: Set<string>) {
   return groups
 }
 
+// A newer Spotify export can restate an old play: timestamps move by a second, blank flags get
+// filled in and catalog names change. The track and exact listening time still agree.
+// One export can also list a play twice. Two plays of a track can't overlap, so those merge too.
+// Very short plays may truly repeat within a second, so those keep their count.
+function restatedGroups(groups: Group[]) {
+  const waiting = new Map<string, Group[]>()
+  const imports = (g: Group) => [g.primary, ...(g.others ?? [])].map((o) => o.importId)
+  for (const g of groups) {
+    const o = g.primary
+    const track = o.original?.spotifyUri ?? label(o)
+    if (o.kind !== 'playback' || o.precision !== 'second' || !track || observed(o) === undefined) continue
+    const key = JSON.stringify([o.accountId, track, observed(o)])
+    const recent = (waiting.get(key) ?? []).filter((x) => o.atMs - x.primary.atMs <= 1000)
+    const own = new Set(imports(g))
+    const at = recent.findIndex(
+      (x) => observed(o)! > o.atMs - x.primary.atMs + 1000 || !imports(x).some((id) => own.has(id)),
+    )
+    if (at < 0) recent.push(g)
+    else combine(recent[at], g, 'repeat')
+    waiting.set(key, recent)
+  }
+  return groups.filter((g) => !g.absorbed)
+}
+
 function pairUnique(pairs: Pair[], method: Evidence, candidates: Candidate[]) {
   const degree = new Map<Group, number>()
   for (const { left, right, strong } of pairs)
@@ -91,9 +115,13 @@ function pairUnique(pairs: Pair[], method: Evidence, candidates: Candidate[]) {
   return matches
 }
 
+// Exports can word one play differently, so any of its rows may agree with another source.
+const wordings = (g: Group) => (g.others ? [g.primary, ...g.others] : [g.primary])
+
 function spotifyPairs(groups: Group[]) {
   const standard = new Map<string, Group[]>()
-  const minuteKey = (o: Observation) => JSON.stringify([o.accountId, Math.floor(o.atMs / 60000), label(o)])
+  const minuteKey = (o: Observation, atMs = o.atMs) =>
+    JSON.stringify([o.accountId, Math.floor(atMs / 60000), label(o)])
   for (const g of groups) {
     const o = g.primary
     if (o.kind !== 'playback' || o.precision !== 'minute' || !label(o)) continue
@@ -105,8 +133,12 @@ function spotifyPairs(groups: Group[]) {
   if (!standard.size) return pairs
   for (const left of groups) {
     const o = left.primary
-    if (o.kind !== 'playback' || o.precision !== 'second' || !label(o)) continue
-    for (const right of standard.get(minuteKey(o)) ?? []) {
+    if (o.kind !== 'playback' || o.precision !== 'second') continue
+    // An end time on the minute can fall in the previous minute of a standard export.
+    const keys = new Set(
+      wordings(left).flatMap((x) => (label(x) ? [minuteKey(x), minuteKey(x, x.atMs - 1000)] : [])),
+    )
+    for (const right of new Set([...keys].flatMap((key) => standard.get(key) ?? []))) {
       const strong = observed(o) !== undefined && observed(o) === observed(right.primary)
       pairs.push({ left, right, strong, reason: 'spotify-conflict' })
     }
@@ -126,47 +158,54 @@ function crossPairs(groups: Group[]) {
   const pairs: Pair[] = []
   if (!scrobbles.size) return pairs
   for (const left of groups) {
-    const o = left.primary
-    if (left.absorbed || o.kind !== 'playback') continue
-    const duration = observed(o)
-    if (duration === 0 || !o.trackId) continue
-    const list = scrobbles.get(label(o)!)
-    if (!list) continue
-    const start = o.atMs - (duration ?? 0)
-    // Rows sorted by UTC. Search a wider neighborhood for review than for acceptance.
-    let lo = 0,
-      hi = list.length
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1
-      if (list[mid].primary.atMs < start - 90000) lo = mid + 1
-      else hi = mid
+    if (left.absorbed || left.primary.kind !== 'playback') continue
+    const found = new Map<Group, Pair>()
+    for (const o of wordings(left)) {
+      const duration = observed(o)
+      if (duration === 0 || !o.trackId) continue
+      const list = scrobbles.get(label(o)!)
+      if (!list) continue
+      const start = o.atMs - (duration ?? 0)
+      // Rows sorted by UTC. Search a wider neighborhood for review than for acceptance.
+      let lo = 0,
+        hi = list.length
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        if (list[mid].primary.atMs < start - 90000) lo = mid + 1
+        else hi = mid
+      }
+      for (let i = lo; i < list.length; i++) {
+        const right = list[i],
+          other = right.primary
+        const delta = start - other.atMs
+        if (delta < -90000) break
+        const timing =
+          duration !== undefined && delta >= (o.precision === 'minute' ? -61000 : -4000) && delta <= 6000
+        const same =
+          o.trackId === other.trackId && o.identity !== 'ambiguous' && other.identity !== 'ambiguous'
+        // Multiple releases can share a title. A unique same-album match within a few
+        // seconds corroborates the event without equating the catalog entities.
+        const sameRelease = Boolean(
+          o.original?.album &&
+          name(o.original.album) === name(other.original?.album) &&
+          o.precision === 'second' &&
+          Math.abs(delta) <= 4000 &&
+          other.trackId,
+        )
+        const identity = same || sameRelease
+        const strong = timing && identity
+        if (found.has(right) && !strong) continue
+        if (found.get(right)?.strong) continue
+        found.set(right, {
+          left,
+          right,
+          strong,
+          method: same ? 'cross-start' : 'cross-release',
+          reason: !identity ? 'identity' : 'timing',
+        })
+      }
     }
-    for (let i = lo; i < list.length; i++) {
-      const right = list[i],
-        other = right.primary
-      const delta = start - other.atMs
-      if (delta < -90000) break
-      const timing =
-        duration !== undefined && delta >= (o.precision === 'minute' ? -61000 : -4000) && delta <= 6000
-      const same = o.trackId === other.trackId && o.identity !== 'ambiguous' && other.identity !== 'ambiguous'
-      // Multiple releases can share a title. A unique same-album match within a few
-      // seconds corroborates the event without equating the catalog entities.
-      const sameRelease = Boolean(
-        o.original?.album &&
-        name(o.original.album) === name(other.original?.album) &&
-        o.precision === 'second' &&
-        Math.abs(delta) <= 4000 &&
-        other.trackId,
-      )
-      const identity = same || sameRelease
-      pairs.push({
-        left,
-        right,
-        strong: timing && identity,
-        method: same ? 'cross-start' : 'cross-release',
-        reason: !identity ? 'identity' : 'timing',
-      })
-    }
+    pairs.push(...found.values())
   }
   return pairs
 }
@@ -255,7 +294,7 @@ export function reconcile(library: Library) {
     const rows = observations
       .filter((o) => ids.has(o.accountId))
       .sort((a, b) => a.atMs - b.atMs || a.id.localeCompare(b.id))
-    const groups = repeatGroups(rows, repeatable)
+    const groups = restatedGroups(repeatGroups(rows, repeatable))
     const before = candidates.length
     const spotifyOverlap = pairUnique(spotifyPairs(groups), 'spotify-overlap', candidates)
     const cross = pairUnique(crossPairs(groups), 'cross-start', candidates)

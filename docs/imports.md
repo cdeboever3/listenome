@@ -38,11 +38,33 @@ The mapping is authoritative. Archive uses `America/Los_Angeles` for calendar qu
 ### Identity and event policy
 
 1. Normalize Unicode NFC, case, whitespace, apostrophes and dash variants. Retain accents, feature credits, live and remaster qualifiers. Do not split collaborations. Use artist MusicBrainz IDs or a unique name association, album IDs within artist and recording IDs or Spotify track URIs within their namespaces. Require unambiguous artist/title and release evidence to propagate identifiers across metadata-only rows. Missing albums can inherit a single consistent release. Preserve original values, including malformed IDs, separately. Text-only grouping can still conflate homonyms. Multiple release candidates can fragment one recording.
-2. Per account, collapse exact normalized row repeats across batches with matching precision, time, duration, original metadata and retained context. Preserve the largest within-file multiplicity. Match standard to extended only for the same end minute, normalized artist/title and equal observed milliseconds. Keep the extended primary. Both endpoints must have exactly one strong candidate.
+2. Per account, collapse exact normalized row repeats across batches with matching precision, time, duration, original metadata and retained context. Preserve the largest within-file multiplicity for plays too short to rule out a real repeat. [Restated plays](#newer-exports-that-overlap) also merge. Match standard to extended only for the same end minute, normalized artist/title and equal observed milliseconds. Keep the extended primary. Both endpoints must have exactly one strong candidate.
 3. Within each confirmed listener, look for the same normalized artist/title within 90 seconds of playback end minus observed duration. Zero-duration rows cannot match. For the same unambiguous track, accept residuals of −4 to +6 seconds for extended or −61 to +6 seconds for standard. Minute flooring accounts for the asymmetry. A separate path accepts identical normalized artist, title and album within ±4 seconds for second-precision playback even when the catalog edition is ambiguous. This corroborates an event without equating the recordings.
 4. Accept only one-to-one strong pairs, keeping all support. Record competing, timing, identity and Spotify conflict candidates in the ledger. Alternatives displaced by accepted matches are marked superseded. Other uncertain observations count separately, potentially inflating totals. Candidates are pairs, and several can touch one observation. Different credits, missing metadata, large offsets and events outside the search window can also escape reconciliation. Diagnostics cannot establish a true error rate.
 
+### Newer exports that overlap
+
+A full Spotify export repeats the whole account history, so a newer one overlaps every older one. Exact row matching isn't enough. A rehearsal on 2026-12-26 compared an export covering 2011 to 2026 with one ending in January 2022, on an isolated copy:
+
+- About half of the old plays (123,757 of 253,593 rows) had moved one second earlier.
+- 75,211 of the rows at an unchanged time had a blank skip flag that now says false. About 2,000 had a changed title, album or artist name.
+- The new export lists about 10,000 plays twice, with the same track, end second and exact length. Spotify's yearly exports can check 7,553 of these between 2020 and 2023. They list 7,481 of them once and 28 twice.
+
+Reconciliation therefore also merges second-precision rows of one account when the track and measured length agree and the end times are within a second. This applies across exports. Within one export it applies only when the plays would overlap, so very short repeats keep their count. This replaces the M2 rule that kept every repeated row in a file. Any wording of a merged play can match a scrobble or a standard row. An end time exactly on the minute can also match the previous minute of a standard export.
+
+| Linked listener B | Plays |
+| --- | ---: |
+| Prepared history before | 376,410 |
+| New export with the old rules | 804,999 |
+| New export with these rules | 459,451 |
+
+Up to 2024-01-03 the count falls by 3,008, because double listings no longer count. The export adds 86,049 later plays. Other listeners are unchanged. About 2,400 standard rows still have no match in the new export, and some may count a play twice, mostly after a rename. Another 1,892 old rows without a track name are missing from the new export and stay in the history.
+
+To add a newer export, see [Update an existing history](../README.md#update-an-existing-history).
+
 ## Aggregate validation
+
+The totals below are from M2, before the rules for newer exports.
 
 There were 46 distinct accepted documents, 42 identical copies representing 449,128 additional row occurrences, no rejected rows and no unmapped directories. Rows after byte-copy suppression follow.
 

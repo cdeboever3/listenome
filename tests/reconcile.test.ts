@@ -115,7 +115,9 @@ const query: Query = {
 
 test('keeps repeated rows from the same file and reconciles multiplicity across exports', () => {
   const timestamp = '2024-01-04T12:03:30Z'
-  const originals = ['first', 'second', 'third'].map((id) => playback(id, timestamp))
+  // Skips this short can really repeat within a second. Longer plays can't.
+  const skip = (id: string, options: ObservationOptions = {}) => playback(id, timestamp, { duration: observed(300), ...options })
+  const originals = ['first', 'second', 'third'].map((id) => skip(id))
   const otherPlay = playback('later-play', '2024-01-04T12:06:30Z')
   const sameImport = reconcile(library([...originals, otherPlay]))
   assert.equal(sameImport.history.events.length, 4)
@@ -124,9 +126,9 @@ test('keeps repeated rows from the same file and reconciles multiplicity across 
   const rows = [
     ...originals,
     otherPlay,
-    playback('copy-first', timestamp, { importId: 'extended-copy' }),
-    playback('copy-second', timestamp, { importId: 'extended-copy' }),
-    playback('extra-first', timestamp, { importId: 'extended-extra' }),
+    skip('copy-first', { importId: 'extended-copy' }),
+    skip('copy-second', { importId: 'extended-copy' }),
+    skip('extra-first', { importId: 'extended-extra' }),
   ]
   const historyLibrary = library(rows)
   const before = structuredClone(historyLibrary)
@@ -144,6 +146,46 @@ test('keeps repeated rows from the same file and reconciles multiplicity across 
     const imports = event.observationIds.map((id) => rows.find((row) => row.id === id)?.importId)
     assert.equal(new Set(imports).size, imports.length)
   }
+})
+
+test('a newer export that restates an old play adds no second play', () => {
+  const spotifyUri = 'spotify:track:fern'
+  const said = (timestamp: string, changes: Partial<Original> = {}) => ({ ...original(timestamp), spotifyUri, ...changes })
+  const [at, later] = ['2024-05-01T10:00:01.000Z', '2024-05-01T10:00:00.000Z']
+  const old = playback('old', at, { original: said(at) })
+  const restated = (id: string, options: ObservationOptions = {}) =>
+    playback(id, later, { importId: 'extended-copy', original: said(later, { title: 'Fern (Remastered)' }), context: { skipped: false }, ...options })
+  const events = (...rows: Observation[]) => reconcile(library(rows)).history.events
+  const [merged, ...rest] = events(old, restated('new'))
+  assert.equal(rest.length, 0)
+  assert.deepEqual([...merged.observationIds].sort(), ['new', 'old'])
+  // A different length, track or a gap beyond a second stays separate.
+  assert.equal(events(old, restated('new', { duration: observed(180_001) })).length, 2)
+  assert.equal(events(old, restated('new', { original: said(later, { spotifyUri: 'spotify:track:moss' }) })).length, 2)
+  assert.equal(events(old, restated('new', { atMs: old.atMs - 2000 })).length, 2)
+  // Either wording can still agree with a scrobble or a standard export.
+  const scrobbled = scrobble('heard', '2024-05-01T09:57:00.000Z')
+  assert.equal(events(restated('new'), old, scrobbled, playback('minute', later, { importId: 'standard', precision: 'minute' })).length, 1)
+})
+
+test('one export listing a play twice counts once, while very short repeats keep their count', () => {
+  const at = '2024-05-01T10:00:00.000Z'
+  const twice = (ms: number, atMs = Date.parse(at)) => reconcile(library([
+    playback('a', at, { duration: observed(ms) }), playback('b', at, { duration: observed(ms), atMs }),
+  ])).history.events.length
+  assert.equal(twice(180_000), 1)
+  assert.equal(twice(180_000, Date.parse(at) + 1000), 1)
+  assert.equal(twice(180_000, Date.parse(at) + 180_000), 2)
+  assert.equal(twice(400), 2)
+  assert.equal(twice(0), 2)
+})
+
+test('a play ending on the minute matches the previous minute of a standard export', () => {
+  const exact = playback('exact', '2024-05-01T10:01:00.000Z')
+  const minute = (time: string) => playback('minute', time, { importId: 'standard', precision: 'minute' })
+  const count = (time: string) => reconcile(library([exact, minute(time)])).history.events.length
+  assert.equal(count('2024-05-01T10:00:00.000Z'), 1)
+  assert.equal(count('2024-05-01T10:02:00.000Z'), 2)
 })
 
 test('reconciles Spotify precision overlaps using the measured duration and end minute', () => {
