@@ -95,9 +95,17 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - With approval, fetched [covers for suggested albums](artwork.md#covers-for-suggestions). 216 of the 234 suggested albums then had one, up from 71. After the new import and a second approved download of 5 covers, it was 218 of 233. The later rule changes brought in albums without covers, so it is 206 of 225.
 - Imports now merge [newer exports that overlap](imports.md#newer-exports-that-overlap) older ones. With approval, the new export was imported on 2026-12-26 and the Compare matches rebuilt. The curator packets were prepared again and have not been sent. The evaluation still describes the earlier history.
 - Audited [every link sentence](compare.md#comparing-sources-of-evidence) shown with a suggestion, and fixed the rules that overstated guest spots, remixes, brief members and executive producers. Curator packets now carry the [full credit and its scope](editorial.md). They were prepared again and have not been sent.
-- Prepared a [two-direction curator pilot](editorial.md#a-blinded-comparison) with a blinded comparison. The curator may now add an artist's history from its own knowledge, labelled for checking. With approval, it was sent on 2026-12-26. The owner's ratings are next.
+- Prepared a [two-direction curator pilot](editorial.md#a-blinded-comparison) with a blinded comparison. The curator may now add an artist's history from its own knowledge, labelled for checking. With approval, it was sent on 2026-12-26. The planned ratings are superseded by the direct M5.2 review.
 - **Needs the owner's decision.** Sending the packets to a model service, contacting MetaBrainz, and acceptance. The similarity [license question](similarity.md#policy-and-license) must be settled before any commercial or hosted use.
 - **Next for quality.** Ratings from the listeners themselves, better detection of holiday listening, and a trial of [shared audiences](similarity.md#could-we-compute-similarity-ourselves) for artists the endpoint does not know.
+
+## M5.2 — Musical research (ready for product-owner review)
+
+- With separate approval for hosted processing of one pair and public music searches, the development agent followed leads across two collections, MusicBrainz credits, ListenBrainz associations and public sources. Four of five artists fell outside the automatic shelf. The retained artist has a different starting album.
+- [Research tools and workflow](music-agent.md) cover compact read-only queries, personal listening evidence, separate public summaries, the validated private release and rollback. Compare presents five picks and eleven source links. Automatic picks, profile navigation and saved lists remain available. No ranking or import rules changed.
+- Independent review prompted tighter relationship output, stronger checks for source links and dates, digest checks for resolved picks and explicit cover queue approval. One starting cover was cached. Four missing records have a separate offline queue.
+- Verified with the project suite, synthetic captures and a private layout check at 1440 and 390 pixels without private screenshots. The existing performance benchmark reported zero errors or external requests. No all-pairs recommendation run or new inference job.
+- **Next** — Review the actual records in Compare. Consider focused recording and credit queries after feedback. Leave a hosted agent, conversational UI, broad evaluation and mass curation deferred. Retain `milestone/m5` until explicit acceptance. No merge, tag, push, deployment or M6.
 
 ## M6 — Private Cloudflare deployment and sharing (requires explicit approval)
 

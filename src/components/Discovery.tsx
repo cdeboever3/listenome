@@ -13,6 +13,7 @@ import { SavedList, savedFile, savedId } from '../data/saved.ts'
 import type { SavedPick, SavedPlace } from '../data/saved.ts'
 import type { History } from '../domain/model.ts'
 import type { ReleasedPick } from '../editorial/contract.ts'
+import { restoreResearch } from '../editorial/research.ts'
 import { supportFor } from '../editorial/packet.ts'
 import { ArtworkContext, Cover } from './Cover.tsx'
 import { useCovers } from './useCovers.ts'
@@ -66,9 +67,9 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
   const curated = useMemo<Card[]>(() => {
     if (!direction?.picks.length) return []
     // A note stays only while the current filters still support its artist.
-    const pool = new Map(candidates(a, b, overlay).map(item => [item.key, item]))
+    const pool = new Map(direction.picks.every(p => p.research) ? [] : candidates(a, b, overlay).map(item => [item.key, item]))
     return direction.picks.flatMap(note => {
-      const item = pool.get(note.artist)
+      const item = note.research ? restoreResearch(a, b, overlay, note) : pool.get(note.artist)
       const found = new Set(item?.evidence.map(evidenceId))
       return item && note.evidence.every(id => found.has(id)) ? [{ item, note }] : []
     })
@@ -93,6 +94,8 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
     const Title = lead ? 'h3' : 'h4'
     const anchors = note ? note.familiar.flatMap(key => a.items.artist.get(key) ?? [])
       : [...new Map(item.evidence.flatMap(e => 'anchor' in e && e.strength >= .15 ? [[e.anchor.key, e.anchor] as const] : [])).values()].slice(0, 3)
+    const research = note?.research
+    const friendSong = research && b.items.recording.get(research.friendSong)
     const kept = saved.some(x => x.id === id)
     const title = note?.headline ?? headline(item, nameOf, right)
     const body = note?.description ?? reasons(item, nameOf, left, right).join(' ')
@@ -108,7 +111,7 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
         snapshot_id: overlay.provenance?.snapshot_id ?? null, similarity_version: overlay.similarity?.version ?? null },
     })
     return <article key={item.key} className={lead ? 'find find-lead' : 'find'} aria-label={item.artist.name}>
-      <Sleeve cover={coverOf(item, album)} title={album?.fact.title ?? start} artist={item.artist.name} />
+      <Sleeve cover={research && album ? albumCover(album.fact.group, album.fact.title) : coverOf(item, album)} title={album?.fact.title ?? start} artist={item.artist.name} />
       <div className="find-copy">
         <small>{categories[note?.category ?? item.category]}</small>
         <Title>{title}</Title>
@@ -123,13 +126,31 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
           <details><summary>Why this pick</summary><div>
             <p>{right} has {count(item.artist.plays)} plays ({percent(item.artist.plays / b.plays)}).
               {' '}{item.here ? left + ' has ' + count(item.here.plays) + '.' : 'No matched plays in ' + left + '’s history.'}</p>
+            {research && friendSong && <>
+              <p>{right} played “{songTitle(friendSong.name)}” {count(friendSong.plays)} {friendSong.plays === 1 ? 'time' : 'times'}.</p>
+              <p><b>{left}’s recorded plays</b></p>
+              <ul>{anchors.map(x => <li key={x.key}>{x.name} · {count(x.plays)}</li>)}
+                {research.recipientSongs.map(id => {
+                  const track = a.items.recording.get(id)!
+                  return <li key={id}>{track.credit} · “{songTitle(track.name)}” · {count(track.plays)}</li>
+                })}</ul>
+            </>}
+            {research && !!item.evidence.length && <b>Catalog evidence</b>}
             {!!item.evidence.length && <ul>{item.evidence.slice(0, 6).map(e => <li key={evidenceId(e)}>
               {evidenceText(e, item, nameOf, left, right)} <span>({level(e.strength)})</span></li>)}</ul>}
             {item.evidence.some(e => e.kind === 'similarity') && <p>Session places are adjusted for popularity. They don’t show how often people play both artists or prove a musical relationship.</p>}
             {album && <p>{album.observed ? right + '’s export names ' + album.fact.title + '.'
               : album.songs ? album.fact.title + ' comes from the reference catalog. It contains ' + (album.songs === 1 ? 'a song ' : album.songs + ' songs ') + right +
                 ' played. We don’t know which release ' + right + ' heard.'
-              : album.fact.title + ' is our suggestion from the reference catalog. Nothing shows that ' + right + ' has played it.'}</p>}
+              : album.fact.title + ' is our suggestion. We don’t know whether ' + right + ' played that release.'}</p>}
+            {research && <div className="find-sources">
+              <b>Public sources</b>
+              <ul>{research.sources.map(x => <li key={x.url}>
+                <a href={x.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{x.title}</a>
+                <p>{x.basis === 'criticism' ? 'Review' : 'Source note'} · {x.summary}</p>
+              </li>)}</ul>
+              <p>Links open external sites. The listening suggestion is the curator’s judgment.</p>
+            </div>}
             {note && <>{note.claims.some(c => c.basis === 'interpretation') && <p>Descriptions of sound are the curator’s interpretation.</p>}
               {note.claims.some(c => c.basis === 'background') && <p>Some history comes from the curator’s general knowledge. We haven’t checked it against the catalog.</p>}
               {note.limitations && <p>{note.limitations}</p>}<p>Curator’s confidence is {note.confidence}.</p></>}
@@ -168,6 +189,7 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
     {!!cards.length && <>{view(cards[0], true)}
       <div className="find-grid">{cards.slice(1).map(card => view(card, false))}</div></>}
     <footer><details><summary>How these are chosen</summary>
+      {editorial && cards[0]?.note?.research && <p>The curator explored both libraries and public music sources, including records outside the automatic list. These notes use personal listening with verified and probable matches.</p>}
       <p>Every artist comes from {right}’s own plays. We look for documented links in MusicBrainz, shared specific genre tags
         {overlay.similarity ? ', ListenBrainz listening sessions' : ''} and artists {left} has only started exploring. Broad tags such as rock or pop never count as similarity.</p>
       <p>{privateData ? 'Relationships from MusicBrainz, CC0. Genre tags CC BY-NC-SA 3.0.' : 'The demo’s artists, connections and notes are fictional.'}

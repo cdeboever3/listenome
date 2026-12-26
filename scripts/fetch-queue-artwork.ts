@@ -14,8 +14,14 @@ import { output } from './files.ts'
 type Queue = { source_history_sha256: string; albums: { release_group_mbid: string; title: string; credit: string; lead: number; shelf: number }[] }
 
 async function main() {
-  const { values } = parseArgs({ options: { online: { type: 'boolean' }, reserve: { type: 'boolean' } } })
-  const queue = JSON.parse(readFileSync(join(output, 'discovery-artwork-queue.json'), 'utf8')) as Queue
+  const { values } = parseArgs({ options: { online: { type: 'boolean' }, reserve: { type: 'boolean' }, research: { type: 'string' }, approve: { type: 'string' } } })
+  if (values.research !== undefined && !/^[a-z0-9-]{1,48}$/.test(values.research)) throw Error('Invalid research session')
+  const file = values.research ? join('recommendations', 'research', values.research, 'covers.json') : 'discovery-artwork-queue.json'
+  const bytes = readFileSync(join(output, file))
+  if (values.research && values.online && createHash('sha256').update(bytes).digest('hex') !== values.approve)
+    throw Error('The cover list needs approval of this exact file')
+  const queue = JSON.parse(bytes.toString()) as Queue
+  if (values.research && queue.albums.length > 5) throw Error('Expected a small research queue')
   const history = createHash('sha256').update(readFileSync(join(output, 'history.listenome.gz'))).digest('hex')
   if (queue.source_history_sha256 !== history) throw Error('The cover list is out of date. Run artwork-queue.ts again')
   // Reserve albums are only candidates a curator might choose, so they need their own flag.

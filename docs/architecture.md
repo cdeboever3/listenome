@@ -107,6 +107,8 @@ M5 consumes validated generations as a disposable read-only overlay on the activ
 
 ## Compare
 
+[Musical research](music-agent.md) reuses the same two collections, candidate engine and catalog projection. A research pick resolves from a friend artist, an exact release group, recipient anchors and song evidence independently of shortlist membership. Public facts and criticism have separate source records. Selected citations travel with the private release. The loading path rechecks bindings, identities, supported filters and evidence before displaying the record. The provider-free browser uses the cached cover for that group or a typographic placeholder. Unavailable research leaves automatic discovery intact.
+
 The Vite development middleware runs the local Python projector on demand behind the same loopback and browser checks as the prepared snapshot. The browser binds that snapshot to its compressed digest in a WeakMap. The [overlay](reference-catalog.md#m5-implementation) is available only in that session. Demo identities and tags are fictional. Opening a file manually cannot enable the prepared overlay.
 
 `src/analytics/compare.ts` derives each distribution from canonical track totals in the count report, retaining counts and time components. `src/analytics/discovery.ts` takes two such collections in recipient and friend order. [Methodology and evaluation](compare.md) cover weighting, denominator conservation, ranking, time and missingness. Local profile and diary navigation carries the corresponding listener's full range, metric and view. A profile with unavailable time can open in Plays. Compare's own selection, search, expanded row and paging return through the existing in-memory explorer entries.

@@ -54,6 +54,8 @@ For private comparisons, start `npm run dev` in the Python environment from `pyp
 
 After each new resolution generation, run `python -m catalog musical-context` to add relationships and albums for shared songs. The optional [ListenBrainz similarity catalog](docs/similarity.md) adds public co-listening. `python -m catalog similarity` prints its plan and `--status` shows progress, both offline.
 
+See [musical research](docs/music-agent.md) for the one-pair research workflow, approvals and reversible releases. Try the read-only tools on fictional data with `echo '{"op":"profile"}' | node scripts/research.ts --demo`.
+
 Saved recommendations live in `../listenome-private/saved-recommendations.json`. In the demo they stay in the browser.
 
 These commands read private data and write private reports. None contacts a service.

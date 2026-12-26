@@ -1,10 +1,10 @@
 # Curated discovery
 
-Compare can show a collection written in advance by a curator model. The curator chooses from candidates that our own ranking found, explains each pick and may choose nothing. The web app never calls a model. It reads one checked local file, and falls back to the automatic picks when that file is missing, damaged or out of date.
+Compare can show a collection written in advance by a curator model. The original packet curator chooses from ranked candidates and may choose nothing. The [research curator](music-agent.md) can follow other leads in one approved pair and cite public sources. The web app never calls a model. It reads one checked local file, and falls back to the automatic picks when that file is missing, damaged or out of date.
 
-**Status.** The pipeline and a fictional demo collection work. A two-direction pilot was sent on 2026-12-26 with the product owner's approval and awaits their ratings. Any further submission needs the product owner's approval of the exact request file, the service and the cost.
+**Status.** The pipeline and a fictional demo collection work. An approved two-direction pilot ran on 2026-12-26. M5.2 replaces the planned ratings exercise with a direct review of five researched picks in Compare. Any further submission needs the product owner's approval of the exact request file, the service and the cost.
 
-## From candidates to a collection
+## From ranked candidates to a collection
 
 1. **Prepare.** `node --max-old-space-size=6144 scripts/editorial.ts prepare` builds one packet for each of the 30 directions. It writes the packets and the exact request file under `../listenome-private/recommendations/jobs/<job>/` and prints counts, size, estimated cost and the file's SHA-256. It sends nothing.
 2. **Submit.** `… submit <job> --approve <sha256>` requires `OPENAI_API_KEY` and the digest of the file as it stands on disk. A changed file is refused. Repeating the command never uploads or starts a batch twice once its reference is saved.

@@ -86,7 +86,7 @@ Playback is not a reliable indicator of personal preference. Repeated bedtime li
 
 **From a friend's library** is an editorial collection. One large pick leads, followed by a varied set of covers, headlines and short notes. A suggestion may share a musician with a favorite, sound close to one, go deeper into a familiar artist or follow a specific genre. A friend's essential is presented as exactly that. Each pick says where to start and can show its evidence. Saved picks stay on the list after a new collection arrives. Missing matches leave room for earlier listening or incomplete records.
 
-Listening providers supply what was played. Independent catalogs supply what we know about the music. Listenome interprets the two. See the [metadata policy](architecture.md#metadata-policy). A [curator model](editorial.md) may later choose and describe picks in advance, after the owner approves what is sent.
+Listening providers supply what was played. Independent catalogs supply what we know about the music. Listenome interprets the two. See the [metadata policy](architecture.md#metadata-policy). The [research curator](music-agent.md) can follow a favorite song back to its players, try a different album or look outside the automatic shelf. A short explanation leads to a particular listening moment. **Why this pick** keeps listening evidence, public sources and interpretation distinct. The review question is whether the listener wants to put on a record.
 
 The current experience compares one pair at a time. Group views, common-period analysis, relationship graphs and AI-assisted exploration remain future work.
 

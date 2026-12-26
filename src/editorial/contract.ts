@@ -128,6 +128,45 @@ const saysFriendPlays = (copy: string, title: string) =>
   new RegExp('your friend[^.!?]{0,60}\\b' + playing + '[^.!?]{0,30}' + escape(title), 'iu').test(copy)
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
+/** Both curators check prose against the specific names, starts and facts available to them. */
+export function copyProblems(pick: { headline: string; description: string }, candidate: Omit<Packet['candidates'][number], 'id' | 'friend_affinity' | 'suggested_category' | 'tags'>,
+  familiarNames: string[], support: string[]) {
+  const everyone = ' ' + plain(familiarNames.join(' ')) + ' '
+  const problems: string[] = []
+  if (words(pick.headline).length > 12) problems.push('headline too long')
+  const n = sentences(pick.description)
+  if (n < 2 || n > 4 || pick.description.length > 700) problems.push('description length')
+  const copy = pick.headline + '. ' + pick.description
+  if (banned.test(copy)) problems.push('generic phrase')
+  if (invented.test(copy)) problems.push('undocumented relationship or acclaim')
+  for (const start of candidate.starts) if (start.kind === 'album' && start.support !== 'friend_export_names_album' && saysFriendPlays(copy, start.title) &&
+    // A song and its album often share a title, and the song may well be what the friend plays.
+    !candidate.starts.some(s => s.kind === 'song' && plain(s.title) === plain(start.title))) problems.push('claims the friend plays an album')
+  for (const album of candidate.evidence.flatMap(e => e.detail?.example_albums ?? [])) if (saysFriendPlays(copy, album) &&
+    !candidate.starts.some(s => plain(s.title) === plain(album))) problems.push('claims the friend plays an album')
+  if (/<|https?:|\]\(/.test(copy)) problems.push('markup or link')
+  const source = JSON.stringify([candidate, support])
+  const text = ' ' + plain(source) + everyone
+  const years = [candidate.group_formed, ...candidate.starts.map(x => x.year), ...candidate.discography.map(x => x.year),
+    ...support.flatMap(text => text.match(/\b(1[89]|20)\d\d\b/g) ?? []).map(Number)]
+  for (const [number, decade] of [...copy.matchAll(/(\d[\d,.]*\d|\d)(s\b)?/g)].map(m => [m[1], m[2]])) {
+    const documented = decade ? years.some(y => y && Math.floor(y / 10) % (number.length > 2 ? 1000 : 10) === Number(number) / 10)
+      : new RegExp('(?<![\\d])' + escape(number) + '(?!\\d)').test(source)
+    if (!documented) problems.push('unsupported number ' + number)
+  }
+  const names = copy.match(/(?<![.!?“"] |[.!?][”’"] |^|\n)\p{Lu}[\p{L}’'-]+(?: (?:&|and|of|the|de|von|van) \p{Lu}[\p{L}’'-]+| \p{Lu}[\p{L}’'-]+)*/gu) ?? []
+  // Everyday capitals, “Canadian” for an artist from Canada, and “Night Ferry-sized” are not new names.
+  const origin = plain(candidate.origin ?? '').split(' ').filter(x => x.length > 3).map(x => x.slice(0, 4))
+  const supported = (name: string) => /^(I|I[’'](d|m|ll|ve)|(MC|DJ|EP|LP|TV|UK|US)s?)$/.test(name) || !name.includes(' ') && origin.some(x => plain(name).startsWith(x)) ||
+    text.includes(' ' + plain(name.replace(/[’']s?$/, '').replace(/-\p{Ll}+$/u, '')) + ' ')
+  // “Night Ferry’s Tessa Maro” and “Soft Meridian and Glass Orchard” each hold two names to check.
+  for (const name of names) for (const part of supported(name) ? [] : name.split(/(?<=[’']s?) | (?:and|&|of|the) /))
+    if (!supported(part)) problems.push('unsupported name ' + part)
+  if (/\b(never heard|haven[’']t heard|new to you)\b/i.test(copy)) problems.push('claims about unrecorded listening')
+  if (candidate.recipient_exposure === 'none_recorded' && new RegExp('\\byou(?:[’\']ve)? (?:already |often )?' + playing + ' ' + escape(candidate.artist), 'iu').test(copy)) problems.push('claims the listener plays this artist')
+  return problems
+}
+
 export type Checked = { accepted: Pick[]; dropped: { pick: Pick; problems: string[] }[]; notes: { candidate: string; note: string }[]; rejected: Curation['rejected'] }
 
 /**
@@ -139,7 +178,7 @@ export function checkCuration(packet: Packet, value: unknown): Checked {
   if (!result || !Array.isArray(result.picks) || !Array.isArray(result.rejected)) throw Error('Malformed curation')
   const candidates = new Map(packet.candidates.map(c => [c.id, c]))
   const familiar = new Set(packet.recipient.familiar_artists.map(f => f.id))
-  const everyone = ' ' + plain(packet.recipient.familiar_artists.map(f => f.name).join(' ')) + ' '
+  const everyone = packet.recipient.familiar_artists.map(f => f.name)
   const checked: Checked = { accepted: [], dropped: [], notes: [], rejected: result.rejected.filter(r => candidates.has(r.candidate_id)) }
   const seen = new Set<string>()
   for (const pick of result.picks) {
@@ -163,19 +202,7 @@ export function checkCuration(packet: Packet, value: unknown): Checked {
       if (pick.category === 'similar' && !cited.some(e => e?.basis === 'co-listening' || e?.basis === 'tags')) problems.push('similarity without supporting evidence')
       if (pick.category === 'deeper' && candidate.recipient_exposure !== 'familiar') problems.push('go deeper needs a familiar artist')
       if (pick.category !== 'essential' && !cited.some(e => e && e.strength !== 'weak')) problems.push('only weak evidence')
-      if (words(pick.headline).length > 12) problems.push('headline too long')
-      else if (words(pick.headline).length > 10) checked.notes.push({ candidate: candidate.id, note: 'headline over ten words' })
-      const n = sentences(pick.description)
-      if (n < 2 || n > 4 || pick.description.length > 700) problems.push('description length')
-      const copy = pick.headline + '. ' + pick.description
-      if (banned.test(copy)) problems.push('generic phrase')
-      if (invented.test(copy)) problems.push('undocumented relationship or acclaim')
-      for (const start of candidate.starts) if (start.kind === 'album' && start.support !== 'friend_export_names_album' && saysFriendPlays(copy, start.title) &&
-        // A song and its album often share a title, and the song may well be what the friend plays.
-        !candidate.starts.some(s => s.kind === 'song' && plain(s.title) === plain(start.title))) problems.push('claims the friend plays an album')
-      for (const album of candidate.evidence.flatMap(e => e.detail?.example_albums ?? [])) if (saysFriendPlays(copy, album) &&
-        !candidate.starts.some(s => plain(s.title) === plain(album))) problems.push('claims the friend plays an album')
-      if (/<|https?:|\]\(/.test(copy)) problems.push('markup or link')
+      if (words(pick.headline).length > 10 && words(pick.headline).length <= 12) checked.notes.push({ candidate: candidate.id, note: 'headline over ten words' })
       // Claims about people and numbers must appear in this candidate's evidence or among familiar artists.
       // The curator may add an artist's own history from memory, but only as a claim that a person can check.
       const background = pick.claims.filter(c => c.basis === 'background').map(c => c.text)
@@ -185,25 +212,7 @@ export function checkCuration(packet: Packet, value: unknown): Checked {
         if (other) problems.push('undocumented link with ' + other)
         checked.notes.push({ candidate: candidate.id, note: 'background to verify: ' + text })
       }
-      const source = JSON.stringify([candidate, background])
-      const text = ' ' + plain(source) + everyone
-      const years = [candidate.group_formed, ...candidate.starts.map(x => x.year), ...candidate.discography.map(x => x.year),
-        ...background.flatMap(text => text.match(/\b(1[89]|20)\d\d\b/g) ?? []).map(Number)]
-      for (const [number, decade] of [...copy.matchAll(/(\d[\d,.]*\d|\d)(s\b)?/g)].map(m => [m[1], m[2]])) {
-        const documented = decade ? years.some(y => y && Math.floor(y / 10) % (number.length > 2 ? 1000 : 10) === Number(number) / 10)
-          : new RegExp('(?<![\\d])' + escape(number) + '(?!\\d)').test(source)
-        if (!documented) problems.push('unsupported number ' + number)
-      }
-      const names = copy.match(/(?<![.!?“"] |[.!?][”’"] |^|\n)\p{Lu}[\p{L}’'-]+(?: (?:&|and|of|the|de|von|van) \p{Lu}[\p{L}’'-]+| \p{Lu}[\p{L}’'-]+)*/gu) ?? []
-      // Everyday capitals, “Canadian” for an artist from Canada, and “Night Ferry-sized” are not new names.
-      const origin = plain(candidate.origin ?? '').split(' ').filter(x => x.length > 3).map(x => x.slice(0, 4))
-      const supported = (name: string) => /^(I|I[’'](d|m|ll|ve)|(MC|DJ|EP|LP|TV|UK|US)s?)$/.test(name) || !name.includes(' ') && origin.some(x => plain(name).startsWith(x)) ||
-        text.includes(' ' + plain(name.replace(/[’']s?$/, '').replace(/-\p{Ll}+$/u, '')) + ' ')
-      // “Night Ferry’s Tessa Maro” and “Soft Meridian and Glass Orchard” each hold two names to check.
-      for (const name of names) for (const part of supported(name) ? [] : name.split(/(?<=[’']s?) | (?:and|&|of|the) /))
-        if (!supported(part)) problems.push('unsupported name ' + part)
-      if (/\b(never heard|haven[’']t heard|new to you)\b/i.test(copy)) problems.push('claims about unrecorded listening')
-      if (candidate.recipient_exposure === 'none_recorded' && new RegExp('\\byou(?:[’\']ve)? (?:already |often )?' + playing + ' ' + escape(candidate.artist), 'iu').test(copy)) problems.push('claims the listener plays this artist')
+      problems.push(...copyProblems(pick, candidate, everyone, background))
       if (pick.confidence === 'high' && !cited.some(e => e?.strength === 'strong')) checked.notes.push({ candidate: candidate.id, note: 'high confidence without strong evidence' })
       seen.add(candidate.id)
     }
@@ -215,7 +224,11 @@ export function checkCuration(packet: Packet, value: unknown): Checked {
 }
 
 /** What the local app reads. Rationales and rejected candidates stay in the private review file. */
+export type ResearchSource = {
+  title: string; url: string; summary: string; basis: 'fact' | 'criticism'; accessed: string
+}
 export type ReleasedPick = {
+  research?: { version: number; sources: ResearchSource[]; friendSong: string; recipientSongs: string[] }
   artist: string; category: Category; headline: string; description: string
   start: { kind: 'song' | 'album'; key: string; title: string; support: Support }
   familiar: string[]; evidence: string[]; confidence: Pick['confidence']; limitations: string

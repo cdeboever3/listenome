@@ -68,3 +68,9 @@
   .find-grid { grid-template-columns: minmax(0,1fr); gap: 30px; }
   .find-grid .find { display: grid; grid-template-columns: 38% minmax(0,1fr); gap: 20px; }
 }
+
+.find-actions details > div { line-height: 1.5; }
+.find-actions details p + p, .find-sources { margin-top: 8px; }
+.find-sources { border-top: 1px solid var(--line); padding-top: 10px; }
+.find-sources a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
+.find-sources li { margin-bottom: 10px; }

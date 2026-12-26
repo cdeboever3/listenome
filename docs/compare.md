@@ -82,7 +82,7 @@ Each category answers a different question. They are guides, not quotas, and an 
 
 **Why this pick** shows the supporting facts as strong, moderate or slight. These levels order evidence. They are not the probability of liking an artist. Rules live in [discovery.ts](../src/analytics/discovery.ts) and wording in [discoveryText.ts](../src/app/discoveryText.ts).
 
-A [curated collection](editorial.md) can replace the automatic shelf after review. **Save for later** keeps a pick with its words, starting point, source and date, even after a new release replaces it. Private lists live in one file in the private folder and never enter browser storage. The demo's fictional list stays in the browser. See [the architecture](architecture.md#compare).
+A [curated collection](editorial.md) can replace the automatic shelf after review. [Research collections](music-agent.md) can also choose a different record or a friend artist outside the shortlist. They use Personal with verified and probable artists. Why this pick shows cited songs, the provenance of the album suggestion, any relevant catalog evidence and public source links. The page contacts a source only when the reader follows a link. **Save for later** keeps a pick with its words, starting point, source and date, even after a new release replaces it. Private lists live in one file in the private folder and never enter browser storage. The demo's fictional list stays in the browser. See [the architecture](architecture.md#compare).
 
 ### Which relationships help?
 

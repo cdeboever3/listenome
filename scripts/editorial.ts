@@ -38,7 +38,7 @@ export type Job = {
   pilot?: boolean
 }
 
-function write(path: string, text: string) {
+export function write(path: string, text: string) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const temporary = path + '.' + randomUUID()
   writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 })
@@ -90,7 +90,7 @@ export function bindingsFor(overlay: Overlay, source: string, backend: string, m
     catalog_fingerprint: p?.catalog_fingerprint ?? 'demo', similarity_version: overlay.similarity?.version ?? null, ...currentRules, backend, model }
 }
 
-function current(root: string): Release | null {
+export function current(root: string): Release | null {
   const path = join(root, 'current.json')
   if (!existsSync(path)) return null
   const { release_id, sha256: digest } = JSON.parse(readFileSync(path, 'utf8')) as { release_id: string; sha256: string }
@@ -106,7 +106,7 @@ function retained(root: string, id: string) {
   if (release_id !== id || releaseId(body) !== id) throw Error('This release was modified')
   return { release: { ...body, release_id } as Release, bytes }
 }
-const releaseId = (body: Omit<Release, 'release_id'>) => sha256(JSON.stringify(body)).slice(0, 16)
+export const releaseId = (body: Omit<Release, 'release_id'>) => sha256(JSON.stringify(body)).slice(0, 16)
 const point = (root: string, id: string, bytes: string | Buffer) => write(join(root, 'current.json'), JSON.stringify({ release_id: id, sha256: sha256(bytes) }))
 
 /** Every kept release, newest first. Older ones may describe an earlier history and stay hidden in the app. */
@@ -269,10 +269,14 @@ export function publishJob(root: string, id: string) {
   const { release, review, totals } = assemble(job)
   write(join(jobPath(root, id), 'review.md'), review)
   if (!release.directions.length) throw Error('No direction passed the checks. The previous release stays in place')
+  activate(root, release)
+  return { release, totals }
+}
+
+export function activate(root: string, release: Release) {
   const text = JSON.stringify(release)
   write(join(root, 'releases', release.release_id + '.json'), text)
   point(root, release.release_id, text)
-  return { release, totals }
 }
 
 /** Fictional collection for the demo, made from handwritten answers through the same checks. */
@@ -324,12 +328,20 @@ if (import.meta.main) {
     if (!file) throw Error('Name the answer file')
     print({ answers: Object.values(importAnswers(root, id, readFileSync(file, 'utf8')).results).filter(r => r.value !== undefined).length })
   } else if (command === 'publish') print(publishJob(root, id).totals)
-  else if (command === 'releases') print(listReleases(root))
+  else if (command === 'automatic') {
+    const old = current(root)
+    if (old) {
+      const { release_id, ...body } = old
+      const empty = { ...body, generated_at_utc: new Date().toISOString(), directions: [] }
+      activate(root, { ...empty, release_id: releaseId(empty) })
+      print({ previous: release_id, automatic: true })
+    }
+  } else if (command === 'releases') print(listReleases(root))
   else if (command === 'rollback') print({ current: rollback(root, id).release_id })
   else if (command === 'demo') {
     const answers = JSON.parse(readFileSync('tests/fixtures/demo-curation.json', 'utf8')) as Record<string, unknown>
     const { release, totals } = demoRelease(answers)
     writeFileSync('src/data/demo-editorial.json', JSON.stringify(release, null, 1) + '\n')
     print(totals)
-  } else throw Error('Use prepare, submit, status, retrieve, import, retry, publish, releases, rollback or demo')
+  } else throw Error('Use prepare, submit, status, retrieve, import, retry, publish, releases, automatic, rollback or demo')
 }
