@@ -77,15 +77,13 @@ Compare reuses the Archive cover component and provider. The chart selects an av
 
 ### Covers for suggestions
 
-`node scripts/artwork-queue.ts` lists albums worth fetching for discovery and touches no network. It writes the private `discovery-artwork-queue.json` with public release-group IDs only, most useful first. On 2026-12-26 the automatic shelves showed 234 album suggestions, and 71 already had covers.
+Suggested albums are often absent from every history, so their covers are stored by MusicBrainz release group. Records sit in the same manifest under `release-group:<id>`. The app checks them like any other cover and also requires the key to match the record.
 
-| Batch | Albums | Rough time |
-| --- | --- | --- |
-| Leading picks | 17 | 1 minute |
-| Rest of the shelves | 100 | 6 minutes |
-| Candidates a curator might choose | 327 | 20 minutes |
+1. `node scripts/artwork-queue.ts` lists the albums on the automatic shelves, most useful first. It is offline and writes the private `discovery-artwork-queue.json`.
+2. `node scripts/fetch-queue-artwork.ts` shows what a download would do, offline.
+3. Adding `--online` downloads the covers. This needs approval, because the list derives from listening. Requests go only to the Cover Art Archive in random order, and contain public release IDs. The local catalog picks each release. `--reserve` adds albums that only a curator might choose, and needs its own approval.
 
-Times use the 3.6 seconds per album measured in M4.95. Fetching needs separate approval, because the list derives from listening. Many of these albums are absent from the histories, so the app would also need a small lookup by release group. Until then, a colored fallback cover stands in.
+The owner approved the shelf covers on 2026-12-26. Of 117 albums, 102 got a cover. Two have no official front cover in the local catalog, and 13 had none that passed the live checks. The run made 764 requests with 2 retries and no errors. The 327 reserve albums have not been requested. An album without a cover shows a colored fallback.
 
 ## Cache and provenance
 

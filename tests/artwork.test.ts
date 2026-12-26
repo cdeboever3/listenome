@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cachedArtwork, demoArtwork, localArtwork, offline } from '../src/data/artwork.ts'
+import { cachedArtwork, demoArtwork, groupArtworkId, localArtwork, offline } from '../src/data/artwork.ts'
 
 test('artwork is local, release-specific and absent from the offline provider even on a demo ID collision', () => {
   const albums = Array.from({ length: 10 }, (_, i) => ({ id: 'release-' + i }))
@@ -46,4 +46,20 @@ test('private artwork requires a matched release, approved local image path and 
     const untrusted = cachedArtwork({ version: 1, albums: { fixture: { ...entry, ...override } } }, albums)
     assert.equal(untrusted.lookup('fixture'), undefined)
   }
+})
+
+test('a suggested album outside the histories finds its cover by release group only when the record agrees', () => {
+  const group = 'aaaaaaaa-1234-1234-1234-123456789abc', release = '12345678-1234-1234-1234-123456789abc'
+  const entry = {
+    releaseGroupMbid: group, artworkReleaseMbid: release, file: 'images/' + release + '-0123456789abcdef.jpg', approvedFront: true,
+    matchStatus: 'matched', artworkStatus: 'available', confidence: 'canonical-id',
+    attributionUrl: 'https://musicbrainz.org/release/' + release + '/cover-art',
+  }
+  const id = groupArtworkId(group)
+  const lookup = (record: object | null, key = id) => cachedArtwork({ version: 1, albums: { [key]: record } }, []).lookup(key)
+  assert.equal(lookup(entry)!.releaseId, release)
+  assert.equal(lookup(entry, groupArtworkId(release)), undefined)
+  assert.equal(lookup(entry, 'album-nobody-has'), undefined)
+  for (const bad of [null, { ...entry, releaseGroupMbid: undefined }, { ...entry, approvedFront: false }, { ...entry, file: '../x.jpg' }])
+    assert.equal(lookup(bad), undefined)
 })

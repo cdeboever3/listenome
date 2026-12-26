@@ -1,44 +1,19 @@
-import { createHash, randomInt, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { lstat, readFile, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { restore } from '../src/data/snapshot.ts'
+import { atomicWrite, hasValidCoverFile, loadCache, lockCache, saveCache, shuffle, storeCover, userAgent } from './artwork-cache.ts'
 import {
-  artworkFetcher, cachedRecord, enrichAlbum, hasAlbumIdentity, isArtworkPath, matchingCatalogHint,
+  artworkFetcher, cachedRecord, enrichAlbum, hasAlbumIdentity, matchingCatalogHint,
   prioritizeEditorialAlbums, priorityAlbums, ProviderCooldown, representativeArtworkPolicy,
   reuseReleaseGroupCover,
 } from './artwork-enrichment.ts'
 import type { ArtworkRecord, FetcherTelemetry, LocalCatalogHint, PriorityReason } from './artwork-enrichment.ts'
 import { output } from './files.ts'
 
-const cacheDir = join(output, 'artwork')
-const manifest = join(cacheDir, 'artwork.json')
 const estimatedThumbKiB = 24
-
-async function atomicWrite(path: string, data: string | Buffer) {
-  const temporary = join(dirname(path), '.' + randomUUID())
-  try {
-    await writeFile(temporary, data, { flag: 'wx', mode: 0o600 })
-    await rename(temporary, path)
-  } finally {
-    await unlink(temporary).catch(() => undefined)
-  }
-}
-
-async function loadCache(): Promise<Record<string, ArtworkRecord>> {
-  try {
-    if (!(await lstat(manifest)).isFile() || await realpath(cacheDir) !== cacheDir) throw Error('Unsafe cache path')
-    const data = JSON.parse(await readFile(manifest, 'utf8'))
-    if (data.version !== 1 || !data.albums || typeof data.albums !== 'object' || Array.isArray(data.albums)) {
-      throw Error('Invalid cache manifest')
-    }
-    return Object.assign(Object.create(null), data.albums)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    return Object.create(null)
-  }
-}
 
 type LoadedHints = {
   snapshotId?: string
@@ -70,11 +45,6 @@ async function loadHints(path: string, expectedHistorySha256?: string): Promise<
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return { albums: Object.create(null) }
   }
-}
-
-async function hasValidCoverFile(record?: ArtworkRecord) {
-  if (!record || record.artworkStatus !== 'available' || !record.file || !isArtworkPath(record.file)) return false
-  return lstat(join(cacheDir, record.file)).then(info => info.isFile() && info.size > 0 && info.size <= 2_000_000, () => false)
 }
 
 async function ready(record?: ArtworkRecord, activeSnapshotId?: string, hint?: LocalCatalogHint) {
@@ -148,12 +118,7 @@ async function main() {
   const totalQualifyingPlays = scopedEvents.reduce((sum, event) => sum + (event.qualifies ? 1 : 0), 0)
   const totalNamedPlays = albums.reduce((sum, album) => sum + (hasAlbumIdentity(album.identity) ? album.count : 0), 0)
 
-  const lock = join(cacheDir, '.enrichment.lock')
-  if (values.online) {
-    await mkdir(cacheDir, { mode: 0o700, recursive: true })
-    if (await realpath(cacheDir) !== cacheDir) throw Error('Unsafe cache path')
-    await writeFile(lock, '', { flag: 'wx', mode: 0o600 })
-  }
+  const unlock = values.online ? await lockCache() : undefined
   try {
     const cache = await loadCache()
     const hints = values['catalog-hints'] && !values['no-catalog-hints']
@@ -317,7 +282,7 @@ async function main() {
         }
       }
       // 2) Record 0-request local-CAA-confirmed misses when running --hints-only.
-      const noopRequest = artworkFetcher('Listenome/0.1.0 (https://github.com/cdeboever3/listenome)')
+      const noopRequest = artworkFetcher(userAgent)
       for (const { album, hint } of localMissQueue) {
         const previous = cachedRecord(album.identity, cache[album.id])
         const rec = await enrichAlbum(album.identity, noopRequest, async () => {
@@ -329,19 +294,14 @@ async function main() {
         }
       }
       if (rgCacheHitsApplied > 0 || localCaaConfirmedMissing > 0) {
-        await atomicWrite(manifest, JSON.stringify({ version: 1, albums: cache }) + '\n')
+        await saveCache(cache)
       }
 
       // 3) Select using local priority score, but randomize order to avoid revealing listening rank.
-      for (let index = candidates.length - 1; index > 0; index--) {
-        const other = randomInt(index + 1)
-        const entry = candidates[index]
-        candidates[index] = candidates[other]
-        candidates[other] = entry
-      }
+      shuffle(candidates)
 
       const request = artworkFetcher(
-        'Listenome/0.1.0 (https://github.com/cdeboever3/listenome)',
+        userAgent,
         fetch,
         undefined,
         telemetry,
@@ -352,11 +312,7 @@ async function main() {
         const hint = matchingCatalogHint(identity, hints.albums[id])
         let writtenBytes = 0
         const record = await enrichAlbum(identity, request, async (file, bytes) => {
-          const path = join(cacheDir, file)
-          const directory = dirname(path)
-          await mkdir(directory, { recursive: true, mode: 0o700 })
-          if (await realpath(directory) !== directory) throw Error('Unsafe images directory')
-          await atomicWrite(path, bytes)
+          await storeCover(file, bytes)
           writtenBytes = bytes.length
         }, values.refresh && !refreshArtwork ? undefined : previous, hint).catch(error => {
           if (error instanceof ProviderCooldown) return undefined
@@ -375,7 +331,7 @@ async function main() {
               releaseGroupMbid: record.releaseGroupMbid ?? previous.releaseGroupMbid,
               releaseStatus: record.releaseStatus ?? previous.releaseStatus,
             }
-            await atomicWrite(manifest, JSON.stringify({ version: 1, albums: cache }) + '\n')
+            await saveCache(cache)
             continue
           }
         } else if (record.artworkStatus === 'available') {
@@ -396,7 +352,7 @@ async function main() {
           else apiMissingOrIneligible++
         }
         cache[id] = record
-        await atomicWrite(manifest, JSON.stringify({ version: 1, albums: cache }) + '\n')
+        await saveCache(cache)
       }
     }
 
@@ -464,7 +420,7 @@ async function main() {
     }, null, 2))
     if (errors || deferred) process.exitCode = 1
   } finally {
-    if (values.online) await unlink(lock)
+    await unlock?.()
   }
 }
 

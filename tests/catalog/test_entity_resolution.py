@@ -9,9 +9,12 @@ from pathlib import Path
 import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 from catalog.artwork_hints import export_artwork_hints
+from catalog.covers import release_group_covers
 from catalog.duckdb_catalog import build_duckdb_catalog
+from catalog.duckdb_runtime import open_private_duckdb
 from catalog.evaluate import evaluate_enrichment
 from catalog.generations import load_verified_generation
 from catalog.resolve import resolve_listening_history
@@ -493,3 +496,15 @@ def test_full_entity_resolution_evaluation_and_artwork_hints(tmp_path: Path) -> 
     assert ir_hint["caa"]["representativeOfficialReleaseMbid"] == "e9b0f69e-ee3d-36ed-8c12-f8ee65f87e45"
     amd_hint = hints_data["albums"]["alb1-amd"]
     assert amd_hint["caa"]["hasOfficialFront"] is False
+
+    # Suggested albums get the same evidence straight from a public release group.
+    in_rainbows, unknown = ir_hint["releaseGroupMbid"], "00000000-0000-0000-0000-000000000000"
+    db_path = store.root / "duckdb" / sid / "catalog.duckdb"
+    with open_private_duckdb(db_path, private_dir, store.root) as (con, _):
+        covers = release_group_covers(con, sid, [in_rainbows, amd_hint["releaseGroupMbid"], unknown])
+        assert release_group_covers(con, sid, [unknown]) == {}
+        with pytest.raises(ValueError):
+            release_group_covers(con, sid, ["not-an-mbid"])
+    assert set(covers) == {in_rainbows, amd_hint["releaseGroupMbid"]}
+    assert covers[in_rainbows]["officialFrontReleaseMbids"] == ir_hint["caa"]["officialFrontReleaseMbids"]
+    assert covers[amd_hint["releaseGroupMbid"]]["hasOfficialFront"] is False

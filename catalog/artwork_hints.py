@@ -49,6 +49,62 @@ def _is_suitable_comment(comment: str | None) -> bool:
     return _UNSUITABLE_COMMENT_RE.search(comment) is None
 
 
+def official_fronts(con, group_ids_sql: str, params: list | None = None, *, has_rel_dates: bool = True) -> dict[int, list[dict[str, Any]]]:
+    """Suitable official front covers in the local dump, by release group ID, best candidate first."""
+    date_join = "LEFT JOIN ref.release_first_dates_cc0 d ON d.release_id = c.release_id" if has_rel_dates else ""
+    date_cols = (
+        "COALESCE(d.first_year, 9999) AS fy, COALESCE(d.first_month, 99) AS fm, COALESCE(d.first_day, 99) AS fd"
+        if has_rel_dates
+        else "9999 AS fy, 99 AS fm, 99 AS fd"
+    )
+    rows = con.execute(
+        f"""
+        SELECT c.release_group_id, c.release_mbid, c.is_rg_representative, c.comment, c.thumb_250_filesize, {date_cols}
+        FROM ref.caa_front_covers c
+        {date_join}
+        WHERE c.release_group_id IN ({group_ids_sql})
+          AND c.has_front = TRUE
+          AND c.has_non_front = FALSE
+          AND c.no_edits_pending = TRUE
+          AND c.release_status = 'Official'
+        ORDER BY
+            c.release_group_id,
+            CASE WHEN c.is_rg_representative THEN 0 ELSE 1 END,
+            fy, fm, fd, c.release_mbid;
+        """,
+        params or [],
+    ).fetchall()
+    fronts: dict[int, list[dict[str, Any]]] = {}
+    for group, release, representative, comment, thumb, first_year, _month, _day in rows:
+        if _is_suitable_comment(comment):
+            fronts.setdefault(int(group), []).append(
+                {
+                    "releaseMbid": release,
+                    "isRepresentative": bool(representative),
+                    "firstYear": None if first_year == 9999 else int(first_year),
+                    "hasThumb250": thumb is None or int(thumb) > 0,
+                }
+            )
+    return fronts
+
+
+def caa_hint(snapshot_id: str, candidates: list[dict[str, Any]], exact_release: str | None = None) -> dict[str, Any]:
+    """Describe the local evidence for one release group. Approval still needs a live check."""
+    representative = next((c["releaseMbid"] for c in candidates if c["isRepresentative"]), None)
+    releases = list(dict.fromkeys(c["releaseMbid"] for c in candidates))
+    return {
+        "snapshotId": snapshot_id,
+        "checkedAgainstLocalDump": True,
+        "approvalVerifiedLocally": False,
+        "metadataLicenseSpdx": LICENSE_TIERS["supplementary_cc_by_nc_sa"]["spdx"],
+        "metadataLicenseUrl": LICENSE_TIERS["supplementary_cc_by_nc_sa"]["url"],
+        "hasOfficialFront": bool(releases),
+        "exactReleaseHasOfficialFront": exact_release in releases,
+        **({"representativeOfficialReleaseMbid": representative} if representative else {}),
+        "officialFrontReleaseMbids": releases[:5],
+    }
+
+
 def export_artwork_hints(
     store: LocalCatalogStore,
     snapshot_id: str,
@@ -173,60 +229,15 @@ def export_artwork_hints(
 
         rg_caa: dict[int, list[dict[str, Any]]] = {}
         if has_caa and verified_albums:
-            date_join = (
-                "LEFT JOIN ref.release_first_dates_cc0 d ON d.release_id = c.release_id"
-                if has_rel_dates
-                else ""
-            )
-            date_cols = (
-                "COALESCE(d.first_year, 9999) AS fy, COALESCE(d.first_month, 99) AS fm, COALESCE(d.first_day, 99) AS fd"
-                if has_rel_dates
-                else "9999 AS fy, 99 AS fm, 99 AS fd"
-            )
-            caa_rows = con.execute(
-                f"""
-                WITH target_rgs AS (
-                    SELECT DISTINCT resolved_release_group_id AS rg_id
-                    FROM ah.resolved_albums
-                    WHERE status = 'verified' AND NOT is_placeholder AND resolved_release_group_id IS NOT NULL
-                )
-                SELECT
-                    c.release_group_id,
-                    c.release_mbid,
-                    c.release_status,
-                    c.is_rg_representative,
-                    c.has_front,
-                    c.has_non_front,
-                    c.comment,
-                    c.thumb_250_filesize,
-                    c.no_edits_pending,
-                    {date_cols}
-                FROM ref.caa_front_covers c
-                {date_join}
-                WHERE c.release_group_id IN (SELECT rg_id FROM target_rgs)
-                  AND c.has_front = TRUE
-                  AND c.has_non_front = FALSE
-                  AND c.no_edits_pending = TRUE
-                ORDER BY
-                    c.release_group_id,
-                    CASE WHEN c.is_rg_representative THEN 0 ELSE 1 END,
-                    fy, fm, fd, c.release_mbid;
+            rg_caa = official_fronts(
+                con,
                 """
-            ).fetchall()
-            for r in caa_rows:
-                rg_id, rel_mbid, rel_status, is_rep, _hf, _hnf, comment, thumb_sz, _nep, fy, fm, fd = r
-                if not _is_suitable_comment(comment):
-                    continue
-                if rel_status != "Official":
-                    continue
-                rg_caa.setdefault(int(rg_id), []).append(
-                    {
-                        "releaseMbid": rel_mbid,
-                        "isRepresentative": bool(is_rep),
-                        "firstYear": None if fy == 9999 else int(fy),
-                        "hasThumb250": thumb_sz is None or int(thumb_sz) > 0,
-                    }
-                )
+                SELECT DISTINCT resolved_release_group_id
+                FROM ah.resolved_albums
+                WHERE status = 'verified' AND NOT is_placeholder AND resolved_release_group_id IS NOT NULL
+                """,
+                has_rel_dates=has_rel_dates,
+            )
 
     albums_map: dict[str, Any] = {}
     with_caa_front = 0
@@ -250,22 +261,8 @@ def export_artwork_hints(
         ) = row
 
         caa_candidates = rg_caa.get(int(res_rg_id), []) if has_caa else []
-        rep_rel = next((c["releaseMbid"] for c in caa_candidates if c["isRepresentative"]), None)
-        exact_rel_has_front = bool(
-            res_rel_mbid and any(c["releaseMbid"] == res_rel_mbid for c in caa_candidates)
-        )
-
-        official_rel_mbids: list[str] = []
-        seen: set[str] = set()
-        for c in caa_candidates:
-            rm = c["releaseMbid"]
-            if rm not in seen:
-                seen.add(rm)
-                official_rel_mbids.append(rm)
-                if len(official_rel_mbids) >= 5:
-                    break
-
-        has_local_front = len(official_rel_mbids) > 0 or exact_rel_has_front
+        caa = caa_hint(snapshot_id, caa_candidates, res_rel_mbid)
+        has_local_front = caa["hasOfficialFront"]
         if has_caa:
             if has_local_front:
                 with_caa_front += 1
@@ -291,17 +288,7 @@ def export_artwork_hints(
             "releaseStatus": rel_status,
         }
         if has_caa:
-            entry["caa"] = {
-                "snapshotId": snapshot_id,
-                "checkedAgainstLocalDump": True,
-                "approvalVerifiedLocally": False,
-                "metadataLicenseSpdx": LICENSE_TIERS["supplementary_cc_by_nc_sa"]["spdx"],
-                "metadataLicenseUrl": LICENSE_TIERS["supplementary_cc_by_nc_sa"]["url"],
-                "hasOfficialFront": has_local_front,
-                "exactReleaseHasOfficialFront": exact_rel_has_front,
-                **({"representativeOfficialReleaseMbid": rep_rel} if rep_rel else {}),
-                "officialFrontReleaseMbids": official_rel_mbids,
-            }
+            entry["caa"] = caa
         albums_map[local_album_id] = entry
 
     payload = {

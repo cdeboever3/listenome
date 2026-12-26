@@ -25,32 +25,44 @@ export function localArtwork(records: ReadonlyMap<string, Artwork>): ArtworkProv
   }
 }
 
+const groupPrefix = 'release-group:'
+export const groupArtworkId = (releaseGroupMbid: string) => groupPrefix + releaseGroupMbid
+
+function cachedCover(entry: Record<string, unknown> | null): Artwork | undefined {
+  if (entry?.matchStatus !== 'matched' || entry.artworkStatus !== 'available' || entry.approvedFront !== true ||
+    (entry.confidence !== 'canonical-id' && entry.confidence !== 'exact-title-and-credit') ||
+    typeof entry.file !== 'string' || !entry.file.startsWith('images/')) return
+  const filename = entry.file.slice('images/'.length)
+  const image = artworkImageName.exec(filename)
+  const source = entry.artworkReleaseMbid ?? entry.releaseMbid
+  if (!image || image[0] !== filename || source !== image[1]) return
+  const attributionUrl = 'https://musicbrainz.org/release/' + image[1] + '/cover-art'
+  if (entry.attributionUrl !== attributionUrl) return
+  return {
+    image: localArtworkRoute + '/' + filename,
+    source: 'Cover Art Archive',
+    releaseId: image[1],
+    confidence: entry.confidence === 'canonical-id' ? 'verified-id' : 'exact-title-and-credit',
+    rights: 'Rights remain with the copyright holder',
+    attributionUrl,
+  }
+}
+
 export function cachedArtwork(manifest: unknown, albums: readonly { id: string }[]): ArtworkProvider {
   if (!manifest || typeof manifest !== 'object' || !('version' in manifest) || manifest.version !== 1 ||
     !('albums' in manifest) || !manifest.albums || typeof manifest.albums !== 'object' ||
     Array.isArray(manifest.albums)) return offline
   const index = manifest.albums as Record<string, unknown>
   const cache = new Map<string, Artwork>()
+  const own = (id: string) => Object.hasOwn(index, id) ? index[id] as Record<string, unknown> | null : null
   for (const { id } of albums) {
-    if (!Object.hasOwn(index, id)) continue
-    const entry = index[id] as Record<string, unknown> | null
-    if (entry?.matchStatus !== 'matched' || entry.artworkStatus !== 'available' || entry.approvedFront !== true ||
-      (entry.confidence !== 'canonical-id' && entry.confidence !== 'exact-title-and-credit') ||
-      typeof entry.file !== 'string' || !entry.file.startsWith('images/')) continue
-    const filename = entry.file.slice('images/'.length)
-    const image = artworkImageName.exec(filename)
-    const source = entry.artworkReleaseMbid ?? entry.releaseMbid
-    if (!image || image[0] !== filename || source !== image[1]) continue
-    const attributionUrl = 'https://musicbrainz.org/release/' + image[1] + '/cover-art'
-    if (entry.attributionUrl !== attributionUrl) continue
-    cache.set(id, {
-      image: localArtworkRoute + '/' + filename,
-      source: 'Cover Art Archive',
-      releaseId: image[1],
-      confidence: entry.confidence === 'canonical-id' ? 'verified-id' : 'exact-title-and-credit',
-      rights: 'Rights remain with the copyright holder',
-      attributionUrl,
-    })
+    const art = cachedCover(own(id))
+    if (art) cache.set(id, art)
+  }
+  // Covers for suggested albums that nobody here has played. The key must agree with the record.
+  for (const id of Object.keys(index)) if (id.startsWith(groupPrefix)) {
+    const entry = own(id), art = cachedCover(entry)
+    if (art && id === groupArtworkId(String(entry!.releaseGroupMbid))) cache.set(id, art)
   }
   return { lookup: (id) => cache.get(id) }
 }

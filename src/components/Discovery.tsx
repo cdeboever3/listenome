@@ -53,7 +53,7 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
   const albumCover = useCovers(data, overlay)
   function coverOf(item: Candidate, album?: AlbumStart) {
     const own = [...item.artist.sleeves.values()].filter(x => art.lookup(x.id)).sort((x, y) => y.plays - x.plays || compareIds(x.id, y.id))[0]
-    return album && albumCover(album.fact.group) || own || item.albums.map(x => albumCover(x.fact.group)).find(Boolean) || albumCover(item.key)
+    return album && albumCover(album.fact.group, album.fact.title) || own || item.albums.map(x => albumCover(x.fact.group, x.fact.title)).find(Boolean) || albumCover(item.key)
   }
   const names = useMemo(() => {
     const index = new Map<string, string>()
