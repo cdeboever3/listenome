@@ -2,7 +2,7 @@
 
 Compare can show a collection written in advance by a curator model. The curator chooses from candidates that our own ranking found, explains each pick and may choose nothing. The web app never calls a model. It reads one checked local file, and falls back to the automatic picks when that file is missing, damaged or out of date.
 
-**Status.** The pipeline and a fictional demo collection work. No real packet has been sent. Submission needs the product owner's approval of the exact request file, the service and the cost.
+**Status.** The pipeline and a fictional demo collection work. A two-direction pilot was sent on 2026-12-26 with the product owner's approval and awaits their ratings. Any further submission needs the product owner's approval of the exact request file, the service and the cost.
 
 ## From candidates to a collection
 
@@ -88,7 +88,7 @@ A schema guarantees shape, not truth. Local checks hold back a pick when it
 - asserts influence, mentorship, touring, sales or awards, none of which the packet documents
 - uses stock phrases, links or markup, or runs too long.
 
-The checks cannot judge a description of sound. They also miss a false claim made only from known names, and cannot tell whether a background claim is true. That is why claims are labelled, `review.md` lists all background claims, and the app says that some history is unchecked. The name check is strict and can hold back a harmless word such as a nationality.
+The checks cannot judge a description of sound. They also miss a false claim made only from known names, and cannot tell whether a background claim is true. That is why claims are labelled, `review.md` lists all background claims, and the app says that some history is unchecked. The name check is strict and can hold back a harmless word. The pilot first lost 12 of 16 picks to faults in these checks: valid references to starting points, contractions, nationalities and a phrase the instructions had never forbidden. Those are fixed, and 15 pass.
 
 ## Comparing the curator with the automatic picks
 
@@ -128,7 +128,7 @@ A later run reuses a direction when its packet, rules, service and model are unc
 
 The first backend uses the [OpenAI Batch API](https://developers.openai.com/api/docs/guides/batch), at half the standard price with a 24-hour window. A full run was planned with `gpt-6.2-sol`. The pilot proposes `gpt-6.3-astra` at high reasoning effort, because musical knowledge and taste are what it tests. [Prices](https://developers.openai.com/api/docs/pricing) were read again on 2026-12-26.
 
-The pilot has 2 requests and about 55,000 input tokens. With 15,000 output tokens per direction it would cost $0.82, and $1.50 at the limit of 32,000. On `gpt-6.2-sol` those figures are $0.20 and $0.37. The table below is an earlier estimate for all 30 directions with a lower limit. `prepare` prints current figures.
+The pilot has 2 requests and about 55,000 input tokens. With 15,000 output tokens per direction it would cost $0.82, and $1.50 at the limit of 32,000. On `gpt-6.2-sol` those figures are $0.20 and $0.37. The pilot actually used 44,119 input and 10,290 output tokens, about $0.38. The table below is an earlier estimate for all 30 directions with a lower limit. `prepare` prints current figures.
 
 | Model | Expected | At the output limit |
 | --- | --- | --- |

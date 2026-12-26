@@ -10,7 +10,7 @@
   "engine_version": "hybrid-5",
   "packet_version": 5,
   "prompt_version": "curator-4",
-  "output_version": 3,
+  "output_version": 4,
   "backend": "fixture",
   "model": "handwritten"
  },
@@ -168,5 +168,5 @@
    ]
   }
  ],
- "release_id": "ad533e6bae303fe4"
+ "release_id": "e2ee0aa711e645ec"
 }

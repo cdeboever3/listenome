@@ -124,6 +124,17 @@ test('background knowledge must be claimed, and may not invent a link', () => {
   assert.match(checked.notes.map(n => n.note).join(), /to verify: Hollow Pier recorded in Porto/)
   assert.match(problems(claim('Hollow Pier once shared a rehearsal room with Velvet Coast')).join(), /undocumented link with Velvet Coast/)
 })
+test('ordinary writing is not mistaken for invented names or references', () => {
+  const text = answer.picks[0].description, pier = first.packet.candidates.find(c => c.artist === 'Hollow Pier')!
+  assert.deepEqual(problems({ evidence_ids: ['c02-e1', 'c02-s1', 'c02'] }), [])
+  assert.match(problems({ evidence_ids: ['c02-e1', 'c01-s1'] }).join(), /unknown evidence/)
+  assert.deepEqual(problems({ description: 'It’s a record I’d hand you, with a Night Ferry-sized swell. Try “Undertow Waltz.” If you like it, hear how the two MCs trade lines.' }), [])
+  const packet = structuredClone(first.packet)
+  packet.candidates.find(c => c.id === pier.id)!.origin = 'Canada'
+  const check = (extra: string) => checkCuration(packet, edit({ description: text + extra })).dropped[0]?.problems ?? []
+  assert.deepEqual(check(' It is a very Canadian record.'), [])
+  assert.match(check(' It is a very Belgian record.').join(), /unsupported name Belgian/)
+})
 test('a pilot covers the named directions and is never published', t => {
   const { root, backend, bindings } = setup(t)
   const only = directionIds(history, ['mira:rowan'])
