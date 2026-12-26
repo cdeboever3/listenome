@@ -80,7 +80,7 @@ const find = (overlay: Overlay, key: string, reverse = false) => {
 const near = (edges: [string,string,number,number|null,number|null][], audience: [string,number][] = []) =>
   decodeSimilarity({ version: 'test', algorithm: 'test', edges, audience })
 test('one shared tag never joins two artists, however famous both are', () => {
-  // Twin Circuit and Miro Lane share only "electronic". That is the old Sofi Tukker and Nine Inch Nails mistake.
+  // Twin Circuit and Miro Lane share only "electronic". One broad tag must never be enough.
   const bare: Overlay = { ...demo, similarity: undefined, context: { ...demo.context!, links: new Map() } }
   const pick = find(bare,'twin-circuit')
   assert.ok(!pick?.evidence.some(e => e.kind === 'style' && e.anchor.key === 'miro-lane'))
