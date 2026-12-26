@@ -83,7 +83,7 @@ Suggested albums are often absent from every history, so their covers are stored
 2. `node scripts/fetch-queue-artwork.ts` shows what a download would do, offline.
 3. Adding `--online` downloads the covers. This needs approval, because the list derives from listening. Requests go only to the Cover Art Archive in random order, and contain public release IDs. The local catalog picks each release. `--reserve` adds albums that only a curator might choose, and needs its own approval.
 
-The owner approved the shelf covers on 2026-12-26. Of 117 albums, 102 got a cover. Two have no official front cover in the local catalog, and 13 had none that passed the live checks. The run made 764 requests with 2 retries and no errors. The 327 reserve albums have not been requested. An album without a cover shows a colored fallback.
+The owner approved the shelf covers on 2026-12-26. Of 117 albums, 102 got a cover. Two have no official front cover in the local catalog, and 13 had none that passed the live checks. The run made 764 requests with 2 retries and no errors. After the new history import, a second approved run tried 16 more albums and fetched 5. Reserve albums have not been requested. An album without a cover shows a colored fallback.
 
 ## Cache and provenance
 
