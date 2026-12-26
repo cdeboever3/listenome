@@ -30,7 +30,7 @@ Weak candidates stay in, so that the curator has something to reject.
 | Up to six reasons per candidate, with short IDs and a strong, moderate or weak level | Plays, shares, ranks and raw scores |
 | Familiar artists marked core, regular or occasional | Dates, times and individual listens |
 | MusicBrainz tags, origin and, for groups only, the year they formed | Catalog identifiers |
-| Up to four starting points, each with what we know about it | Listening levels for anyone outside the pair |
+| Up to four starting points, each with what we know about it and the full credit when it differs from the artist | Listening levels for anyone outside the pair |
 
 Every reason names its basis.
 
@@ -40,6 +40,15 @@ Every reason names its basis.
 | `co-listening` | The public plays both artists in the same sessions, with a rough closeness such as “among the other's ten closest” |
 | `tags` | Contributors gave both artists the same specific tags |
 | `listening` | The recipient knows some songs and the friend knows more |
+
+A `reference` reason about shared songs or credits also carries a `detail`, so that the curator can recognize a thin link.
+
+| Detail | Meaning |
+| --- | --- |
+| `songs` | One, a few, several or many songs. Versions of one song count once. |
+| `main_artist` | Whose song it is, when that is neither of the two artists |
+| `full_credit` | The whole credit on the example song |
+| `example_albums` | The records behind the example |
 
 Every starting point says what the friend's history shows.
 
@@ -61,7 +70,7 @@ The [contract](../src/editorial/contract.ts) uses a strict JSON schema. Each pic
 A schema guarantees shape, not truth. Local checks hold back a pick when it
 
 - cites a candidate, reason, artist or starting point outside its packet
-- calls something a musical connection without a documented relationship, or rests only on weak evidence
+- calls something a musical connection without a documented relationship, or rests only on weak evidence or on two guests who appear on someone else's song
 - includes a name, number or decade that the packet lacks
 - says the friend plays an album when the packet shows only its songs, or nothing
 - says the listener plays an artist missing from their history, or has never heard one

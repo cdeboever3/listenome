@@ -13,7 +13,7 @@ import { reconcile } from '../src/analytics/reconcile.ts'
 import { demoOverlay } from '../src/data/harmonization.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
 import { checkCuration, matchesSource, outputSchema } from '../src/editorial/contract.ts'
-import type { Curation, Pick } from '../src/editorial/contract.ts'
+import type { Curation, Packet, Pick } from '../src/editorial/contract.ts'
 
 const answers = JSON.parse(readFileSync('tests/fixtures/demo-curation.json','utf8')) as Record<string, Curation>
 const history = reconcile(generateLibrary()).history
@@ -96,6 +96,22 @@ test('album listening and decades need support from the packet', () => {
   assert.match(check('A record with the lights low. It could pass for the 1970s.').join(), /unsupported number 1970/)
   // A digit inside a documented year is not support for that digit.
   assert.match(check('A record with the lights low. It has 7 sleepy songs.').join(), /unsupported number 7/)
+})
+test('a packet says how much a connection rests on and whose song it is', () => {
+  const packet: Packet = structuredClone(first.packet), pier = packet.candidates.find(c => c.artist === 'Hollow Pier')!
+  const reference = pier.evidence.find(e => e.basis === 'reference')!
+  const none = { songs: null, main_artist: null, full_credit: null, example_albums: [] }
+  assert.ok(JSON.stringify(reference.detail) === JSON.stringify(none))
+  assert.ok(packet.candidates.every(c => c.starts.every(s => s.credited_to === null)))
+  const check = () => checkCuration(packet, answer).dropped.find(x => x.pick.candidate_id === pier.id)?.problems ?? []
+  assert.deepEqual(check(), [])
+  reference.detail!.main_artist = 'Somebody Else'
+  assert.match(check().join(), /two guests/)
+  reference.detail!.main_artist = 'Hollow Pier'
+  assert.deepEqual(check(), [])
+  reference.detail!.example_albums = ['Paper Tides']
+  const said = checkCuration(packet, edit({ description: 'Tessa Maro has been a member of both bands. Your friend plays Paper Tides.' })).dropped[0].problems
+  assert.match(said.join(), /friend plays an album/)
 })
 test('strict output lists every property as required', () => {
   function visit(node: unknown) {

@@ -5,7 +5,7 @@ import { compareIds } from './events.ts'
 import type { Interest, Side } from './compare.ts'
 
 /** Bump whenever a rule below can change a candidate, its evidence or its order. */
-export const engineVersion = 'hybrid-4'
+export const engineVersion = 'hybrid-5'
 
 /** Each category answers a different question. See docs/compare.md. */
 export type Category = 'connection' | 'similar' | 'deeper' | 'outside' | 'essential'
@@ -44,7 +44,8 @@ const days = (item: Interest) => (Date.parse(item.last) - Date.parse(item.first)
 
 const weights: Record<LinkKind, number> = {
   member: 1, alias: 1, renamed: 1, subgroup: .9, 'shared-member': .9, project: .8, support: .6, founder: .6,
-  together: .55, produced: .75, wrote: .5, played: .45, covered: .3, remixed: .3,
+  // Two guests on somebody else's song may never have met.
+  together: .55, featured: .45, guests: .2, produced: .75, wrote: .5, played: .45, covered: .3, remixed: .3,
   'shared-produced': .5, 'shared-wrote': .35, 'shared-played': .3,
 }
 /** One producer behind everything connects nothing in particular, so discount people by how widely they reach. */
@@ -60,7 +61,7 @@ export function linkStrength(link: Link) {
 export const slightLink = .4
 
 const alternate = /\b(live|remix(es|ed)?|demo|dub|instrumental|karaoke|sessions?|edit|mix|acoustic|commentary|interview|skit|intro|outro|interlude|reprise|medley|version|take \d+|alternate|outtake|soundtrack)\b/i
-const seasonal = /\b(christmas|xmas|x-mas|santa|jingle bells?|mele kalikimaka|no[eë]l|navidad|sleigh|reindeer|rudolph|frosty the|silent night|o holy night|holy night|winter wonderland|let it snow|auld lang syne|little drummer|hanukk?ah|deck the hall|mistletoe|yule(tide)?|away in a manger|chestnuts roasting|season[’']?s greetings|happy holidays?|(home|songs?|music) for the holidays)\b/i
+const seasonal = /\b(christmas|xmas|x-mas|santa|jingle bells?|mele kalikimaka|no[eë]l|navidad|sleigh|reindeer|rudolph|frosty the|silent night|o holy night|holy night|winter wonderland|let it snow|auld lang syne|little drummer|hanukk?ah|deck the hall|mistletoe|yule(tide)?|what child is this|holly and the ivy|herald angels|midnight clear|first no[eë]l|o come all ye|joy to the world|good king wenceslas|god rest ye|we three kings|carol of the bells|away in a manger|chestnuts roasting|season[’']?s greetings|happy holidays?|(home|songs?|music) for the holidays)\b/i
 export const isSeasonal = (title: string) => seasonal.test(title)
 const plainEdition = /\s+-\s+[^-]*\b(remaster(ed)?|single version|album version|mono|stereo)\b[^-]*$/i
 
@@ -115,7 +116,8 @@ function albumsToTry(a: Side, b: Side, artist: Interest, songs: Interest[], over
   const fame = (x: AlbumStart) => Math.log1p(2 * x.fact.votes + x.fact.editions)
   const most = Math.max(1, ...list.map(x => x.plays)), known = Math.max(1, ...list.map(fame))
   const lead = evidence.find(e => 'anchor' in e)
-  const credit = lead?.kind === 'link' ? lead.link.examples[lead.link.to === artist.key ? 1 : 0] : null
+  // Songs with a joint credit keep their one example first.
+  const credit = lead?.kind === 'link' ? lead.link.examples[lead.link.to === artist.key ? 1 : 0] ?? (lead.link.via ? null : lead.link.examples[0]) : null
   const linked = new Set(credit ? songs.filter(s => fold(s.name.replace(plainEdition, '')) === fold(credit))
     .flatMap(s => context.songAlbums.get(s.key) ?? []).map(x => x.group) : [])
   const nearby = lead && 'anchor' in lead ? lead.anchor.labels : []

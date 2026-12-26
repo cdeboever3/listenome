@@ -301,18 +301,20 @@ Read-only DuckDB counts on the validated snapshot (`mb-20261216-002810__canon-20
 
 ## 8. Musical context for Compare
 
-`python -m catalog musical-context` reads the local MusicBrainz tables and writes one private file under `../listenome-private/musical-context/`. It takes about 20 seconds and makes no network request. The current file is 7.0 MB.
+`python -m catalog musical-context` reads the local MusicBrainz tables and writes one private file under `../listenome-private/musical-context/`. It takes about 20 seconds and makes no network request. The current file is 8.2 MB.
 
 | Part | Count | Notes |
 | --- | --- | --- |
-| Relationships between artists in the libraries | 39,662 | Cover versions are separate from songwriting. Members who joined more than six years after a band began are marked. |
-| Songs with studio albums or EPs | 47,798 | |
-| Artists with a list of their own records | 4,918 | Up to eight each, for artists someone has played at least five times |
-| Albums | 38,464 | Year, edition count, public rating votes, genres, holiday flag |
-| Songs flagged as holiday music, covers or talking | 1,939 | They rarely introduce an artist well |
-| Artists and tags | 13,387 and 1,724 | Origin, years and how common each tag is |
+| Relationships between artists in the libraries | 41,792 | Cover versions are separate from songwriting. Members who joined more than six years after a band began, or stayed a year or less, are marked. |
+| Songs with studio albums or EPs | 52,106 | |
+| Artists with a list of their own records | 5,154 | Up to eight each, for artists someone has played at least five times |
+| Albums | 40,376 | Year, edition count, public rating votes, genres, holiday flag |
+| Songs flagged as holiday music, covers or talking | 2,048 | They rarely introduce an artist well |
+| Artists and tags | 14,110 and 1,724 | Origin, years and how common each tag is |
 
 A joint credit does not count as a collaboration when one artist died before the other began. That removed credits such as a composer beside a modern performer. Holiday duets, mashups, live takes and interviews are also excluded.
+
+The words between the names decide what a shared credit means. Artists named before “feat.” made the song together. Those after it are guests, linked to the main artist, and only loosely to each other. Versions and remixes of a song count once. Executive, associate and assistant producers are left out. Each shared credit keeps its full wording, main artist and example albums.
 
 The file is bound to the history digest, resolution generation, snapshot and catalog fingerprint. Compare ignores it when any of them changes. Rebuild after each new resolution generation. Relationships and album facts are CC0. Tags remain CC BY-NC-SA 3.0.
 

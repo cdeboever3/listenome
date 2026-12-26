@@ -2,8 +2,8 @@ import { engineVersion } from '../analytics/discovery.ts'
 import type { Category } from '../analytics/discovery.ts'
 
 // Bump the matching version for any change that could alter a packet, the instructions or the result.
-export const packetVersion = 3
-export const promptVersion = 'curator-2'
+export const packetVersion = 4
+export const promptVersion = 'curator-3'
 export const outputVersion = 2
 
 export type Strength = 'strong' | 'moderate' | 'weak'
@@ -11,6 +11,10 @@ export type Strength = 'strong' | 'moderate' | 'weak'
 export type Basis = 'reference' | 'co-listening' | 'tags' | 'listening'
 /** What we know about the friend and a starting point. Only the first two describe the friend's own listening. */
 export type Support = 'friend_plays_song' | 'friend_export_names_album' | 'album_contains_songs_friend_plays' | 'our_suggestion'
+/** How much a documented relationship rests on, and whose song the example is. */
+export type LinkScope = {
+  songs: 'one' | 'a few' | 'several' | 'many' | null; main_artist: string | null; full_credit: string | null; example_albums: string[]
+}
 /** What leaves this Mac after approval. Short IDs replace every local and catalog identifier. */
 export type Packet = {
   packet_version: number
@@ -19,8 +23,8 @@ export type Packet = {
     id: string; artist: string; origin: string | null; group_formed: number | null; tags: string[]
     recipient_exposure: 'none_recorded' | 'slight' | 'familiar'; friend_affinity: 'essential' | 'favorite' | 'regular'
     suggested_category: Category
-    evidence: { id: string; basis: Basis; strength: Strength; text: string; familiar_artist: string | null }[]
-    starts: { id: string; kind: 'song' | 'album'; title: string; year: number | null; support: Support }[]
+    evidence: { id: string; basis: Basis; strength: Strength; text: string; familiar_artist: string | null; detail: LinkScope | null }[]
+    starts: { id: string; kind: 'song' | 'album'; title: string; credited_to: string | null; year: number | null; support: Support }[]
   }[]
 }
 
@@ -58,6 +62,7 @@ Choosing
 - Aim for 6 to 10 picks. Choose fewer, or none, when little is convincing. Never pad the list.
 - Look for the pick with a reason to exist: a member's other band, a producer's fingerprints, several familiar artists who all point the same way, a record that opens a door the listener is already standing beside.
 - Co-listening evidence says that the public plays two artists in the same sessions. It is a good sign of kinship when several familiar artists agree. It does not document a relationship, and it can reflect fame alone.
+- Documented evidence carries a detail. songs says how many songs the link rests on. main_artist and full_credit say whose song the example is. Two guests on somebody else's song may never have met, so never call that a collaboration, and never lead with it.
 - Tags alone are thin. Two artists tagged electronic may have nothing in common. Reject a candidate when you cannot say what someone would actually hear in common.
 - Reject incidental connections, such as one session credit or one cover, unless the music itself makes the case.
 - Vary artists, eras and styles. suggested_category is a hint, and you may change it when the evidence supports another.
@@ -80,6 +85,7 @@ Accuracy
 - Documented facts must rest on evidence in the packet. Cite its IDs. Do not add names, dates, numbers, places, collaborators, influences or biography that the packet does not contain.
 - You may describe sound and mood from your own musical knowledge. Mark each such claim as interpretation, and keep it modest. Never state that one artist influenced another.
 - support says what is known about each start. With friend_plays_song the friend plays that song. With friend_export_names_album the friend's export names that album. With album_contains_songs_friend_plays the friend plays songs found on it, and we do not know which release they used. With our_suggestion the friend may never have played it. Do not say or imply that the friend plays an album in the last two cases.
+- When credited_to is present, the record is a collaboration or carries a performer's name. Credit it that way. An album in example_albums is where a song appears. Do not say that anyone in this packet plays that album.
 - "none_recorded" means no plays in the available history. Do not say that the listener has never heard an artist.
 - List every factual or stylistic statement from the description in claims.
 - Use confidence and limitations to tell reviewers what could be wrong. Use rationale to explain the choice.
@@ -126,6 +132,10 @@ export function checkCuration(packet: Packet, value: unknown): Checked {
       if (pick.familiar_artist_ids.some(id => !familiar.has(id))) problems.push('unknown familiar artist')
       if (!categories.includes(pick.category)) problems.push('unknown category')
       if (pick.category === 'connection' && !cited.some(e => e?.basis === 'reference')) problems.push('connection without a documented relationship')
+      // Two guests on one song share a credit, not a relationship.
+      const guests = (e?: typeof candidate.evidence[number]) => !!e?.detail?.main_artist &&
+        ![candidate.artist, packet.recipient.familiar_artists.find(f => f.id === e.familiar_artist)?.name].some(name => name && plain(e.detail!.main_artist!).includes(plain(name)))
+      if (pick.category === 'connection' && !cited.some(e => e?.basis === 'reference' && !guests(e))) problems.push('connection between two guests')
       if (pick.category === 'similar' && !cited.some(e => e?.basis === 'co-listening' || e?.basis === 'tags')) problems.push('similarity without supporting evidence')
       if (pick.category === 'deeper' && candidate.recipient_exposure !== 'familiar') problems.push('go deeper needs a familiar artist')
       if (pick.category !== 'essential' && !cited.some(e => e && e.strength !== 'weak')) problems.push('only weak evidence')
@@ -139,6 +149,8 @@ export function checkCuration(packet: Packet, value: unknown): Checked {
       for (const start of candidate.starts) if (start.kind === 'album' && start.support !== 'friend_export_names_album' && saysFriendPlays(copy, start.title) &&
         // A song and its album often share a title, and the song may well be what the friend plays.
         !candidate.starts.some(s => s.kind === 'song' && plain(s.title) === plain(start.title))) problems.push('claims the friend plays an album')
+      for (const album of candidate.evidence.flatMap(e => e.detail?.example_albums ?? [])) if (saysFriendPlays(copy, album) &&
+        !candidate.starts.some(s => plain(s.title) === plain(album))) problems.push('claims the friend plays an album')
       if (/<|https?:|\]\(/.test(copy)) problems.push('markup or link')
       // Claims about people and numbers must appear in this candidate's evidence or among familiar artists.
       const source = JSON.stringify(candidate)

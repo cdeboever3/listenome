@@ -1,10 +1,10 @@
 // Public reference facts limited to artists in the prepared libraries. No listening evidence lives here.
 export type LinkKind =
-  | 'member' | 'alias' | 'subgroup' | 'founder' | 'renamed' | 'project' | 'support' | 'shared-member' | 'together'
+  | 'member' | 'alias' | 'subgroup' | 'founder' | 'renamed' | 'project' | 'support' | 'shared-member' | 'together' | 'featured' | 'guests'
   | 'produced' | 'wrote' | 'covered' | 'played' | 'remixed' | 'shared-produced' | 'shared-wrote' | 'shared-played'
 export type Link = Readonly<{
   kind: LinkKind
-  /** Direction matters. For example, `from` is the member and `to` the band. */
+  /** Direction matters. For example, `from` is the member and `to` the band, or `from` the main artist and `to` the guest. */
   from: string
   to: string
   /** The person in between, who may not appear in any library. */
@@ -16,8 +16,18 @@ export type Link = Readonly<{
   roles: string | null
   begin: number | null
   end: number | null
-  /** False when the connecting member joined long after the band began. */
+  /** False when the connecting member joined long after the band began or stayed a year at most. */
   early: boolean
+  detail: LinkDetail | null
+}>
+/** What a reader needs to judge a link. Everything here is public. */
+export type LinkDetail = Readonly<{
+  /** The whole artist credit of the example song, and the part of it before any guests. */
+  credit?: string; main?: string
+  /** Where each example song first came out. */
+  albums?: readonly [string | null, string | null]
+  /** First and last documented year in the `from` band, then in the `to` band. */
+  years?: readonly [number | null, number | null, number | null, number | null]
 }>
 export type AlbumFact = Readonly<{
   group: string; title: string; credit: string; year: number | null; kind: string
@@ -47,7 +57,7 @@ export type Similarity = Readonly<{
   audience: ReadonlyMap<string, number>
 }>
 
-type LinkRow = [LinkKind, string, string, string | null, number, number, number, string | null, string | null, string | null, number | null, number | null, boolean]
+type LinkRow = [LinkKind, string, string, string | null, number, number, number, string | null, string | null, string | null, number | null, number | null, boolean, LinkDetail | null]
 export type ContextRows = {
   links: LinkRow[]
   songAlbums: [string, string[]][]
@@ -67,8 +77,8 @@ export function decodeContext(rows: ContextRows): Context {
     if (list) list.push(link)
     else links.set(key, [link])
   }
-  for (const [kind, from, to, via, reach, a, b, x, y, roles, begin, end, early] of rows.links) {
-    const link: Link = { kind, from, to, via, reach, songs: [a, b], examples: [x, y], roles, begin, end, early }
+  for (const [kind, from, to, via, reach, a, b, x, y, roles, begin, end, early, detail] of rows.links) {
+    const link: Link = { kind, from, to, via, reach, songs: [a, b], examples: [x, y], roles, begin, end, early, detail }
     attach(from, link)
     attach(to, link)
   }
@@ -118,10 +128,10 @@ export function demoContext(tracks: readonly { recordingId: string; albumId: str
   for (const a of albums) own.set(a.artistId, [...own.get(a.artistId) ?? [], a.id])
   return decodeContext({
     links: [
-      ['shared-member', 'hollow-pier', 'night-ferry', 'Tessa Maro', 2, 0, 0, null, null, null, 2013, null, true],
-      ['member', 'ana-calloway', 'velvet-coast', null, 1, 0, 0, null, null, null, 2008, 2016, true],
-      ['produced', 'field-index', 'twin-circuit', 'Jonah Pell', 1, 0, 8, null, 'Phantom Current', null, null, null, true],
-      ['shared-played', 'lower-concourse', 'sable-cinema', 'Ida Fenn', 3, 3, 2, 'Balcony Ticket', 'Projection Dust', 'cello', null, null, true],
+      ['shared-member', 'hollow-pier', 'night-ferry', 'Tessa Maro', 2, 0, 0, null, null, null, 2013, null, true, { years: [2010, null, 2013, null] }],
+      ['member', 'ana-calloway', 'velvet-coast', null, 1, 0, 0, null, null, null, 2008, 2016, true, null],
+      ['produced', 'field-index', 'twin-circuit', 'Jonah Pell', 1, 0, 8, null, 'Phantom Current', null, null, null, true, null],
+      ['shared-played', 'lower-concourse', 'sable-cinema', 'Ida Fenn', 3, 3, 2, 'Balcony Ticket', 'Projection Dust', 'cello', null, null, true, null],
     ],
     songAlbums: tracks.map(t => [t.recordingId, [t.albumId]]),
     artistAlbums: [...own],

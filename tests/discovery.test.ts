@@ -53,7 +53,7 @@ test('possible name collisions are left out', () => {
 })
 test('highly connected producers and faint credits weigh less', () => {
   const link = (changes: Partial<Link>): Link => ({ kind: 'produced', from: 'x', to: 'y', via: null, reach: 1, songs: [0,8],
-    examples: [null,'Song'], roles: null, begin: null, end: null, early: true, ...changes })
+    examples: [null,'Song'], roles: null, begin: null, end: null, early: true, detail: null, ...changes })
   assert.ok(linkStrength(link({})) > linkStrength(link({ reach: 26 })) * 3)
   assert.ok(linkStrength(link({})) > linkStrength(link({ songs: [0,1] })))
   assert.ok(linkStrength(link({ kind: 'member', songs: [0,0] })) > linkStrength(link({ kind: 'played' })))
@@ -63,10 +63,10 @@ test('wording states the documented fact and nothing more', () => {
   const name = (key: string) => a.items.artist.get(key)?.name ?? b.items.artist.get(key)?.name ?? '?'
   const pier = picks.find(p => p.key === 'hollow-pier')!
   assert.equal(headline(pier,name,'Rowan'), 'Tessa Maro connects this to Night Ferry')
-  assert.equal(evidenceText(pier.evidence[0],pier,name,'Mira','Rowan'), 'Tessa Maro has been a member of both Hollow Pier and Night Ferry.')
+  assert.equal(evidenceText(pier.evidence[0],pier,name,'Mira','Rowan'), 'Tessa Maro has been a member of both Hollow Pier (from 2010) and Night Ferry (from 2013).')
   const essential = picks.find(p => p.category === 'essential')!
   assert.match(reasons(essential,name,'Mira','Rowan').join(' '), /no strong musical link/)
-  assert.equal(linkText({ kind: 'wrote', from: 'x', to: 'y', via: null, reach: 1, songs: [0,1], examples: [null,'Tune'], roles: null, begin: null, end: null, early: true },
+  assert.equal(linkText({ kind: 'wrote', from: 'x', to: 'y', via: null, reach: 1, songs: [0,1], examples: [null,'Tune'], roles: null, begin: null, end: null, early: true, detail: null },
     key => key.toUpperCase()), 'X has a writing credit on “Tune”, recorded by Y.')
   assert.equal(songTitle('Tune - 2016 Remaster'), 'Tune')
   assert.equal(songTitle('Tune - Live'), 'Tune - Live')
@@ -129,9 +129,20 @@ test('holiday music, talking and covers do not introduce an artist', () => {
 })
 test('one or two joint songs are a curiosity, and a lasting collaboration is not', () => {
   const songs = (n: number): Link => ({ kind: 'together', from: 'x', to: 'y', via: null, reach: 1, songs: [n,n],
-    examples: ['Song','Song'], roles: null, begin: null, end: null, early: true })
+    examples: ['Song','Song'], roles: null, begin: null, end: null, early: true, detail: null })
   assert.ok(linkStrength(songs(2)) < slightLink)
   assert.ok(linkStrength(songs(8)) > slightLink)
+})
+test('a guest spot is weaker than a joint record, and wording says whose song it is', () => {
+  const link = (kind: Link['kind'], n = 1): Link => ({ kind, from: 'x', to: 'y', via: null, reach: 1, songs: [n,n], examples: ['Song',null],
+    roles: null, begin: null, end: null, early: true, detail: { credit: 'Z feat. X & Y', main: 'Z', albums: [null,null] } })
+  assert.ok(linkStrength(link('together')) > linkStrength(link('featured')) && linkStrength(link('featured')) > linkStrength(link('guests')))
+  assert.ok(linkStrength(link('guests', 50)) < slightLink)
+  const text = (x: Link) => linkText(x, key => key.toUpperCase())
+  assert.equal(text(link('guests')), 'X and Y both appear on “Song” by Z.')
+  assert.equal(text(link('featured')), '“Song” by X features Y.')
+  assert.equal(text(link('featured', 3)), '“Song” by X features Y. They share credit on other songs too.')
+  assert.ok(isSeasonal('What Child Is This/The Holly And The Ivy - Medley') && isSeasonal('Hark! The Herald Angels Sing'))
 })
 test('a short shelf beats a full one, while the curator still sees weaker entries', () => {
   const [a,b] = pair(demo), picks = discover(a,b,demo)

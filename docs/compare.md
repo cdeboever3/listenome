@@ -67,6 +67,9 @@ Each category answers a different question. They are guides, not quotas, and an 
 - **Interest.** A reason weighs more when it leads to an artist the recipient plays often.
 - **Several anchors.** Three familiar artists pointing the same way beat one, each adding less than the last. Six credits for one familiar artist are one reason.
 - **Slight credits.** One session, one cover, one or two joint songs or a member who joined late cannot lead alone. It counts once co-listening or tags agree.
+- **Who shared the credit.** A joint credit, a guest spot and two guests on someone else's song are three different links, in falling order of weight. The text says which one it is and names the main artist.
+- **Songs, not versions.** Remixes, edits and clean versions of one song count once.
+- **Brief members.** Someone who stayed a year or less in a longer-lived band counts half. Years appear beside shared members when known.
 - **Tags last.** Tags alone never lift a pick far, and at most one tag-only pick reaches a shelf. Broad tags such as electronic never count. That rule began with two unrelated artists joined only by *electronic*.
 - **Specific people.** A link loses weight as its connecting person reaches more artists in the libraries.
 - **Affinity.** Music the friend returns to over years and across songs outranks one enthusiastic week.
@@ -133,6 +136,8 @@ Every method saw the same 30 directions. Picks for all of them were pooled and r
 
 **How far to trust this.** One reader, the implementer, rated everything. The method was hidden, but cards from the simple methods show no reasons and can be recognized. The rules were tuned on 23 directions in two rounds. On the 7 directions kept for the end, the hybrid was good 65% of the time, similarity alone 46%, links and tags 59% and the M5 method 26%. The hybrid still leads by a smaller margin, and links and tags did better than similarity there. Listeners have not rated anything yet.
 
+**Changed since this reading.** On 2026-12-26 we checked every link sentence on the shelves against the MusicBrainz records behind it. The facts were recorded, but some sentences overstated them. That led to the rules above on shared credits, versions and brief members, and executive producers no longer count as producers. With the new import, the shelves went from 233 to 225 picks and 215 stayed. The ratings here were not repeated, so they describe the earlier rules.
+
 **A shorter shelf.** In the second round, picks under a score of .28 were good only about four times in ten, so they no longer reach the shelf. A direction now shows 2–9 picks, and the median is still 9. Above that line the score only loosely tracks quality.
 
 **Missing data.** Removing half of all similarity pairs keeps 153 of the 234 picks. Removing every tag keeps 211.
@@ -141,10 +146,10 @@ Every method saw the same 30 directions. Picks for all of them were pooled and r
 
 **What still goes wrong**
 
-- Two stars who share a guest credit. Fame and joint songs now count for less, but some remain.
+- Two stars who meet once on a record. Fame, guest spots and joint songs now count for less, but some remain.
 - A side trip supported by one or two neighbors. *Outside your usual rotation* is the weakest reasoned category.
-- Holiday listening that is not recognizable by title or tag, which leads to mid-century crooners.
-- MusicBrainz trivia, such as a drummer who briefly passed through two famous bands.
+- Holiday listening that is not recognizable by title or tag, such as some carol medleys, which leads to mid-century crooners.
+- MusicBrainz trivia, such as one session player heard on two unrelated records.
 - A friend's essentials have no link by definition. At most one appears, and it says so.
 
 Real examples, with every rating, are in the private `m51-recommendation-review.md`. To repeat the reading, run `node scripts/discovery-review.ts make <name> [earlier names]`, write one `<id> <0-3>` per line in the ratings file, then run `… score <name>`.

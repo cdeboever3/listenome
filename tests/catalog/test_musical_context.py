@@ -1,7 +1,7 @@
 import duckdb
 import pytest
 
-from catalog.context import load_context, project_context, publish_context
+from catalog.context import _role, _song, _title, load_context, project_context, publish_context
 
 A, B, C, D = "aaa", "bbb", "ccc", "ddd"
 
@@ -14,7 +14,7 @@ def catalog(tmp_path):
     tables = {
         "artist": ("id, name, gid, begin_date_year, end_date_year", "(1,'A','aaa',1990,NULL::INT),(2,'B','bbb',2000,NULL::INT),(3,'C','ccc',NULL,NULL::INT),(4,'D','ddd',NULL,1950),(5,'Ada','p5',NULL,NULL::INT),(6,'Bo Legal','p6',NULL,NULL::INT),(7,'Bo','p7',NULL,NULL::INT)"),
         "artist_credit": ("id, name, artist_count, ref_count", "(1,'A',1,9),(2,'B',1,9),(3,'C',1,9),(4,'D',1,9),(5,'A & C',2,9),(8,'A & D',2,9),(7,'Bo',1,50),(6,'Bo Legal',1,1)"),
-        "artist_credit_name": ("artist_credit, artist", "(1,1),(2,2),(3,3),(4,4),(5,1),(5,3),(8,1),(8,4),(7,7),(6,6)"),
+        "artist_credit_name": ("artist_credit, position, artist, name, join_phrase", "(1,0,1,'A',''),(2,0,2,'B',''),(3,0,3,'C',''),(4,0,4,'D',''),(5,0,1,'A',' & '),(5,1,3,'C',''),(8,0,1,'A',' & '),(8,1,4,'D',''),(7,0,7,'Bo',''),(6,0,6,'Bo Legal','')"),
         "link_type": ("id, name", "(1,'member of band'),(2,'producer'),(3,'married'),(4,'is person'),(5,'composer'),(6,'performance')"),
         "link": ("id, link_type, begin_date_year, end_date_year, ended",
                  "(1,1,2001,NULL::INT,false),(2,2,NULL,NULL,false),(3,3,NULL,NULL,false),(4,4,NULL,NULL,false),(5,1,NULL,NULL,false),(6,5,NULL,NULL,false),(7,6,NULL,NULL,false),(8,6,NULL,NULL,false)"),
@@ -72,6 +72,45 @@ def test_links_keep_musical_relationships_and_familiar_names(catalog, tmp_path):
     # The joint "Mash-up" title is not a collaboration, and D died decades before A began.
     assert links["together", A, C][5:8] == (1, 1, "Duet")
     assert context["tagReach"] == {"total": 2, "artists": [("folk", 2)]}
+
+
+def test_a_shared_song_says_whose_it_is(catalog, tmp_path):
+    con = catalog
+    # C is a guest on two versions of A's song, and joins D as a guest of Bo, who is in no library.
+    con.execute("""INSERT INTO cat.mb_core.artist_credit VALUES (20,'A feat. C',2,1),(21,'Bo feat. C & D',3,1);
+        INSERT INTO cat.mb_core.artist_credit_name VALUES (20,0,1,'A',' feat. '),(20,1,3,'C',''),(21,0,7,'Bo',' feat. '),(21,1,3,'C',' & '),(21,2,4,'D','');
+        DELETE FROM cat.mb_core.recording WHERE id = 51;
+        INSERT INTO cat.mb_core.recording VALUES (61,'r61','Kite',20),(62,'r62','Kite (Night remix)',20),(63,'r63','Raft',21);
+        INSERT INTO cat.mb_core.track VALUES (61,1),(62,1),(63,1)""")
+    links = {(row[0], row[1], row[2]): row for row in project_context(con, tmp_path)["links"]}
+    kite = links["featured", A, C]
+    assert kite[5:8] == (1, 1, "Kite") and kite[13] == {"credit": "A feat. C", "main": "A", "albums": ["Debut", None]}
+    assert ("together", A, C) not in links
+    # The album belongs to A, but Bo's credit still names the main artist.
+    assert links["guests", C, D][13]["main"] == "Bo"
+
+
+def test_credits_are_read_as_written():
+    joint = [(1, "A", " & "), (2, "B", " feat. "), (3, "C", "")]
+    assert _role(joint, 1, 2) == ("together", None, "A & B")
+    assert _role(joint, 2, 3) == ("featured", 2, "A & B")
+    assert _role([(1, "A", " feat. "), (2, "B", " & "), (3, "C", "")], 2, 3) == ("guests", None, "A")
+    # Two sides of one single share nothing. A plain slash joins two names.
+    single = [(1, "A", " & "), (2, "B", " / "), (3, "C", " & "), (4, "D", "")]
+    assert _role(single, 1, 3) is None and _role(single, 3, 4)[0] == "together"
+    assert _role([(1, "A", " / "), (2, "B", "")], 1, 2)[0] == "together"
+    assert _song("Kite (Night remix)") == _song("Kite – 2002 remaster") == "kite"
+    assert _title("Kite (Night remix)") == "Kite" and _title("Kite (A’s version)") == "Kite (A’s version)"
+
+
+def test_executive_producers_and_short_stays_carry_less(catalog, tmp_path):
+    con = catalog
+    con.execute("INSERT INTO cat.mb_core.link_attribute_type VALUES (3,'executive'); INSERT INTO cat.mb_core.link_attribute VALUES (2,3)")
+    con.execute("UPDATE cat.mb_core.link SET end_date_year = 2002 WHERE id = 1; UPDATE cat.mb_core.artist SET begin_date_year = 2000 WHERE id IN (1,2)")
+    links = {row[0]: row for row in project_context(con, tmp_path)["links"]}
+    assert "shared-produced" not in links
+    assert links["shared-member"][12] is False
+    assert links["shared-member"][13]["years"] == [2001, 2002, 2001, 2002]
 
 
 def test_albums_and_song_flags_support_good_starting_points(catalog, tmp_path):

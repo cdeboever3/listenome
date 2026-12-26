@@ -8,6 +8,9 @@ const quote = (title: string | null) => title ? '“' + songTitle(title) + '”'
 export const songTitle = (name: string) =>
   name.replace(/\s+-\s+[^-]*\b(remaster(ed)?|single version|album version|mono|stereo)\b[^-]*$/i, '').trim() || name
 
+const stay = (begin?: number | null, end?: number | null) =>
+  begin && end ? ' (' + (begin === end ? begin : begin + '–' + end) + ')' : begin ? ' (from ' + begin + ')' : end ? ' (until ' + end + ')' : ''
+
 /** One documented relationship in plain words. Uses only what the reference catalog records. */
 export function linkText(link: Link, name: Names): string {
   const from = name(link.from), to = name(link.to), who = link.via ? link.via + ' of ' + from : from
@@ -21,9 +24,15 @@ export function linkText(link: Link, name: Names): string {
     case 'founder': return from + ' founded ' + to + '.'
     case 'project': return from + ' is a collaborator in ' + to + '.'
     case 'support': return from + ' has been a supporting musician for ' + to + '.'
-    case 'shared-member': return link.via + ' has been a member of both ' + from + ' and ' + to + '.'
+    case 'shared-member': {
+      const [a, b, c, d] = link.detail?.years ?? []
+      return link.via + ' has been a member of both ' + from + stay(a, b) + ' and ' + to + stay(c, d) + '.'
+    }
     case 'together': return from + ' and ' + to + ' share credit on ' + (other ?? 'a recording') +
       (link.songs[0] > 1 ? ' and other songs.' : '.')
+    case 'featured': return (other ?? 'A song') + ' by ' + from + ' features ' + to + '.' +
+      (link.songs[0] > 1 ? ' They share credit on other songs too.' : '')
+    case 'guests': return from + ' and ' + to + ' both appear on ' + (other ?? 'a song') + (link.detail?.main ? ' by ' + link.detail.main : '') + '.'
     case 'produced': return who + ' has producer credits with ' + to + (song ? ', including ' + song : '') + '.'
     case 'covered': return to + ' recorded ' + (song ? song + ', written by ' : 'a song written by ') + who + '.'
     case 'wrote': return who + ' has a writing credit on ' + (song ? song + ', recorded by ' + to : 'a song recorded by ' + to) + '.'
@@ -61,6 +70,8 @@ export function headline(c: Candidate, name: Names, friend: string): string {
     case 'alias': return 'Another name for ' + anchor
     case 'shared-member': return link.via + ' connects this to ' + anchor
     case 'together': return 'On record with ' + anchor
+    case 'featured': return theirs ? 'With a guest spot from ' + anchor : 'A guest of ' + anchor
+    case 'guests': return 'Crossed paths with ' + anchor + ' on one song'
     case 'produced': return theirs ? 'The producer’s chair behind ' + anchor : 'Produced with ' + (link.via ?? anchor)
     case 'covered': return theirs ? 'The songwriter behind an ' + anchor + ' recording' : 'Singing a song by ' + anchor
     case 'wrote': return 'Songwriting shared with ' + anchor

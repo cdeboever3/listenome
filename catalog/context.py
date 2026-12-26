@@ -9,13 +9,15 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import uuid
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .storage import ensure_safe_contained_path, ensure_safe_subpath, sha256_file
 
-CONTEXT_VERSION = 3
+CONTEXT_VERSION = 4
 CONTEXT_TABLES = (
     "artist", "artist_credit", "artist_credit_name", "artist_type", "area", "recording", "track", "medium",
     "release", "release_group", "release_group_primary_type", "release_group_secondary_type_join",
@@ -28,8 +30,9 @@ MAX_GROUP_MEMBERS = 30
 MAX_PERSON_GROUPS = 25
 MAX_SHARED_CREDIT_ARTISTS = 60
 MIN_SHARED_CREDIT_SONGS = 2
-# Someone who joined decades in explains little about a band's sound.
+# Someone who joined decades in, or stayed for a season, explains little about a band's sound.
 EARLY_MEMBER_YEARS = 6
+BRIEF_MEMBER_YEARS = 1
 ALBUMS_PER_ARTIST = 8
 SEASONAL_TAGS = ("christmas", "christmas music", "christmas/holiday", "holiday", "holidays", "holiday music", "country christmas", "xmas")
 SPOKEN_TYPES = ("Interview", "Spokenword", "Audiobook", "Audio drama")
@@ -109,6 +112,10 @@ def build_tables(con, generation: Path) -> None:
             SELECT l.entity1 rid, l.entity0 pid, k.kind, l.link FROM cat.mb_core.l_artist_recording l
             JOIN cat.mb_core.link x ON x.id = l.link JOIN cat.mb_core.link_type t ON t.id = x.link_type
             JOIN kinds k ON k.name = t.name WHERE l.entity1 IN (SELECT rid FROM songs)
+              -- Executive producers pay for or oversee a record. The credit says nothing about its sound.
+              AND NOT (t.name = 'producer' AND EXISTS (
+                  SELECT 1 FROM cat.mb_core.link_attribute la JOIN cat.mb_core.link_attribute_type z ON z.id = la.attribute_type
+                  WHERE la.link = l.link AND z.name IN ('executive','associate','assistant')))
             UNION
             -- Recording somebody's existing song is a cover. Writing a song for somebody is a collaboration.
             SELECT rw.entity0, l.entity0, CASE WHEN rw.link IN (SELECT link FROM cover_links) OR EXISTS (
@@ -131,8 +138,11 @@ def build_tables(con, generation: Path) -> None:
         CREATE TEMP TABLE members AS
         SELECT coalesce(p.person, l.entity0) person, l.entity1 band,
                min(k.begin_date_year) begin_year, max(k.end_date_year) end_year, bool_or(k.ended) ended,
-               -- Unknown dates count as early. Only a documented late arrival loses weight.
-               coalesce(min(k.begin_date_year) <= min(b.begin_date_year) + {EARLY_MEMBER_YEARS}, true) early
+               -- Unknown dates count as early. Only a documented late arrival or short stay loses weight.
+               coalesce(min(k.begin_date_year) <= min(b.begin_date_year) + {EARLY_MEMBER_YEARS}, true)
+                 AND NOT coalesce(max(k.end_date_year) - min(k.begin_date_year) <= {BRIEF_MEMBER_YEARS}
+                     -- A short-lived band has no other kind of member.
+                     AND coalesce(min(b.end_date_year) > max(k.end_date_year) + 1, true), false) early
         FROM cat.mb_core.l_artist_artist l JOIN cat.mb_core.link k ON k.id = l.link
         JOIN cat.mb_core.link_type t ON t.id = k.link_type JOIN cat.mb_core.artist b ON b.id = l.entity1
         LEFT JOIN persona p ON p.aid = l.entity0
@@ -153,8 +163,8 @@ def build_tables(con, generation: Path) -> None:
         WITH people AS (SELECT person FROM credits UNION SELECT person FROM close_members), names AS (
             SELECT person, person aid FROM people UNION SELECT p.person, p.aid FROM persona p JOIN people USING (person)
         )
-        SELECT n.person, arg_max(a.name, (coalesce(u.uses, 0), n.aid = n.person, -n.aid)) name FROM names n
-        JOIN cat.mb_core.artist a ON a.id = n.aid
+        SELECT n.person, arg_max(a.name, (coalesce(u.uses, 0), n.aid = n.person, -n.aid)) name, any_value(own.name) legal FROM names n
+        JOIN cat.mb_core.artist a ON a.id = n.aid JOIN cat.mb_core.artist own ON own.id = n.person
         LEFT JOIN (SELECT artist, sum(c.ref_count) uses FROM cat.mb_core.artist_credit_name x
                    JOIN cat.mb_core.artist_credit c ON c.id = x.artist_credit GROUP BY 1) u ON u.artist = n.aid
         GROUP BY 1
@@ -162,17 +172,139 @@ def build_tables(con, generation: Path) -> None:
     con.execute("CREATE TEMP TABLE who AS SELECT h.aid, coalesce(p.person, h.aid) person FROM heard h LEFT JOIN persona p USING (aid)")
 
 
-def project_links(con) -> list[tuple]:
-    """Rows of kind, from, to, via, reach, songs, examples, roles, begin, end and early.
+REMIX = re.compile(r"\b(remix(es|ed)?|rework|re-?edit|bootleg|mix)\b", re.I)
+FEATURED = re.compile(r"\b(feat|ft|featuring)\b", re.I)
+VARIOUS = "Various Artists"
+
+
+def _song(title: str) -> str:
+    """One name for every version of a song, so that five remixes count once."""
+    bare = re.sub(r"[(\[].*?[)\]]", " ", title)
+    bare = re.split(r"\s[-‐–—]\s", bare)[0]
+    return re.sub(r"\W+", " ", bare).strip().lower() or title.lower()
+
+
+def _title(title: str) -> str:
+    """Drop the name of a mix or remaster, and keep parentheses that belong to the title."""
+    return re.sub(r"\s*[(\[][^()\[\]]*\b(remix|mix|edit|remaster(ed)?|clean|dirty|instrumental|mono|stereo)\b[^()\[\]]*[)\]]\s*$", "", title, flags=re.I) or title
+
+
+def _role(parts: list[tuple[int, str, str]], a: int, b: int) -> tuple[str, int | None, str] | None:
+    """How two artists share a credit: the relation, the main artist's ID for a feature, and the main credit."""
+    segment, segments, main, names, guests = 0, {}, set(), "", False
+    slashes = any("/" in join for _, _, join in parts) and any(join.strip() and "/" not in join for _, _, join in parts)
+    for artist, name, join in parts:
+        segments[artist] = segment
+        if not guests:
+            main.add(artist)
+            names += name
+        if slashes and "/" in join:
+            segment += 1
+        if FEATURED.search(join):
+            guests = True
+        elif not guests:
+            names += join
+    # “A & B / C & D” names the two sides of a single.
+    if segments[a] != segments[b]:
+        return None
+    if a in main and b in main:
+        return "together", None, names
+    if a in main or b in main:
+        return "featured", a if a in main else b, names
+    return "guests", None, names
+
+
+def project_shared_songs(con) -> list[tuple]:
+    """Songs that credit two heard artists. Separates a joint record, a guest spot, and two guests on someone else's song."""
+    # Mashups, bootlegs, concerts and mixes also credit two artists. Keep songs made for an official release.
+    # Classical and tribute releases credit a composer who died before the performer began. That is no collaboration.
+    rows = con.execute("""
+        SELECT h.aid, i.aid, h.mbid, i.mbid, x.artist_credit, r.name, r.id, list(DISTINCT g.id ORDER BY g.id)
+        FROM cat.mb_core.artist_credit_name x
+        JOIN cat.mb_core.artist_credit_name y ON x.artist_credit = y.artist_credit AND x.artist < y.artist
+        JOIN cat.mb_core.artist_credit c ON c.id = x.artist_credit AND c.artist_count BETWEEN 2 AND 4
+        JOIN cat.mb_core.recording r ON r.artist_credit = c.id
+        JOIN heard h ON h.aid = x.artist JOIN heard i ON i.aid = y.artist
+        JOIN cat.mb_core.artist p1 ON p1.id = x.artist JOIN cat.mb_core.artist p2 ON p2.id = y.artist
+        JOIN cat.mb_core.track t ON t.recording = r.id JOIN cat.mb_core.medium m ON m.id = t.medium
+        JOIN cat.mb_core.release rl ON rl.id = m.release AND rl.status = 1
+        JOIN cat.mb_core.release_group g ON g.id = rl.release_group
+        JOIN cat.mb_core.release_group_primary_type p ON p.id = g.type AND p.name IN ('Album','EP','Single')
+        WHERE NOT EXISTS (SELECT 1 FROM cat.mb_core.release_group_secondary_type_join s WHERE s.release_group = g.id)
+          AND NOT regexp_matches(r.name, 'mash.?up|\\bvs\\.? |interview|\\blive\\b|\\bdemo\\b|\\bsessions?\\b|outtake|rehearsal|\\bvideo\\b', 'i')
+          AND NOT regexp_matches(r.name, 'christmas|xmas|jingle bell|drummer boy|silent night|santa claus|winter wonderland', 'i')
+          AND NOT coalesce(p1.end_date_year < p2.begin_date_year, false) AND NOT coalesce(p2.end_date_year < p1.begin_date_year, false)
+        GROUP BY ALL ORDER BY ALL
+    """).fetchall()
+    if not rows:
+        return []
+    credits, groups = {row[4] for row in rows}, {g for row in rows for g in row[7]}
+    parts: dict[int, list] = defaultdict(list)
+    info = con.execute("""
+        SELECT g.id, g.name, p.name, c.name, g.artist_credit, d.first_year FROM cat.mb_core.release_group g
+        JOIN cat.mb_core.release_group_primary_type p ON p.id = g.type JOIN cat.mb_core.artist_credit c ON c.id = g.artist_credit
+        LEFT JOIN cat.ref.release_group_first_dates_cc0 d ON d.release_group_id = g.id WHERE g.id IN (SELECT unnest(?))
+    """, [list(groups)]).fetchall()
+    releases = {row[0]: row[1:] for row in info}
+    for credit, *part in con.execute("""
+        SELECT artist_credit, artist, name, coalesce(join_phrase, '') FROM cat.mb_core.artist_credit_name
+        WHERE artist_credit IN (SELECT unnest(?)) ORDER BY artist_credit, position
+    """, [list(credits | {row[3] for row in releases.values()})]).fetchall():
+        parts[credit].append(tuple(part))
+    songs: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+    for a, b, x, y, credit, title, _, found in rows:
+        role = _role(parts[credit], a, b)
+        if role is None:
+            continue
+        kind, lead, main = role
+        owned = [releases[g] for g in found if releases[g][2] != VARIOUS]
+        holders = [{part[0] for part in parts[r[3]]} for r in owned]
+        if owned and not any(h & {a, b} for h in holders):
+            credited = {part[0] for part in parts[credit]}
+            host = next((r[2] for r, h in zip(owned, holders) if h & credited), None)
+            # Somebody else's remix or mashup is no meeting of these two.
+            if host:
+                kind, lead, main = "guests", None, host
+            elif REMIX.search(title):
+                continue
+        full = "".join(name + join for _, name, join in parts[credit])
+        songs[a, b, x, y][_song(title)].append((kind, lead, main, title, full, found))
+    order = ("guests", "featured", "together")
+    result = []
+    for (a, _, x, y), titles in songs.items():
+        kinds = {}
+        for song, versions in titles.items():
+            counts = Counter(v[0] for v in versions)
+            kinds[song] = min(counts, key=lambda k: (-counts[k], order.index(k)))
+        best = max(kinds.values(), key=order.index)
+        count = sum(k == best or best != "guests" and k != "guests" for k in kinds.values())
+        song = min((k for k in titles if kinds[k] == best), key=lambda k: (-len(titles[k]), k))
+        versions = [v for v in titles[song] if v[0] == best]
+        _, lead, main, title, full, _ = min(versions, key=lambda v: (bool(REMIX.search(v[3])), len(v[3]), v[3], v[4]))
+        # The album or EP the song first came out on, when it has one.
+        found = [releases[g] for g in {g for v in versions for g in v[5]} if releases[g][1] != "Single"]
+        album = min(found, key=lambda r: (r[2] == VARIOUS, r[4] or 9999, r[0]))[0] if found else None
+        detail = {"credit": full, "main": main, "albums": [album, None]}
+        if best == "featured" and lead != a:
+            x, y = y, x
+        result.append((best, x, y, None, 1, count, count, _title(title), None, None, None, None, True, detail))
+    return sorted(result, key=lambda r: r[:3])
+
+
+def project_links(con, song_albums: dict[str, str] | None = None) -> list[tuple]:
+    """Rows of kind, from, to, via, reach, songs, examples, roles, begin, end, early and detail.
 
     `from` and `to` are heard artists. `via` names a connecting person who need not be heard.
     `reach` counts the distinct heard artists linked to that person in the same way.
-    `early` is false when a connecting member joined long after the band began.
+    `early` is false when a connecting member joined long after the band began or stayed a year at most.
+    `detail` holds what a reader needs to judge the link: the full credit, the albums and the years.
     """
     names = "(SELECT name FROM known_as WHERE person = {})"
+    # “Tame Impala of Pond” misleads. Give the person's own name beside the stage name.
+    member = "(SELECT CASE WHEN name = legal THEN name ELSE legal || ' (' || name || ')' END FROM known_as WHERE person = {})"
     direct = f"""
         SELECT k.kind, x.mbid a, y.mbid b, NULL via, 1 reach, 0 na, 0 nb, NULL ea, NULL eb, NULL roles,
-               min(l.begin_date_year) begin_year, max(l.end_date_year) end_year, true early
+               min(l.begin_date_year) begin_year, max(l.end_date_year) end_year, true early, NULL fa, NULL fb, NULL::INTEGER[] stints
         FROM cat.mb_core.l_artist_artist r JOIN cat.mb_core.link l ON l.id = r.link
         JOIN cat.mb_core.link_type t ON t.id = l.link_type
         JOIN (VALUES {_values(DIRECT)}) k(name, kind) ON k.name = t.name
@@ -184,35 +316,11 @@ def project_links(con) -> list[tuple]:
         GROUP BY ALL
     """
     shared_member = f"""
-        SELECT 'shared-member', x.mbid, y.mbid, {names.format('m.person')},
+        SELECT 'shared-member', x.mbid, y.mbid, {member.format('m.person')},
                (SELECT count(*) FROM close_members c WHERE c.person = m.person), 0, 0, NULL, NULL, NULL,
-               n.begin_year, n.end_year, m.early AND n.early
+               n.begin_year, n.end_year, m.early AND n.early, NULL, NULL, [m.begin_year, m.end_year, n.begin_year, n.end_year]
         FROM close_members m JOIN close_members n ON n.person = m.person AND m.band < n.band
         JOIN heard x ON x.aid = m.band JOIN heard y ON y.aid = n.band
-    """
-    # Mashups, bootlegs, concerts and mixes also credit two artists. Keep songs made for an official release.
-    # Classical and tribute releases credit a composer who died before the performer began. That is no collaboration.
-    together = """
-        WITH joint AS (
-            SELECT DISTINCT h.aid a, i.aid b, r.name title, r.id FROM cat.mb_core.artist_credit_name x
-            JOIN cat.mb_core.artist_credit_name y ON x.artist_credit = y.artist_credit AND x.artist < y.artist
-            JOIN cat.mb_core.artist_credit c ON c.id = x.artist_credit AND c.artist_count BETWEEN 2 AND 4
-            JOIN cat.mb_core.recording r ON r.artist_credit = c.id
-            JOIN heard h ON h.aid = x.artist JOIN heard i ON i.aid = y.artist
-            JOIN cat.mb_core.artist p1 ON p1.id = x.artist JOIN cat.mb_core.artist p2 ON p2.id = y.artist
-            JOIN cat.mb_core.track t ON t.recording = r.id JOIN cat.mb_core.medium m ON m.id = t.medium
-            JOIN cat.mb_core.release rl ON rl.id = m.release AND rl.status = 1
-            JOIN cat.mb_core.release_group g ON g.id = rl.release_group
-            JOIN cat.mb_core.release_group_primary_type p ON p.id = g.type AND p.name IN ('Album','EP','Single')
-            WHERE NOT EXISTS (SELECT 1 FROM cat.mb_core.release_group_secondary_type_join s WHERE s.release_group = g.id)
-              AND NOT regexp_matches(r.name, 'mash.?up|\\bvs\\.? |interview|\\blive\\b|\\bdemo\\b|\\bsessions?\\b|outtake|rehearsal', 'i')
-              AND NOT regexp_matches(r.name, 'christmas|xmas|jingle bell|drummer boy|silent night|santa claus|winter wonderland', 'i')
-              AND NOT coalesce(p1.end_date_year < p2.begin_date_year, false) AND NOT coalesce(p2.end_date_year < p1.begin_date_year, false)
-        ), counted AS (
-            SELECT a, b, title, count(*) versions FROM joint GROUP BY ALL
-        )
-        SELECT 'together', h.mbid, i.mbid, NULL, 1, count(*), count(*), arg_max(title, (versions, title)), NULL, NULL, NULL, NULL, true
-        FROM counted JOIN heard h ON h.aid = a JOIN heard i ON i.aid = b GROUP BY h.mbid, i.mbid
     """
     # A heard artist, or a member of a heard band, contributed to songs actually in a library.
     contributed = f"""
@@ -220,8 +328,9 @@ def project_links(con) -> list[tuple]:
             SELECT aid, person, NULL::INTEGER via, true early FROM who
             UNION SELECT h.aid, m.person, m.person, m.early FROM close_members m JOIN heard h ON h.aid = m.band
         )
-        SELECT c.kind, h.mbid, i.mbid, {names.format('any_value(s.via)')}, 1, 0, count(DISTINCT c.family),
-               NULL, arg_max(c.title, c.weight), string_agg(DISTINCT c.roles, ', '), NULL, NULL, bool_or(s.early)
+        SELECT c.kind, h.mbid, i.mbid, {member.format('any_value(s.via)')}, 1, 0, count(DISTINCT c.family),
+               NULL, arg_max(c.title, c.weight), string_agg(DISTINCT c.roles, ', '), NULL, NULL, bool_or(s.early),
+               NULL, arg_max(c.family, c.weight), NULL
         FROM credits c JOIN source s ON s.person = c.person JOIN heard h ON h.aid = s.aid JOIN heard i ON i.aid = c.aid
         WHERE s.aid <> c.aid
           -- Skip self-evident credits on a musician's own band or on their other performance name.
@@ -231,7 +340,7 @@ def project_links(con) -> list[tuple]:
     """
     shared_credit = f"""
         WITH counted AS (
-            SELECT person, kind, aid, count(DISTINCT family) n, arg_max(title, weight) example,
+            SELECT person, kind, aid, count(DISTINCT family) n, arg_max(title, weight) example, arg_max(family, weight) family,
                    string_agg(DISTINCT roles, ', ') roles
             FROM credits c WHERE kind IN ('produced','wrote','played')
               AND NOT EXISTS (SELECT 1 FROM members m WHERE m.band = c.aid AND m.person = c.person)
@@ -239,18 +348,22 @@ def project_links(con) -> list[tuple]:
             GROUP BY ALL
         ), reach AS (SELECT person, kind, count(*) reach FROM counted GROUP BY ALL)
         SELECT 'shared-' || x.kind, h.mbid, i.mbid, {names.format('x.person')}, r.reach, x.n, y.n, x.example, y.example,
-               x.roles, NULL, NULL, true
+               x.roles, NULL, NULL, true, x.family, y.family, NULL
         FROM counted x JOIN counted y ON x.person = y.person AND x.kind = y.kind AND x.aid < y.aid
         JOIN reach r ON r.person = x.person AND r.kind = x.kind JOIN heard h ON h.aid = x.aid JOIN heard i ON i.aid = y.aid
         WHERE r.reach <= {MAX_SHARED_CREDIT_ARTISTS} AND least(x.n, y.n) >= {MIN_SHARED_CREDIT_SONGS}
     """
-    rows: list[tuple] = []
-    for query in (direct, shared_member, together, contributed, shared_credit):
-        rows += con.execute(f"SELECT * FROM ({query}) ORDER BY ALL").fetchall()
     # Joining credits repeats instruments. Keep a short, distinct list.
     def brief(roles: str | None) -> str | None:
         return ", ".join(list(dict.fromkeys(roles.split(", ")))[:3]) if roles else None
-    return [(*row[:9], brief(row[9]), *row[10:]) for row in rows]
+    albums = song_albums or {}
+    rows: list[tuple] = []
+    for query in (direct, shared_member, contributed, shared_credit):
+        for *row, x, y, years in con.execute(f"SELECT * FROM ({query}) ORDER BY ALL").fetchall():
+            found = [albums.get(x), albums.get(y)]
+            detail = {**({"albums": found} if any(found) else {}), **({"years": years} if years and any(years) else {})}
+            rows.append((*row[:9], brief(row[9]), *row[10:], detail or None))
+    return rows + project_shared_songs(con)
 
 
 def build_albums(con) -> None:
@@ -358,7 +471,10 @@ def project_context(con, generation: Path) -> dict:
     build_albums(con)
     song_albums, artist_albums = project_song_albums(con), project_artist_albums(con)
     wanted = {key for _, keys in [*song_albums, *artist_albums] for key in keys}
-    return dict(links=project_links(con), songAlbums=song_albums, artistAlbums=artist_albums, albums=project_albums(con, wanted),
+    albums = project_albums(con, wanted)
+    titles = {row[0]: row[1] for row in albums}
+    first = {family: titles[keys[0]] for family, keys in song_albums if keys}
+    return dict(links=project_links(con, first), songAlbums=song_albums, artistAlbums=artist_albums, albums=albums,
                 songFlags=project_song_flags(con), artists=project_artists(con), tagReach=project_tag_reach(con))
 
 
