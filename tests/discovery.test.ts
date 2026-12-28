@@ -167,3 +167,10 @@ test('similarity wording gives a place and never a frequency', () => {
   assert.equal(text(4), 'Public ListenBrainz sessions place Glass Orchard close to Soft Meridian.')
   assert.equal(text(80), 'Public ListenBrainz sessions place Glass Orchard in the wider neighborhood of Soft Meridian.')
 })
+
+test('several slight associations can make a shelf without a close neighbor', () => {
+  const [a,b] = pair(demo)
+  const similarity = near([...a.items.artist.keys()].slice(1,7).map((k,i) => ['lower-concourse',k,100,66+i,null]))
+  const item = discover(a,b,{ ...demo, similarity }).find(c => c.key === 'lower-concourse')!
+  assert.match(headline(item, k => k, 'demo'), /neighbor/)
+})

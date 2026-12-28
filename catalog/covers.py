@@ -36,6 +36,10 @@ if __name__ == "__main__":
     if not stat.S_ISFIFO(mode) and not stat.S_ISSOCK(mode):
         sys.exit("Private cover hints require a pipe")
     wanted = json.load(sys.stdin)
-    store, private, _generation, manifest = verified_inputs(Path(__file__).resolve().parents[2], ())
+    store, private, _generation, manifest = verified_inputs(Path(__file__).resolve().parents[2], (
+        "release", "release_group", "release_status", "release_country", "release_unknown_country",
+        "cover_art_archive.cover_art", "cover_art_archive.cover_art_type", "cover_art_archive.art_type",
+        "cover_art_archive.release_group_cover_art",
+    ))
     with catalog_connection(store, private, manifest) as con:
         json.dump(release_group_covers(con, manifest["snapshot_id"], wanted), sys.stdout, separators=(",", ":"))

@@ -119,7 +119,7 @@ export function resolvePick(pick: Pick, keys: PacketKeys): ReleasedPick {
   return {
     artist: own.artist, category: pick.category, headline: pick.headline.trim(), description: pick.description.trim(),
     start: own.starts[pick.start_id], familiar: pick.familiar_artist_ids.map(id => keys.familiar[id]),
-    evidence: pick.evidence_ids.map(id => own.evidence[id]), confidence: pick.confidence, limitations: pick.limitations.trim(),
+    evidence: pick.evidence_ids.flatMap(id => own.evidence[id] ?? []), confidence: pick.confidence, limitations: pick.limitations.trim(),
     claims: pick.claims.map(({ text, basis }) => ({ text, basis })),
   }
 }

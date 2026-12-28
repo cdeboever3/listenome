@@ -20,7 +20,7 @@ from .storage import ensure_safe_contained_path, ensure_safe_subpath, sha256_fil
 CONTEXT_VERSION = 4
 CONTEXT_TABLES = (
     "artist", "artist_credit", "artist_credit_name", "artist_type", "area", "recording", "track", "medium",
-    "release", "release_group", "release_group_primary_type", "release_group_secondary_type_join",
+    "release", "release_country", "release_unknown_country", "release_group_secondary_type", "release_group", "release_group_primary_type", "release_group_secondary_type_join",
     "l_artist_artist", "l_artist_recording", "l_artist_work", "l_recording_work",
     "link", "link_type", "link_attribute", "link_attribute_type", "artist_tag", "genre", "tag",
     "recording_tag", "release_group_tag", "release_group_meta",
@@ -329,8 +329,9 @@ def project_links(con, song_albums: dict[str, str] | None = None) -> list[tuple]
             UNION SELECT h.aid, m.person, m.person, m.early FROM close_members m JOIN heard h ON h.aid = m.band
         )
         SELECT c.kind, h.mbid, i.mbid, {member.format('any_value(s.via)')}, 1, 0, count(DISTINCT c.family),
-               NULL, arg_max(c.title, c.weight), string_agg(DISTINCT c.roles, ', '), NULL, NULL, bool_or(s.early),
-               NULL, arg_max(c.family, c.weight), NULL
+               NULL, first(c.title ORDER BY c.weight DESC, c.family, c.title),
+               first(c.roles ORDER BY c.weight DESC, c.family, c.title, c.roles), NULL, NULL, bool_or(s.early),
+               NULL, first(c.family ORDER BY c.weight DESC, c.family, c.title), NULL
         FROM credits c JOIN source s ON s.person = c.person JOIN heard h ON h.aid = s.aid JOIN heard i ON i.aid = c.aid
         WHERE s.aid <> c.aid
           -- Skip self-evident credits on a musician's own band or on their other performance name.
@@ -340,8 +341,9 @@ def project_links(con, song_albums: dict[str, str] | None = None) -> list[tuple]
     """
     shared_credit = f"""
         WITH counted AS (
-            SELECT person, kind, aid, count(DISTINCT family) n, arg_max(title, weight) example, arg_max(family, weight) family,
-                   string_agg(DISTINCT roles, ', ') roles
+            SELECT person, kind, aid, count(DISTINCT family) n, first(c.title ORDER BY c.weight DESC, c.family, c.title) example,
+                   first(c.family ORDER BY c.weight DESC, c.family, c.title) family,
+                   first(c.roles ORDER BY c.weight DESC, c.family, c.title, c.roles) roles
             FROM credits c WHERE kind IN ('produced','wrote','played')
               AND NOT EXISTS (SELECT 1 FROM members m WHERE m.band = c.aid AND m.person = c.person)
               AND NOT EXISTS (SELECT 1 FROM who w WHERE w.aid = c.aid AND w.person = c.person)
@@ -520,5 +522,5 @@ def load_context(private: Path, provenance: dict) -> dict | None:
         if sha256_file(path) != pointer["sha256"]:
             return None
         return json.loads(gzip.decompress(path.read_bytes()))
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError, EOFError):
         return None

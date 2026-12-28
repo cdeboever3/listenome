@@ -13,6 +13,7 @@ import { claims, evaluation, readable, score } from '../scripts/editorial-pilot.
 import { reconcile } from '../src/analytics/reconcile.ts'
 import { demoOverlay } from '../src/data/harmonization.ts'
 import { generateLibrary } from '../src/data/synthetic.ts'
+import { resolvePick } from '../src/editorial/packet.ts'
 import { checkCuration, matchesSource, outputSchema } from '../src/editorial/contract.ts'
 import type { Curation, Packet, Pick } from '../src/editorial/contract.ts'
 
@@ -126,7 +127,9 @@ test('background knowledge must be claimed, and may not invent a link', () => {
 })
 test('ordinary writing is not mistaken for invented names or references', () => {
   const text = answer.picks[0].description, pier = first.packet.candidates.find(c => c.artist === 'Hollow Pier')!
-  assert.deepEqual(problems({ evidence_ids: ['c02-e1', 'c02-s1', 'c02'] }), [])
+  const mixed = checkCuration(first.packet, edit({ evidence_ids: ['c02-e1', 'c02-s1', 'c02'] }))
+  assert.deepEqual(mixed.dropped, [])
+  assert.deepEqual(resolvePick(mixed.accepted[0], first.keys).evidence, [first.keys.candidates.c02.evidence['c02-e1']])
   assert.match(problems({ evidence_ids: ['c02-e1', 'c01-s1'] }).join(), /unknown evidence/)
   assert.deepEqual(problems({ description: 'It’s a record I’d hand you, with a Night Ferry-sized swell. Try “Undertow Waltz.” If you like it, hear how the two MCs trade lines.' }), [])
   const packet = structuredClone(first.packet)

@@ -15,7 +15,7 @@ const stay = (begin?: number | null, end?: number | null) =>
 export function linkText(link: Link, name: Names): string {
   const from = name(link.from), to = name(link.to), who = link.via ? link.via + ' of ' + from : from
   const song = quote(link.examples[1]), other = quote(link.examples[0])
-  const roles = link.roles ? ' (' + link.roles.replace('drums (drum set)', 'drums') + ')' : ''
+  const roles = link.roles && link.songs[1] <= 1 ? ' (' + link.roles.replace('drums (drum set)', 'drums') + ')' : ''
   switch (link.kind) {
     case 'member': return from + ' has been a member of ' + to + '.'
     case 'alias': return from + ' performs as ' + to + '.'
@@ -55,7 +55,7 @@ export function headline(c: Candidate, name: Names, friend: string): string {
   const e = c.category === 'essential' ? undefined : c.evidence[0]
   if (!e) return 'One of ' + friend + '’s essentials'
   if (e.kind === 'similarity') {
-    const [x, y] = neighbors(c).map(n => n.anchor)
+    const [x = e.anchor, y] = neighbors(c).map(n => n.anchor)
     return y ? 'Between ' + x.name + ' and ' + y.name : 'A neighbor of ' + x.name
   }
   if (e.kind === 'style') return e.tags[0][0].toUpperCase() + e.tags[0].slice(1) + ', like ' + e.anchor.name

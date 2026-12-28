@@ -134,7 +134,7 @@ def parse(mbid: str, data: bytes) -> list[list]:
     return sorted(best.values(), key=lambda row: (-row[1], row[0]))
 
 
-def read_answers(path: Path) -> Iterator[dict]:
+def read_answers(path: Path, before_wave: int | None = None) -> Iterator[dict]:
     """The last answer for each artist wins. A crash can leave one unfinished line, which is dropped."""
     if not path.exists():
         return
@@ -143,7 +143,11 @@ def read_answers(path: Path) -> Iterator[dict]:
         offset = 0
         for line in file:
             if line.endswith(b"\n"):
-                last[json.loads(line)["mbid"]] = offset
+                row = json.loads(line)
+                # Later retries do not change the public answers used to plan an earlier wave.
+                if before_wave is not None and row["wave"] >= before_wave:
+                    break
+                last[row["mbid"]] = offset
             offset += len(line)
         for start in last.values():
             file.seek(start)
@@ -159,14 +163,14 @@ def trim_unfinished(path: Path) -> None:
             file.truncate(data.rfind(b"\n") + 1)
 
 
-def next_wave(answers: Path, size: int) -> list[str]:
+def next_wave(answers: Path, size: int, previous: set[str], wave: int) -> list[str]:
     """Artists seen beside the most seeds, using only public answers already received."""
-    seen: set[str] = set()
     lists: Counter[str] = Counter()
-    for row in read_answers(answers):
-        seen.add(row["mbid"])
+    for row in read_answers(answers, wave):
+        if row["mbid"] not in previous:
+            continue
         lists.update(item[0] for item in row.get("rows", []))
-    ranked = sorted((key for key in lists if key not in seen), key=lambda key: (-lists[key], key))
+    ranked = sorted((key for key in lists if key not in previous), key=lambda key: (-lists[key], key))
     return ranked[:size]
 
 
@@ -224,13 +228,18 @@ def acquire(store: LocalCatalogStore, approve: str, artists: int = DEFAULT_ARTIS
 
         with answers.open("a") as file:
             start = 0
+            approved: set[str] = set()
             for wave, end in enumerate(plan["wave_ends"], 1):
                 saved = work / f"wave-{wave}.json"
-                if saved.exists():
-                    seeds = json.loads(saved.read_text())
-                else:
-                    seeds = first if wave == 1 else next_wave(answers, end - start)
+                # Recompute from approved earlier waves only. Never send arbitrary IDs from a resume file.
+                seeds = first if wave == 1 else next_wave(answers, end - start, approved, wave)
+                if len(set(seeds) - approved) != end - start or len(seeds) != end - start:
+                    return {"complete": False, **_progress(done, artists)}
+                if saved.exists() and json.loads(saved.read_text()) != seeds:
+                    raise ValueError("Saved wave disagrees with the reviewed plan and public answers")
+                if not saved.exists():
                     atomic_write_json(saved, seeds)
+                approved.update(seeds)
                 start = end
                 for mbid in seeds:
                     if done.get(mbid) in ("ok", "empty"):
@@ -245,10 +254,12 @@ def acquire(store: LocalCatalogStore, approve: str, artists: int = DEFAULT_ARTIS
                     if len(done) % 100 == 0:
                         os.fsync(file.fileno())
                         log(f"{_now()} {json.dumps(_progress(done, artists))}")
-    failed = sum(status == "failed" for status in done.values())
-    if failed > MAX_FAILED_SHARE * len(done):
-        return {"complete": False, "retry": "Run the same command to ask again for failed artists", **_progress(done, artists)}
-    return publish(store.root, plan, answers)
+        if set(done) != approved or len(done) != plan["requests"]:
+            raise ValueError("Unexpected answer set")
+        failed = sum(status == "failed" for status in done.values())
+        if failed > MAX_FAILED_SHARE * len(done):
+            return {"complete": False, "retry": "Run the same command to ask again for failed artists", **_progress(done, artists)}
+        return publish(store.root, plan, answers)
 
 
 def _progress(done: dict[str, str], artists: int) -> dict:
@@ -322,6 +333,8 @@ def verify(root: Path, dataset_id: str) -> dict:
     manifest = json.loads((base / "manifest.json").read_text())
     if manifest["dataset_version"] != DATASET_VERSION or manifest["dataset_id"] != dataset_id:
         raise ValueError("Unsupported similarity dataset")
+    if not isinstance(manifest["files"], dict) or set(manifest["files"]) != {"edges.parquet", "lookups.parquet"}:
+        raise ValueError("Incomplete similarity dataset")
     for name, digest in manifest["files"].items():
         if sha256_file(ensure_safe_subpath(base, name)) != digest:
             raise ValueError("Altered similarity dataset")
@@ -337,7 +350,7 @@ def current_dataset(catalog: Path) -> tuple[Path, dict] | None:
         if sha256_file(base / "manifest.json") != pointer["manifest_sha256"]:
             return None
         return base, verify(root, pointer["dataset_id"])
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError, EOFError):
         return None
 
 

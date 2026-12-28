@@ -161,3 +161,29 @@ def test_popularity_adjustment_demotes_an_artist_who_appears_beside_everyone(tmp
         similarity.score_pairs(con, base, adjustment)
         return con.execute("SELECT b FROM pairs WHERE a = 'a' ORDER BY rank_a LIMIT 1").fetchone()[0]
     assert (nearest(0), nearest(.4)) == ("hub", "rare")
+
+
+def test_short_or_changed_waves_never_publish(store):
+    assert not run(store, lambda _: b"[]")["complete"]
+    assert similarity.current_dataset(store.root) is None
+    (work(store) / "wave-1.json").write_text('["m1","m2","unexpected"]')
+    with pytest.raises(ValueError, match="Saved wave"):
+        run(store, lambda _: pytest.fail("no request expected"))
+
+
+def test_resume_checks_derived_wave_before_request(store):
+    assert not run(store, limit=3)["complete"]
+    (work(store) / "wave-2.json").write_text('["unexpected","m8"]')
+    with pytest.raises(ValueError, match="Saved wave"):
+        run(store, lambda _: pytest.fail("no request expected"))
+
+
+def test_invalid_pointer_and_incomplete_digest_inventory(store):
+    run(store)
+    base, manifest = similarity.current_dataset(store.root)
+    del manifest["files"]["edges.parquet"]
+    (base / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="Incomplete"):
+        similarity.verify(store.root / "similarity", base.name)
+    (store.root / "similarity/current.json").write_text("null")
+    assert similarity.current_dataset(store.root) is None
