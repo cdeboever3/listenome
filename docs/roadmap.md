@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 through M4.95 are accepted and consolidated on `main` at the annotated `m4.95-complete` checkpoint. M5.3 is implemented and independently reviewed on `milestone/m5`. The initial six collections await listening review and explicit M5 acceptance. Consolidation, pushing, deployment and M6 have not started.
+M1 through M5 are accepted and consolidated on `main` at the annotated `m5-complete` checkpoint. The product owner reviewed and accepted the initial six personal and pairwise Discovery collections. Pushing, deployment, additional recommendation collections and M6 have not started.
 
 ## M1 — Foundation and design exploration
 
@@ -68,15 +68,15 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Integrated cached artwork consistently across Archive: primary square artwork column (144–170 px desktop) and uncropped 1–3 cover compositions in On This Day memories and seasonal banners (preserving observed-album vs nearby-representative provenance), 1–3 covers in Artist Spotlight, favorite-album cover shelves in Artist Profiles, hero covers on Album Profiles, and a compact 6-card Album Gallery plus inline thumbnails in Library, cleanly collapsing missing-artwork slots without oversized placeholders.
 - Verified with Python `pytest`, TypeScript `typecheck`, `lint`, unit tests, production build, and Playwright desktop/tablet/mobile visual checks in light and dark themes. Optional larger overnight batches (~9.1–9.5 hours for the remaining 9,277 eligible owner RGs) remain opt-in under owner control.
 
-## M5 — Compare and discovery (awaiting acceptance)
+## M5 — Compare and discovery (accepted at `m5-complete`)
 
 - Added pair selection, mirrored preferences, recording families, observed album groups, weighted genre tags and evidence links to both libraries. First recorded days open Pacific diaries. See [product direction](product.md#m5--shared-musical-interests-and-friend-powered-discovery).
 - Added deterministic artist, recording and shared-genre recommendations, with conservative checks for unresolved listening. The [methodology and private evaluation](compare.md) document the alternatives, ranking rules, metadata limitations and performance sample.
 - Checked the matching six-history generation across all 15 pairs and both directions. No private pair has named albums on both sides. All 495,569 qualifying plays were conserved. The private review file contains 164 suggestions. Independent review prompted title and same-name vetoes and a stricter discography breadth comparison.
 - Python and TypeScript tests, lint, typecheck, production build and synthetic Playwright checks passed. Desktop, tablet and phone captures in both themes are in the ignored screenshots directory.
-- Owner review should assess the usefulness of suggestions, the chart and the treatment of incomplete evidence. Group UI, aligned historical periods, listening attribution, external recommendations and relationship graphs were outside this initial pass. M5.2 and M5.3 add research-backed discovery. Next step is owner acceptance before consolidation.
+- Group UI, aligned historical periods, listening attribution, external recommendations and relationship graphs were outside this initial pass. M5.2 and M5.3 added research-backed discovery, and the product owner accepted M5 for consolidation at `m5-complete`.
 
-### M5 refinement — Musical relationships and editorial discovery (awaiting acceptance)
+### M5 refinement — Musical relationships and editorial discovery (accepted with M5)
 
 - Recordings are now Songs. Albums can start from songs both people played, without claiming album playback.
 - Suggestions use documented MusicBrainz relationships and specific tags. Broad genres no longer count as similarity. See the [comparison of strategies](compare.md#comparing-sources-of-evidence).
@@ -85,7 +85,7 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - The [offline curator](editorial.md) is ready with a fictional collection and a dry run for all 30 directions. No real data has been sent.
 - **Owner decisions.** The visual design, the ListenBrainz acquisition, the curator's exact payload, service and cost, covers for suggested albums, and whether saved picks should last.
 
-## M5.1 — Similarity catalog and editorial discovery (ready for product-owner review)
+## M5.1 — Similarity catalog and editorial discovery (accepted with M5)
 
 - Found no bulk similarity export. Built a [similarity catalog](similarity.md) of 2.8 million artist pairs from 20,000 public requests, with no failures.
 - Rebuilt the [ranking](compare.md#how-suggestions-earn-a-place). In a [blinded reading](compare.md#comparing-sources-of-evidence) of all 30 directions, 71% of its picks were good, against 30% for the M5 genre method. One reader rated them, and on untouched directions the figure was 65%.
@@ -96,10 +96,10 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Imports now merge [newer exports that overlap](imports.md#newer-exports-that-overlap) older ones. With approval, the new export was imported on 2026-12-26 and the Compare matches rebuilt. The curator packets were prepared again and have not been sent. The evaluation still describes the earlier history.
 - Audited [every link sentence](compare.md#comparing-sources-of-evidence) shown with a suggestion, and fixed the rules that overstated guest spots, remixes, brief members and executive producers. Curator packets now carry the [full credit and its scope](editorial.md). They were prepared again and have not been sent.
 - Prepared a [two-direction curator pilot](editorial.md#a-blinded-comparison) with a blinded comparison. The curator may now add an artist's history from its own knowledge, labelled for checking. With approval, it was sent on 2026-12-26. The planned ratings are superseded by the direct M5.2 review.
-- **Needs the owner's decision.** Sending the packets to a model service, contacting MetaBrainz, and acceptance. The similarity [license question](similarity.md#policy-and-license) must be settled before any commercial or hosted use.
+- **Remaining decisions.** Sending batch packets to a model service and contacting MetaBrainz remain deferred. The similarity [license question](similarity.md#policy-and-license) must be settled before any commercial or hosted use.
 - **Next for quality.** Ratings from the listeners themselves, better detection of holiday listening, and a trial of [shared audiences](similarity.md#could-we-compute-similarity-ourselves) for artists the endpoint does not know.
 
-## M5.2 — Musical research (reference collection reviewed)
+## M5.2 — Musical research (reference collection accepted with M5)
 
 - With separate approval for hosted processing of one pair and public music searches, the development agent followed leads across two collections, MusicBrainz credits, ListenBrainz associations and public sources. Four of five artists fell outside the automatic shelf. The retained artist has a different starting album.
 - [Research tools and workflow](music-agent.md) cover compact read-only queries, personal listening evidence, separate public summaries, the validated private release and rollback. Compare presents five picks and eleven source links. Automatic picks, profile navigation and saved lists remain available. No ranking or import rules changed.
@@ -107,7 +107,7 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Verified with the project suite, synthetic captures and a private layout check at 1440 and 390 pixels without private screenshots. The existing performance benchmark reported zero errors or external requests. No all-pairs recommendation run or new inference job.
 - The owner endorsed the five recommendations as the reference for future work. Keep the original private evidence, sources, drafts, receipt and release. M5.3 acquired the four missing covers with approval.
 
-## M5.3 — Personal Discovery and milestone review
+## M5.3 — Personal Discovery and milestone review (accepted at `m5-complete`)
 
 - Added a personal Discovery destination. Compare opens Curated when the direction and filters support it, with Automatic as an alternative or fallback. Both preserve evidence, starting points, local profile navigation and independent saved choices. Personal Discovery has an empty state for listeners without a published collection.
 - The [musical research agent](music-agent.md) follows relevant questions through local evidence, MusicBrainz discographies and credits, private ListenBrainz session ranks and targeted public sources. Its [standalone brief](../agents/music-research.md) covers privacy, verification, authorship and handoff. No ranking optimization or further blinded evaluation was undertaken.
@@ -115,7 +115,7 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Acquired the four original missing covers, then 17 of 18 remaining groups. The browser decoded 29 covers. One record retains its typographic placeholder. The six archived receipts reproduce their digests. Public output checks found no private release ID, note headlines or selected citation links.
 - **Independent review** covered the entire branch from `m4.95-complete`, including overlay and playback semantics, comparison, album inference, similarity integrity, credit interpretation, ranking, research and external processing, releases, saves, Discovery, build exclusions, failure handling and reproducibility. Fixes included validating resumed similarity waves, aligning example credits, preserving supported evidence, fixing a sparse-neighbor crash and isolating listener state. The reviewer rechecked the changes and ran 69 focused synthetic tests. No material findings remain open.
 - **Verification** passed on the pinned runtime, including lint, typecheck, 145 Node tests, 63 Python tests, production build, 43 browser tests, comparison and memory audits, private benchmark and six-context loopback inspection. Synthetic desktop, tablet and phone captures cover both themes. The benchmark and private collection checks recorded zero errors or outbound requests.
-- **Next decision** is lightweight owner review of the records and explicit M5 acceptance. Do not expand the remaining five personal and 25 directional contexts without a new scope decision. After acceptance follow AGENTS.md for local fast-forward, annotated tag, merged-branch cleanup and verification. A push needs explicit approval. M6 remains closed.
+- **Acceptance and status.** The product owner reviewed the personal and pairwise Discovery collections and accepted M5. Consolidated onto `main` and tagged `m5-complete` with all private research artifacts, editorial releases, saved recommendations, similarity catalogs and artwork caches preserved. Do not expand the remaining five personal and 25 directional contexts without a new scope decision. Pushing, deployment and M6 remain closed pending explicit approval.
 
 ### Future musical research
 
