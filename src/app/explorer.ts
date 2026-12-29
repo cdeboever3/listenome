@@ -10,7 +10,7 @@ import { initialQuery, range } from './query.ts'
 export type EntityKind = 'artist' | 'album' | 'track'
 export type EntityRoute = { kind: EntityKind; id: string }
 export type HistoryChart = 'heatmap' | 'streamgraph' | 'ranks' | 'activity'
-export type Area = 'library' | 'history' | 'memories' | 'compare'
+export type Area = 'library' | 'history' | 'memories' | 'compare' | 'discovery'
 export type Destination = CalendarPeriod | null
 
 export type CompareState = {
@@ -101,7 +101,7 @@ function option<T extends string>(choices: T[], value: string | null, fallback: 
 function read(data: History, privateData: boolean): Explorer {
   const [path, search] = location.hash.slice(1).split('?')
   const [, area, scale, key, profileKind, profileId] = path.split('/')
-  const state = defaults(data, area === 'library' || area === 'memories' || area === 'compare' ? area : 'history')
+  const state = defaults(data, area === 'library' || area === 'memories' || area === 'compare' || area === 'discovery' ? area : 'history')
   if (privateData) return state
 
   const params = new URLSearchParams(search)

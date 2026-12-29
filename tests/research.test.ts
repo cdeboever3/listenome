@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { current, rollback, write } from '../scripts/editorial.ts'
-import { pair, research } from '../scripts/research.ts'
+import { pair, personal, research } from '../scripts/research.ts'
+import { releasedCovers } from '../scripts/research-queue.ts'
+import { matchesSource } from '../src/editorial/contract.ts'
 import { coverQueue, publishResearch, sessionFor, validate } from '../scripts/research-release.ts'
 import type { Draft } from '../scripts/research-release.ts'
 import { reconcile } from '../src/analytics/reconcile.ts'
@@ -76,7 +78,7 @@ test('research can choose outside the automatic pool, but requires its own exact
   assert.equal(restoreResearch(a, b, overlay, { ...note, start: { ...note.start, title: 'Other' } }), null)
   assert.throws(() => validate({ ...data, digest: 'changed' }, session, [draft], sources))
   assert.throws(() => validate({ ...data, recipient: b, friend: a }, session, [draft], sources))
-  for (const change of [{ group: 'night-ferry-1' }, { artist: 'absent' }, { familiar: ['absent'] }, { recipientSongs: [draft.friendSong] },
+  for (const change of [{ group: 'night-ferry-1' }, { artist: 'absent' }, { familiar: ['absent'] }, { recipientSongs: [draft.friendSong!] },
     { friendSong: 'unknown' }, { citations: [] }, { citations: ['missing'] }, { headline: '<b>Markup</b>' },
     { description: 'You have never heard this. Try it.' }, { description: 'You would like Brian Eno. Try it.' }])
     assert.throws(() => validate(data, session, [{ ...draft, ...change }], sources))
@@ -108,4 +110,79 @@ test('a failed or changed draft leaves the release alone, and rollback retains s
   assert.throws(() => publish(hash))
   assert.equal(current(root)?.release_id, second)
   assert.equal(rollback(root, first).directions[0].picks[0].research?.sources[0].summary, source.summary)
+})
+
+const solo = { ...personal(history, overlay, 'mira'), digest: 'demo',
+  records: [{ artist: 'unheard', name: 'Wind Table', group: 'wind', title: 'Lines', year: 2001, kind: 'Album', credit: 'Wind Table' }] }
+const ownSession = sessionFor(solo, 'music researcher')
+const ownDraft: Draft = {
+  ...draft, artist: 'unheard', group: 'wind', friendSong: null, category: 'outside',
+  recipientSongs: ['recording-night-ferry-2-1'], headline: 'Inside the piano',
+  description: 'Play “Passenger in Blue” by Night Ferry again. Follow the kick drum into the piano strokes of Wind Table.',
+}
+const ownSources = { band: { ...source, group: 'wind', summary: 'Wind Table recorded Lines inside a piano factory.' } }
+
+test('personal research has only one side and can choose beyond the entire archive', () => {
+  assert.equal(ownSession.context.friend, null)
+  assert.deepEqual(ownSession.automatic, [])
+  assert.throws(() => personal(history, overlay, 'mira:rowan'))
+  assert.throws(() => research(solo, { op: 'profile', side: 'friend' }))
+  assert.throws(() => research(solo, { op: 'candidates' }))
+  assert.throws(() => research(solo, { op: 'artist', key: draft.artist }))
+  assert.equal(research(solo, { op: 'artist', key: 'night-ferry' }).friend, null)
+  assert.doesNotMatch(JSON.stringify(research(solo, { op: 'reference', key: 'night-ferry' })), /hollow-pier|rowan-vale/)
+  const note = validate(solo, ownSession, [ownDraft], ownSources).direction.picks[0]
+  assert.equal(note.start.support, 'our_suggestion')
+  assert.equal(note.research?.record?.name, 'Wind Table')
+  const item = restoreResearch(a, null, overlay, note)!
+  assert.equal(item.artist.localId, '')
+  assert.equal(item.here, undefined)
+  assert.equal(item.albums[0].observed, null)
+  assert.equal(restoreResearch(a, b, overlay, note), null)
+  assert.equal(restoreResearch(a, null, overlay, validate(data, session, [draft], sources).direction.picks[0]), null)
+  assert.throws(() => validate(data, ownSession, [ownDraft], ownSources))
+  for (const change of [{ friendSong: draft.friendSong }, { familiar: [draft.artist] }, { group: 'unknown' },
+    { recipientSongs: [draft.friendSong!] }, { category: 'deeper' as const }])
+    assert.throws(() => validate(solo, ownSession, [{ ...ownDraft, ...change }], ownSources))
+})
+
+test('publication replaces only the named context, retains provenance and rolls back the entire set', t => {
+  const root = mkdtempSync(join(tmpdir(), 'listenome-contexts-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  const put = (id: string, file: string, body: unknown) => write(join(root, 'research', id, file + '.json'), JSON.stringify(body))
+  for (const [id, ctx, d, refs] of [['pair', session, draft, sources], ['solo', ownSession, ownDraft, ownSources]] as const) {
+    put(id, 'session', ctx)
+    put(id, 'draft', [d])
+    put(id, 'sources', refs)
+  }
+  const publish = (id: string, ctx: typeof data | typeof solo) =>
+    publishResearch(root, id, ctx, publishResearch(root, id, ctx).digest!).release!
+  const first = publish('pair', data), second = publish('solo', solo)
+  const both = current(root)!
+  assert.deepEqual(both.directions.map(d => [d.friend, d.researcher]), [[b.query.listenerId,'fictional'],[null,'music researcher']])
+  const input = { history, overlay, digest: 'demo', covers: new Set<string>() }
+  assert.equal(releasedCovers(both, input).albums.length, 2)
+  const more = { ...both, directions: [...both.directions, { ...both.directions[0], recipient: history.listeners[2].id }] }
+  const queue = releasedCovers(more, input)
+  assert.equal(queue.picks, 3)
+  assert.equal(queue.albums.length, 2)
+  assert.equal(queue.albums[0].lead, 2)
+  assert.equal(releasedCovers(more, { ...input, covers: new Set([draft.group]) }).ready, 2)
+  assert.throws(() => releasedCovers(more, { ...input, digest: 'stale' }))
+  assert.doesNotMatch(JSON.stringify(queue), /mira-ellis|rowan-vale|inez-marsh|listenerId|recipient|friendSong/)
+  const wrong = structuredClone(more)
+  wrong.directions[2].picks[0].familiar = ['missing']
+  assert.throws(() => releasedCovers(wrong, input))
+  const binding = { source_history_sha256: 'demo', generation_id: 'demo', snapshot_id: 'demo',
+    catalog_fingerprint: 'demo', similarity_version: overlay.similarity!.version }
+  assert.ok(matchesSource(both, binding))
+  for (const directions of [[both.directions[0], both.directions[0]], [{ ...both.directions[0], friend: null }],
+    [{ ...both.directions[1], friend: b.query.listenerId }], [{ ...both.directions[0], friend: a.query.listenerId }]])
+    assert.equal(matchesSource({ ...both, directions }, binding), false)
+  put('solo', 'draft', [{ ...ownDraft, headline: 'A different angle' }])
+  publish('solo', solo)
+  assert.deepEqual(current(root)!.directions[0], both.directions[0])
+  assert.equal(current(root)!.directions.length, 2)
+  assert.equal(rollback(root, first).directions.length, 1)
+  assert.deepEqual(rollback(root, second), both)
 })

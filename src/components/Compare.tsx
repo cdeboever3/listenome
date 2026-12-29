@@ -21,7 +21,7 @@ type Props = {
   data: History
   privateData: boolean
   listener: Listener
-  peer: Listener
+  peer: Listener | null
   query: Query
   state: CompareState
   change: (changes: Partial<CompareState>) => void
@@ -46,10 +46,14 @@ export function Compare(props: Props) {
     })
     return () => { active = false }
   }, [overlay, data])
-  if (overlay === undefined) return <p role="status">Matching the two libraries…</p>
-  if (!overlay) return <p role="status">Compare needs a prepared history with matching local catalog data.
+  if (overlay === undefined) return <p role="status">{props.peer ? 'Matching the two libraries…' : 'Opening Discovery…'}</p>
+  if (!overlay) return <p role="status">{props.peer ? 'Compare' : 'Discovery'} needs a prepared history with matching local catalog data.
     You can still explore each library or switch to the demo.</p>
-  return <Pair {...props} overlay={overlay} />
+  const { listener, peer, open } = props
+  if (peer) return <Pair {...props} peer={peer} overlay={overlay} />
+  const a = library(data, overlay, listener, 'count', 'personal', false)
+  return <Discovery key={listener.id} {...props} a={a} b={null} overlay={overlay} left={listener.name} right={listener.name}
+    profile={profileLink(open, 'count')} />
 }
 
 // Returning from a profile usually revisits the same two full histories.
@@ -124,7 +128,16 @@ function SongAlbums({ rows, data, overlay, expanded, toggle, a, b, left, right, 
   })}</div>
 }
 
-function Pair({ data, listener, peer, query, state, change, open, overlay, privateData }: Props & { overlay: Overlay }) {
+function profileLink(open: Props['open'], metric: Query['metric']) {
+  return function profile(side: Side, item: Interest, type: Lens, label: string, id: string) {
+    const kind = type === 'genre' ? 'artist' : type === 'recording' ? 'track' : type
+    return <button className="pair-link" data-nav-focus={id} onClick={event =>
+      open({ ...side.query, metric: item.share ? metric : 'count' }, { kind, id: item.localId }, event.currentTarget)}>
+      {label} <ArrowUpRight aria-hidden="true" /></button>
+  }
+}
+
+function Pair({ data, listener, peer, query, state, change, open, overlay, privateData }: Props & { overlay: Overlay; peer: Listener }) {
   const { metric, view } = query
   const { strict, lens, find, order, expanded } = state
   const a = useMemo(() => library(data, overlay, listener, metric, view, strict),
@@ -153,12 +166,7 @@ function Pair({ data, listener, peer, query, state, change, open, overlay, priva
   const firsts = useMemo(() => compareRows(a,b,'artist','shared')
     .filter(({a,b}) => a!.plays >= 5 && b!.plays >= 5).slice(0,4), [a,b])
 
-  function profile(side: Side, item: Interest, type: Lens, label: string, id: string) {
-    const kind = type === 'genre' ? 'artist' : type === 'recording' ? 'track' : type
-    return <button className="pair-link" data-nav-focus={id} onClick={event =>
-      open({ ...side.query, metric: item.share ? metric : 'count' }, { kind, id: item.localId }, event.currentTarget)}>
-      {label} <ArrowUpRight aria-hidden="true" /></button>
-  }
+  const profile = profileLink(open, metric)
   function evidence(side: Side, name: string, item?: Interest) {
     if (!item) return <div>{name} · No match recorded</div>
     const top = lens === 'genre' ? [...side.items.artist.values()].filter(x => x.share && x.labels.includes(item.key))
@@ -274,7 +282,7 @@ function Pair({ data, listener, peer, query, state, change, open, overlay, priva
         </div>)}
       </section>}
     </div>
-    <Discovery a={a} b={b} data={data} overlay={overlay} left={left} right={right} state={state} change={change}
+    <Discovery key={listener.id + '|' + peer.id} a={a} b={b} data={data} overlay={overlay} left={left} right={right} state={state} change={change}
       profile={profile} privateData={privateData} />
   </div>
 }

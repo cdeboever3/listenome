@@ -34,7 +34,7 @@ export function resolveHarmonizedKey(overlay: Overlay, level: Level, id: string,
   return entry && (entry.status === 'verified' || (!strict && entry.status === 'probable')) ? entry.key : null
 }
 
-function blank(key: string, name: string, credit = '', localId = ''): Interest {
+export function blank(key: string, name: string, credit = '', localId = ''): Interest {
   return { key, name, credit, localId, plays: 0, ms: 0, share: null, first: '', last: '',
     labels: [], families: new Set(), sleeves: new Map() }
 }

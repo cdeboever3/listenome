@@ -1,6 +1,6 @@
 # Listenome implementation roadmap
 
-M1 through M4.95 are accepted and consolidated on `main` at the annotated `m4.95-complete` checkpoint. M5 is implemented on `milestone/m5` and awaits product-owner review. Consolidation, pushing, deployment and M6 have not started.
+M1 through M4.95 are accepted and consolidated on `main` at the annotated `m4.95-complete` checkpoint. M5.3 is implemented and independently reviewed on `milestone/m5`. The initial six collections await listening review and explicit M5 acceptance. Consolidation, pushing, deployment and M6 have not started.
 
 ## M1 — Foundation and design exploration
 
@@ -74,7 +74,7 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - Added deterministic artist, recording and shared-genre recommendations, with conservative checks for unresolved listening. The [methodology and private evaluation](compare.md) document the alternatives, ranking rules, metadata limitations and performance sample.
 - Checked the matching six-history generation across all 15 pairs and both directions. No private pair has named albums on both sides. All 495,569 qualifying plays were conserved. The private review file contains 164 suggestions. Independent review prompted title and same-name vetoes and a stricter discography breadth comparison.
 - Python and TypeScript tests, lint, typecheck, production build and synthetic Playwright checks passed. Desktop, tablet and phone captures in both themes are in the ignored screenshots directory.
-- Owner review should assess the usefulness of suggestions, the chart and the treatment of incomplete evidence. Group UI, aligned historical periods, listening attribution, external recommendations and graph or AI discovery remain outside M5. Next step is owner acceptance before consolidation.
+- Owner review should assess the usefulness of suggestions, the chart and the treatment of incomplete evidence. Group UI, aligned historical periods, listening attribution, external recommendations and relationship graphs were outside this initial pass. M5.2 and M5.3 add research-backed discovery. Next step is owner acceptance before consolidation.
 
 ### M5 refinement — Musical relationships and editorial discovery (awaiting acceptance)
 
@@ -99,13 +99,27 @@ Archive provides a shared light and dark shell. Monthly totals align with the fe
 - **Needs the owner's decision.** Sending the packets to a model service, contacting MetaBrainz, and acceptance. The similarity [license question](similarity.md#policy-and-license) must be settled before any commercial or hosted use.
 - **Next for quality.** Ratings from the listeners themselves, better detection of holiday listening, and a trial of [shared audiences](similarity.md#could-we-compute-similarity-ourselves) for artists the endpoint does not know.
 
-## M5.2 — Musical research (ready for product-owner review)
+## M5.2 — Musical research (reference collection reviewed)
 
 - With separate approval for hosted processing of one pair and public music searches, the development agent followed leads across two collections, MusicBrainz credits, ListenBrainz associations and public sources. Four of five artists fell outside the automatic shelf. The retained artist has a different starting album.
 - [Research tools and workflow](music-agent.md) cover compact read-only queries, personal listening evidence, separate public summaries, the validated private release and rollback. Compare presents five picks and eleven source links. Automatic picks, profile navigation and saved lists remain available. No ranking or import rules changed.
 - Independent review prompted tighter relationship output, stronger checks for source links and dates, digest checks for resolved picks and explicit cover queue approval. One starting cover was cached. Four missing records have a separate offline queue.
 - Verified with the project suite, synthetic captures and a private layout check at 1440 and 390 pixels without private screenshots. The existing performance benchmark reported zero errors or external requests. No all-pairs recommendation run or new inference job.
-- **Next** — Review the actual records in Compare. Consider focused recording and credit queries after feedback. Leave a hosted agent, conversational UI, broad evaluation and mass curation deferred. Retain `milestone/m5` until explicit acceptance. No merge, tag, push, deployment or M6.
+- The owner endorsed the five recommendations as the reference for future work. Keep the original private evidence, sources, drafts, receipt and release. M5.3 acquired the four missing covers with approval.
+
+## M5.3 — Personal Discovery and milestone review
+
+- Added a personal Discovery destination. Compare opens Curated when the direction and filters support it, with Automatic as an alternative or fallback. Both preserve evidence, starting points, local profile navigation and independent saved choices. Personal Discovery has an empty state for listeners without a published collection.
+- The [musical research agent](music-agent.md) follows relevant questions through local evidence, MusicBrainz discographies and credits, private ListenBrainz session ranks and targeted public sources. Its [standalone brief](../agents/music-research.md) covers privacy, verification, authorship and handoff. No ranking optimization or further blinded evaluation was undertaken.
+- With explicit approval for hosted research and artwork, one recipient now has five personal picks and five incoming collections of five. The 30 picks include the original five unchanged, with 56 source links in total. Sixteen of the 20 new pairwise choices were outside their automatic shelves. Private session timestamps span about 7 minutes 45 seconds from setup through the last publication, excluding preparation, cover downloads and verification. No new paid inference job ran. Exact session cost was unavailable.
+- Acquired the four original missing covers, then 17 of 18 remaining groups. The browser decoded 29 covers. One record retains its typographic placeholder. The six archived receipts reproduce their digests. Public output checks found no private release ID, note headlines or selected citation links.
+- **Independent review** covered the entire branch from `m4.95-complete`, including overlay and playback semantics, comparison, album inference, similarity integrity, credit interpretation, ranking, research and external processing, releases, saves, Discovery, build exclusions, failure handling and reproducibility. Fixes included validating resumed similarity waves, aligning example credits, preserving supported evidence, fixing a sparse-neighbor crash and isolating listener state. The reviewer rechecked the changes and ran 69 focused synthetic tests. No material findings remain open.
+- **Verification** passed on the pinned runtime, including lint, typecheck, 145 Node tests, 63 Python tests, production build, 43 browser tests, comparison and memory audits, private benchmark and six-context loopback inspection. Synthetic desktop, tablet and phone captures cover both themes. The benchmark and private collection checks recorded zero errors or outbound requests.
+- **Next decision** is lightweight owner review of the records and explicit M5 acceptance. Do not expand the remaining five personal and 25 directional contexts without a new scope decision. After acceptance follow AGENTS.md for local fast-forward, annotated tag, merged-branch cleanup and verification. A push needs explicit approval. M6 remains closed.
+
+### Future musical research
+
+Use the same scoped queries and cited evidence for research-backed artist profiles, musical relationship exploration, musical neighborhoods, personalized discography guides, curated listening journeys, historical context for On This Day and conversational Ask Listenome. A persistent Discovery Library could retain journeys and track subsequent appearances in recorded history, with coverage caveats. Decide storage, consent and infrastructure from concrete use. No hosted agent platform, graph or vector database, orchestration service or cloud rollout is part of this milestone.
 
 ## M6 — Private Cloudflare deployment and sharing (requires explicit approval)
 

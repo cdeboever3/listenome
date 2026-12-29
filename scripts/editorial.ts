@@ -20,6 +20,7 @@ import type { History } from '../src/domain/model.ts'
 import { ManualExport, OpenAIBatch, estimate, finished, parseAnswers, prices, proposedModel } from './editorial-backend.ts'
 import type { CurationBackend, CurationResult, RemoteBatch } from './editorial-backend.ts'
 import { output } from './files.ts'
+import { demoPersonal } from './demo-personal.ts'
 import { openPrivate } from './private.ts'
 
 export const sha256 = (text: string | Buffer) => createHash('sha256').update(text).digest('hex')
@@ -58,13 +59,17 @@ export function prepareDirections(history: History, overlay: Overlay, salt: stri
     ? [] : [prepareDirection(a, b, overlay, salt)]))
 }
 /** “mira:rowan” means Mira receives from Rowan. A prefix is enough when it fits one listener. */
+export function listenerId(history: History, text: string) {
+  const found = history.listeners.filter(l => text && l.name.toLowerCase().startsWith(text.toLowerCase()))
+  if (found.length !== 1) throw Error('Choose one listener unambiguously')
+  return found[0].id
+}
 export function directionIds(history: History, wanted: string[]): [string, string][] {
-  const find = (text = '') => {
-    const found = history.listeners.filter(l => text && l.name.toLowerCase().startsWith(text.toLowerCase()))
-    if (found.length !== 1) throw Error('Name one listener on each side, as recipient:friend')
-    return found[0].id
-  }
-  return wanted.map(x => { const [me, friend] = x.split(':'); return [find(me), find(friend)] })
+  return wanted.map(x => {
+    const [me, friend, extra] = x.split(':')
+    if (extra !== undefined) throw Error('Choose recipient:friend')
+    return [listenerId(history, me), listenerId(history, friend)]
+  })
 }
 export function prepareDirection(a: Side, b: Side, overlay: Overlay, salt: string): Prepared {
   const recipient = a.query.listenerId, friend = b.query.listenerId
@@ -291,7 +296,12 @@ export function demoRelease(answers: Record<string, unknown>) {
     job.directions.push(d)
     job.results[d.id] = { id: d.id, value }
   }
-  return { job, ...assemble(job, '2026-01-01T00:00:00.000Z') }
+  const { release, totals } = assemble(job, '2026-01-01T00:00:00.000Z')
+  const picks = demoPersonal()
+  const { directions, release_version, generated_at_utc, bindings } = release
+  directions.push({ recipient: 'mira-ellis', friend: null, status: 'curated', input_sha256: sha256(JSON.stringify(picks)), picks })
+  release.release_id = releaseId({ release_version, generated_at_utc, bindings, directions })
+  return { job, release, totals }
 }
 
 /** Counts and costs only. */

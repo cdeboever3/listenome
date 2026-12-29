@@ -187,3 +187,19 @@ def test_invalid_pointer_and_incomplete_digest_inventory(store):
         similarity.verify(store.root / "similarity", base.name)
     (store.root / "similarity/current.json").write_text("null")
     assert similarity.current_dataset(store.root) is None
+
+
+def test_research_can_follow_a_neighbor_outside_every_library(store):
+    from catalog.research import neighbors
+
+    seed = "00000000-0000-0000-0000-000000000001"
+    run(store, lambda key: json.dumps([{"artist_mbid": k, "score": s, "reference_mbid": key}
+                                       for k, s in (ROWS[key] + ([(seed, 3)] if key == "m8" else []))]).encode())
+    _, manifest = similarity.current_dataset(store.root)
+    with duckdb.connect() as con:
+        con.execute("""ATTACH ':memory:' AS cat; CREATE SCHEMA cat.mb_core;
+                       CREATE TABLE cat.mb_core.artist AS SELECT 'm8' gid, 'Public artist' AS name""")
+        assert neighbors(con, store.root, seed, manifest["dataset_id"]) == [
+            {"key": "m8", "name": "Public artist", "rank": 2, "farther": None}]
+        with pytest.raises(ValueError):
+            neighbors(con, store.root, seed, "stale")

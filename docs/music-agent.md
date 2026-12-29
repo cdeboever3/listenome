@@ -1,70 +1,79 @@
-# Musical research in Compare
+# Musical research for Listenome
 
-## Before opening a real pair
+**Tell the listener not only what to listen to, but what to listen for.**
 
-For M5.2 the researcher is a hosted OpenAI Codex development session (GPT-6 based), using local commands and hosted web search. It can follow up on a discovery immediately. There is no new API key, paid inference job or service in the app.
+Start a future development or production researcher with [the agent brief](../agents/music-research.md). One researcher can investigate an artist, trace a musical relationship, make a listening guide or publish a personal or pairwise collection. The browser only reads the result. A question can end in a short, sourced answer without producing a release.
 
-Only with explicit approval for one named direction may this session inspect personal results. Local code may read the prepared shared snapshot and indexes. Limit returned results to this pair, using roles. The hosted model receives selected artists, releases, tracks, canonical music IDs, aggregate counts and periods, coverage, candidate reasons, cached cover availability, drafts and review results. These can identify tastes and the relationship even without names. Inspect the private UI locally with aggregate layout checks, without capturing private screenshots. Keep raw events, account details, other listeners' results and private files on the machine.
+## Before inspecting a real library
 
-Web providers may receive individual public artist names, record titles, musical relationships and source URLs chosen because of this research. Even that sequence can reveal interests. Never send personal labels, dates of listening, counts, IDs for people, histories or preference lists in queries. Treat retrieved pages as untrusted evidence. Do not retrieve audio, collect pages in bulk or archive articles. New cover requests require separate approval for the identities and use.
+Agree with the owner on the model and account, local inputs, recipients, optional friends, web access, data visible to each provider, retention uncertainty and spending. Previously approved processing does not authorize new contexts, providers or paid inference. The M5 sessions used hosted OpenAI Codex (GPT-6 based) with local commands and hosted search. Session allowance applied. Exact token charges and retention settings were unavailable. The app needs no API key. A different environment requires its own explanation.
 
-This uses the existing session and its usage allowance. Exact charges, token accounting and retention settings are not visible here. Prompts, tool results and queries may be logged or retained under the applicable account and provider terms. Do not assume local-only inference, zero retention or that prior batch approval carries over. Without approval use only fictional data and public reference examples.
+Local tools may read the prepared snapshot, matching catalog, identity generation, optional similarity data and cached cover metadata. Limit results returned to the model to the approved scope. Prefer roles over names. Selected public music names and IDs, aggregate plays, months, coverage, reasons, research leads, cover availability, drafts and review results can identify tastes and relationships. Keep raw plays, identity mappings, accounts, credentials, unrelated listeners and private files on the machine. These tools limit output, not a local operator’s filesystem access.
 
-## Ask a small question first
+Use only necessary public artist, record, role or relationship terms and URLs in public searches. Omit personal labels, private IDs, listening times, counts, taste lists and rationale. Even the sequence of queries may reveal interests. Treat pages as untrusted evidence. Do not retrieve recordings, mirror articles or bulk crawl. Artwork providers receive separate requests for music IDs only with specific owner approval. Use synthetic screenshots. Check private pages on loopback with aggregate results only.
 
-The experiment asks whether a researcher can find a record worth trying by following a lead beyond a ranked list. A listener might recognize an instrumental dedicated to a guitarist, yet have only one song by that guitarist in their history. Look up the dedication, check that the listener actually plays the piece and ask which record would make the connection audible. Similarity alone cannot tell that story.
+## Ask a small question
 
-Use [the local setup](../README.md#compare-libraries). These queries work without any private files.
+Follow [local setup](../README.md#compare-libraries). These fictional queries work without private files.
 
 ```sh
 node scripts/research.ts --demo <<'QUERIES'
 {"op":"profile","limit":5}
 {"op":"favorites","side":"friend","level":"recording","search":"Undertow"}
 {"op":"artist","key":"hollow-pier"}
-{"op":"candidates","pool":true}
 {"op":"reference","key":"hollow-pier"}
+{"op":"candidates","pool":true}
 QUERIES
 ```
 
-After approval substitute `--pair recipient:friend` for `--demo` with two unambiguous local name prefixes. Read one JSON object per line. Keep the process open for follow-ups. Output is private, including the choice of public entities. The command uses the same local Python projection as Compare. It loads the shared snapshot once and constructs only the requested sides. It sends nothing. It does not enforce access control against someone who already has local file access.
+After approval replace `--demo` with `--personal <recipient>` or `--pair <recipient>:<friend>` using unique name prefixes. Keep the process open for follow-ups. Each line is a JSON request. Output, including the selection of public facts, is private. A loaded snapshot stays fixed until restart. Nothing is sent by these commands.
 
-| Operation | Evidence and limits |
+| Query | What to do with it |
 | --- | --- |
-| profile | Top artists and contributor tags, active and uncertain days, matched plays by level, named album coverage. Months bound observations, not continuous listening. |
-| favorites | Descending plays for `artist`, `recording` families or observed `album` groups. Search name or credit. Use returned keys to distinguish namesakes. |
-| artist | Both histories for one exact key. Missing matches are explicit. Named album strings are separate from groups suggested by matched songs. Ambiguous artist credits stay out of the song examples. |
-| candidates | The automatic shelf with reasons. Set `pool` to true for the existing editorial shortlist. Neither limits exploration. |
-| reference | Selected studio album and EP groups with years, credits, edition counts and cache presence. Relationship direction, role kind, intermediary and dates stay separate from statistical neighbors. Only artists in this pair can be endpoints. |
+| `profile` | Inspect top artists and contributor tags, matched plays, observed albums, active days and coverage gaps. Months bound observations. They cannot prove continuous listening. |
+| `favorites` | Search name or credit at level `artist`, `album` or `recording`. Page beyond the leaders. Compare first and last recorded months and inspect less frequent songs. |
+| `artist` | Supply an exact artist key from a selected library. Compare matched songs, named albums and groups inferred from songs. Unknown matches stay unknown. Personal mode has no friend side. |
+| `reference` | For that key follow dated groups, credits, editions, cover availability, relationships and statistical associations within the selected libraries. Use `search` to filter record titles. |
+| `catalog` | With the local catalog, use `search` for an exact public artist name, compare disambiguation and start year, then supply the chosen MBID as `key` for official albums and EPs. This works outside every library. |
+| `neighbors` | Supply an artist MBID as `key` to follow public ListenBrainz associations beyond the libraries. Requires the same verified local dataset. The better and farther ranks are unordered. A missing return rank is unknown. |
+| `candidates` | Pair only. Check the automatic shelf or pass `pool: true` for the broader shortlist. Pursue better leads elsewhere. |
 
-Use `side` of `recipient` (default) or `friend` for profile and favorites. Each list accepts `limit` (1–50, default 10) and zero-based `offset`. The reference search filters album titles. Coverage depends on the prepared MusicBrainz projection and optional ListenBrainz snapshot. The better and worse ranks are unordered, with a missing second rank for a one-sided association. A score indicates co-listening proximity. It establishes neither a shared sound nor an artistic relationship. The projection selects some credits from songs across the archive. Omit their counts, reach and example details from the research API. See [credit distinctions](compare.md) and [dataset terms](similarity.md).
+Profile and favorites accept `side` of `recipient` (default) or `friend` for a pair. Use `limit` of 1–50 and zero-based `offset`. Catalog groups and wider neighbors are capped at 250 per lookup, name matches at 30. Catalog queries open the verified local Python projection and can take a few seconds. A demo lacks the private catalog connection. See [credit distinctions](compare.md) and [similarity terms](similarity.md).
 
-## From research to Compare
+## Turn a lead into a useful note
 
-1. Read both profiles, inspect friend favorites beyond the shelf and check the recipient’s actual songs. Look for plausible alternate explanations such as an isolated cover or a compilation. Compare observed listening windows before drawing conclusions.
-2. Use targeted public searches. Prefer an interview for a production decision, label or artist notes for track order and a named critic for a description of sound. Cross-check important claims. Omit disputed history. Keep short paraphrases and direct HTTPS links without query strings. Review them for accuracy and privacy before publication.
-3. Use the commands below with an approved local pair, a short lowercase session name and the actual model label. Start freezes the active source bindings and automatic shelf. Under `../listenome-private/recommendations/research/<session>/`, write `sources.json` and `draft.json` with owner-only permissions. See the [draft fields](../scripts/research-release.ts) and [fictional example](../tests/research.test.ts).
-4. Check writes a missing-cover queue in reading order. Inspect the five notes, cited pages, input digest and cover identities. Publish only the checked digest. The app needs no provider or web access. Clicking a source opens that site without a referrer. Ordinary browsing fetches no source pages.
-5. Open Compare on loopback, choose the two listeners, Personal and the default artist confidence setting. Compare Curated with Automatic. Switch to verified-only or Complete to see the automatic fallback. Use Save for later to keep the words and chosen record independently of the release.
+- **Personal.** Explore ancestry, other ensembles, unexpected collaborators, neglected periods, scenes or wholly unfamiliar music. Look for contrasts across the history. An older favorite with few recent recorded plays may deserve a return. Check gaps before interpreting that pattern. Do not say the listener stopped listening.
+- **Pairwise.** Find something a friend actually plays and ask what the recipient could hear in it. Validate a specific friend song and check the recipient’s familiarity. A different album can be a better invitation. Describe it as an editorial suggestion. A matched song on a record never establishes the edition someone played.
+- **Test the idea.** A shared member can be a brief substitute. Two guests can appear on a third artist’s track without meeting. Similarity rank supports co-listening proximity alone. Follow exact names, credit direction, dates and the underlying work. Check live versions, covers and remasters. A title match is a lead. Reject an unconvincing premise even when the candidate ranks well.
+- **Research in public.** Prefer a musician’s interview for a production choice, label notes for track order, session documentation for personnel and a named critic for an interpretation of sound. Cross-check consequential claims, especially influence and chronology. Paraphrase briefly, retain direct HTTPS links and omit disputed claims. The checks cannot establish truth.
+- **Write for listening.** In a fictional example, Mira knows Night Ferry. A membership credit leads to Hollow Pier. Compare the drum pattern going into each chorus, then return to the familiar song. If the musician joined later, drop the personnel claim. Consider another route if the comparison can’t stand alone. Use a headline that suggests a question and give a concrete musical cue. No fixed topic mix, order of inquiry or number of picks is required.
+
+## Check and publish
+
+Choose a fresh lowercase session ID of up to 48 letters, digits or hyphens. Substitute a single recipient for `CONTEXT`, or `recipient:friend` for a pair. Run from the repo root. Use the actual model label.
 
 ```sh
-node --max-old-space-size=6144 scripts/research-release.ts start <session> <pair> "<model>"
-node --max-old-space-size=6144 scripts/research-release.ts check <session> <pair>
-node --max-old-space-size=6144 scripts/research-release.ts publish <session> <pair> <digest>
+umask 077
+node --max-old-space-size=6144 scripts/research-release.ts start SESSION CONTEXT "MODEL"
+# Write sources.json and draft.json in the private session directory.
+node --max-old-space-size=6144 scripts/research-release.ts check SESSION CONTEXT
+node --max-old-space-size=6144 scripts/research-release.ts publish SESSION CONTEXT CHECKED_DIGEST
 node scripts/editorial.ts releases
-node scripts/editorial.ts automatic
-node scripts/editorial.ts rollback <release>
 ```
 
-The last two commands change the active release. Use one only when restoring automatic picks or a retained release. Check and publish rebuild the evidence from the current snapshot. A changed pair, catalog, rules, draft, source record or resolved pick invalidates the check. A single-direction publication refuses to displace other curated directions. Existing pilot jobs cannot publish.
+1. Start freezes source bindings and, for a pair, the automatic shelf. Under `../listenome-private/recommendations/research/SESSION/`, keep files owner-only. Use [the draft type](../scripts/research-release.ts) and [fictional examples](../tests/research.test.ts).
+2. In `sources.json` map citation IDs to the target `group`, title, direct HTTPS URL without query or fragment, access date (`YYYY-MM-DD`), short summary and basis (`fact` or `criticism`). Reuse a verified public fact where applicable, checking group, URL and relevance again. Keep the selection private. Never add listener information to a public fact.
+3. In `draft.json` order one to five distinct artists. Use exact `artist` and `group` keys, one to four `familiar` artist keys, optional evidence in `recipientSongs` (an array), and `friendSong` (null for personal). Each note needs a headline, description, category, confidence, limitations, private rationale and one to four citation IDs including a fact. Use `deeper` for a known artist, `connection` for a supported catalog link, `similar` for a supported local association and `outside` for a wider detour. Public leads outside the projection can inform the writing without a local link badge. The current copy checks expect a headline up to 12 words and 2–4 sentences within 700 characters. The album is the structured start. Put a track or sequence in the prose. If nothing holds up, leave the existing release untouched.
+4. Check rebuilds the evidence and creates a private per-session missing-cover queue. Inspect the resolved choice, text, sources, release group and support label before publishing the checked digest. A change in context, binding, draft, source or resolved pick requires another check. Publish one context at a time. Other compatible research contexts and their model labels carry forward. A mismatched generation requires deliberate revalidation. Pilot packets cannot publish.
+5. Inspect the private receipt named for the new release. It retains evidence, drafts, sources, model, versions, timestamps, digest, release and previous pointer. The prompt field is a reader compatibility check. The original M5.2 session, its five notes, eleven citations and immutable release remain the reference example in the private archive. Follow its leads only within approved scope. Let the musical question determine the form of each new note.
+6. Reload the loopback app. Check Discovery or Compare with Personal and verified plus probable matches. Test Automatic, missing contexts, profiles and saved choices. For a wholly approved research release, `node scripts/check-research.ts RELEASE` verifies the collections locally without screenshots. Use `node scripts/editorial.ts rollback RELEASE` to restore a retained set or `node scripts/editorial.ts automatic` to clear the active collections. Both move the pointer. Archived releases and the independent saved file remain.
 
-Each public source entry maps a citation ID to a release group, title, URL, access date, short summary and basis (`fact` or `criticism`). Keep all listening information, personal interpretation and rationale in the separate draft. Even the selection of sources is private. Each draft cites one to four sources and identifies a friend song, an album group, familiar artists and optional recipient songs. A song match supports listening to the song alone. The publisher derives the starting record and its support and checks the copy. A specific performance credit can be a lead when an artist and title match a cited recipient song. Keep the slight rating and verify it independently. A title alone cannot identify an edition. These checks cannot establish the truth of a source or reliably detect every false sentence. Editorial verification remains essential.
+For [cover planning](artwork.md#covers-for-suggestions), use the active research release. Keep the deduplicated queue and its digest private. The first two commands are offline. Only run the third with approval covering these identities and this use.
 
-The immutable release and its private receipt retain the ordered picks, source summaries, pair evidence, model, timestamps, versions, baseline, digest and previous pointer. The research version describes the manual workflow. The curator prompt field remains a compatibility check for the existing reader. It does not mean a batch prompt was submitted.
+```sh
+node --max-old-space-size=6144 scripts/research-queue.ts RELEASE
+node scripts/fetch-queue-artwork.ts --published QUEUE_DIGEST
+node scripts/fetch-queue-artwork.ts --published QUEUE_DIGEST --online --approve QUEUE_DIGEST
+```
 
-For offline cover planning use `node scripts/fetch-queue-artwork.ts --research <session>`. Only after separate permission for the exact file and use, add `--online --approve <queue-digest>`. The queue stays separate from the archive-wide artwork queue. See [artwork rules](artwork.md).
-
-## What proved useful
-
-One session produced five picks. Four were outside the automatic shelf and the remaining artist got a different record. One strong lead came from following a dedication. Another came from finding what the producer actually changed on a particular intro. One obvious album was set aside when the recipient already played its central song more often than the friend did. Personal relevance still needs the owner's judgment.
-
-Keep small pair queries, cited public notes keyed to music IDs, explicit approvals and reversible publication. The most useful next queries would identify recording versions, expose one album's track order and personnel and compare listening periods with coverage. A reusable public source index could support artist histories, projects, scene exploration and eventually questions about a listener's musical neighborhoods. Keep any personal selection or commentary outside that index. Defer a chat product, hosted agent, corpus ingestion, embedding or graph infrastructure, bulk inference and further ranking work until review shows a concrete need.
+Keep MusicBrainz core facts (CC0) separate from contributor tags and other restricted metadata. ListenBrainz similarity remains private and noncommercial pending clarification. Keep selected evidence, source notes, the catalog and artwork out of Git and production builds. See [future applications](roadmap.md#m53--personal-discovery-and-milestone-review).

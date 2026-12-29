@@ -14,8 +14,9 @@ Organize the application around what the listener wants to do. Show only working
 | Library | Inspect a collection | Searchable artist, album and track rankings, spotlight and profiles |
 | On This Day | Rediscover music | Recorded years, music highlights, anniversaries and links to diaries |
 | Compare | Explore another collection | Shared favorites, distinctive artists and songs, albums around shared songs, genres, a discovery collection and first recorded days |
+| Discovery | Hear something unexpected | A personal lead story, supporting records, listening cues, sources and a saved list |
 
-History is the landing page. An album, track or artist can be reached from any relevant context. Keep the period scope on profiles opened from a diary, summary or anniversary. Keep the previous range available on return. Discovery lives within Compare. The workflows below include future work.
+History is the landing page. An album, track or artist can be reached from any relevant context. Keep the period scope on profiles opened from a diary, summary or anniversary. Keep the previous range available on return. Discovery starts with a single listener. Compare keeps the collection drawn from a friend’s library alongside shared favorites. The workflows below include future work.
 
 ## Shared listening context
 
@@ -88,7 +89,9 @@ Playback is not a reliable indicator of personal preference. Repeated bedtime li
 
 Listening providers supply what was played. Independent catalogs supply what we know about the music. Listenome interprets the two. See the [metadata policy](architecture.md#metadata-policy). The [research curator](music-agent.md) can follow a favorite song back to its players, try a different album or look outside the automatic shelf. A short explanation leads to a particular listening moment. **Why this pick** keeps listening evidence, public sources and interpretation distinct. The review question is whether the listener wants to put on a record.
 
-The current experience compares one pair at a time. Group views, common-period analysis, relationship graphs and AI-assisted exploration remain future work.
+**Discovery** can start with an earlier obsession, a favorite’s predecessor, a surprising personnel credit or a song worth hearing in a different context. An artist can come from the broader catalog. A local profile link appears only where the listener has a corresponding entity. A listener with no published issue sees a clear empty state. The list combines that recipient’s personal and friend picks, keeping their origins distinct.
+
+For owner review, try a starting track, follow one musical detail and return to the familiar song. Did that change what you heard? Was a connection overstated, or was a better starting point missing? A short reaction is enough. Group views, common-period analysis and conversational exploration remain future work.
 
 ## Future catalog-enabled capabilities (M4.9 foundation)
 

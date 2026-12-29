@@ -98,6 +98,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
   const automatic = membership === 'highlights' || membership === 'peaks'
   const history = area === 'history'
   const compare = area === 'compare'
+  const discovery = area === 'discovery'
   const memories = area === 'memories'
   const now = Date.now()
   const today = localDay(now)
@@ -128,9 +129,9 @@ export function App({ data, privateData, status, open, reset }: Props) {
   )
   const report = useMemo(
     () => temporal?.report ?? analyze(data, {
-      listenerId, timeZone, startDate, endDate: memories || compare ? startDate : endDate, metric, view, artistId: null,
+      listenerId, timeZone, startDate, endDate: memories || compare || discovery ? startDate : endDate, metric, view, artistId: null,
     }, aggregation),
-    [temporal, memories, compare, data, listenerId, timeZone, startDate, endDate, metric, view, aggregation],
+    [temporal, memories, compare, discovery, data, listenerId, timeZone, startDate, endDate, metric, view, aggregation],
   )
   const discoveries = useMemo(() => {
     if (!destination || destination.scale === 'day' || entity) return null
@@ -195,7 +196,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
     if (next.listenerId !== listenerId) {
       if (entity) navigate(destination ? 'history' : 'library', null, destination)
       const comparison = { ...state.comparison, find: '', page: 0, expanded: '',
-        peer: listenerId === peer?.id ? query.listenerId : peer?.id ?? '' }
+        automatic: false, peer: next.listenerId === peer?.id ? query.listenerId : peer?.id ?? '' }
       update({ query: next, comparison, search: '', offset: 0, pickerSearch: '', pickerOffset: 0, calendarMonth: null, included: [], excluded: [] })
     } else update({ query: next, ...(clearPeriod ? { calendarMonth: null, offset: 0 } : {}) })
   }
@@ -231,7 +232,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
   const spotlight = (
     <Spotlight {...shared} fallback={history ? featured[0] : report.artists[0]} clear={clear} openProfile={openArtist} openEntity={openProfile} />
   )
-  const hasDetail = !!entity || !!destination || memories || compare
+  const hasDetail = !!entity || !!destination || memories || compare || discovery
   const ranking = history ? 'artist' : state.ranking
   const rankings = (
     <Rankings key={filterKey + '/' + ranking}
@@ -242,7 +243,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
       openProfile={openProfile}
     />
   )
-  const title = history ? 'History' : memories ? 'On This Day' : compare ? 'Compare' : 'Library'
+  const title = history ? 'History' : memories ? 'On This Day' : compare ? 'Compare' : discovery ? 'Discovery' : 'Library'
   const section = profileName ?? (destination ? periodName(destination.key) : history ? charts.find(([key]) => key === chart)?.[1] : null)
   useLayoutEffect(() => {
     document.title = [privateData ? null : section, title, 'Listenome'].filter(Boolean).join(' · ')
@@ -250,7 +251,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
 
   return (
     <div className="app" data-area={area}>
-      {!destination && !memories && !compare && <Dates
+      {!destination && !memories && !compare && !discovery && <Dates
         key={startDate + '/' + endDate + '/' + listenerId}
         dialog={dialog}
         min={from}
@@ -269,6 +270,7 @@ export function App({ data, privateData, status, open, reset }: Props) {
           <button aria-pressed={area === 'library'} onClick={(event) => navigate('library', null, null, event.currentTarget)} data-nav-focus="nav-library">Library</button>
           <button aria-pressed={memories} onClick={(event) => navigate('memories', null, null, event.currentTarget)} data-nav-focus="nav-memories">On This Day</button>
           <button aria-pressed={compare} onClick={(event) => navigate('compare', null, null, event.currentTarget)} data-nav-focus="nav-compare">Compare</button>
+          <button aria-pressed={discovery} onClick={event => navigate('discovery', null, null, event.currentTarget)} data-nav-focus="nav-discovery">Discovery</button>
         </nav>
         <div className="header-actions">
           <ThemeToggle />
@@ -307,11 +309,11 @@ export function App({ data, privateData, status, open, reset }: Props) {
                 </>
               )}
               <span>{destination ? destination.scale === 'day' ? timeZone : periodDateLabel(destination)
-                : compare ? 'Compare · All available years for each listener' : memories ? 'A day and the music around it' : rangeLabel}</span>
+                : discovery ? 'Curated from personal listening across all years' : compare ? 'Compare · All available years for each listener' : memories ? 'A day and the music around it' : rangeLabel}</span>
             </div>
           </div>
           <div className="controls">
-            {!destination && !memories && !compare && <Choice
+            {!destination && !memories && !compare && !discovery && <Choice
               label="Date range"
               options={[...periods, ...(preset ? [] : [['active', 'Custom'] as const]), ['custom', 'Choose dates…']]}
               value={preset ? startDate : 'active'}
@@ -323,25 +325,27 @@ export function App({ data, privateData, status, open, reset }: Props) {
               <CalendarDays />
             </Choice>}
             {compare && peer && <Choice label="Compare with" value={peer.id} options={peers.map(p => [p.id, p.name])}
-              onChange={peer => update({ comparison: { ...state.comparison, peer, find: '', page: 0, expanded: '' } })}>
+              onChange={peer => update({ comparison: { ...state.comparison, automatic: false, peer, find: '', page: 0, expanded: '' } })}>
               <UsersRound />
             </Choice>}
-            <Choice
-              label="Attribution"
-              options={[['personal', 'Personal'], ['complete', 'Complete']]}
-              value={view}
-              onChange={(value) => change({ view: value === 'personal' ? 'personal' : 'complete' })}
-            >
-              {view === 'personal' ? <UserRound /> : <UsersRound />}
-            </Choice>
-            <div className="switch metric" role="group" aria-label="Listening metric">
-              <button aria-pressed={metric === 'count'} onClick={() => change({ metric: 'count' })}>
-                <Music2 /> Plays
-              </button>
-              <button aria-pressed={metric === 'duration'} onClick={() => change({ metric: 'duration' })}>
-                <Clock3 /> Hours
-              </button>
-            </div>
+            {!discovery && <>
+              <Choice
+                label="Attribution"
+                options={[['personal', 'Personal'], ['complete', 'Complete']]}
+                value={view}
+                onChange={(value) => change({ view: value === 'personal' ? 'personal' : 'complete' })}
+              >
+                {view === 'personal' ? <UserRound /> : <UsersRound />}
+              </Choice>
+              <div className="switch metric" role="group" aria-label="Listening metric">
+                <button aria-pressed={metric === 'count'} onClick={() => change({ metric: 'count' })}>
+                  <Music2 /> Plays
+                </button>
+                <button aria-pressed={metric === 'duration'} onClick={() => change({ metric: 'duration' })}>
+                  <Clock3 /> Hours
+                </button>
+              </div>
+            </>}
             {open && (
               privateData ? (
                 <button className="choice open" onClick={reset}><FolderOpen /> Use demo</button>
@@ -363,10 +367,10 @@ export function App({ data, privateData, status, open, reset }: Props) {
           </div>
         </div>
         {status && <p className="notice" role="status">{status}</p>}
-        {!compare && !memories && <Quality key={'quality:' + (entity?.id ?? destination?.key ?? area)} coverage={temporal?.coverage} profile={profile} report={report}
+        {!compare && !memories && !discovery && <Quality key={'quality:' + (entity?.id ?? destination?.key ?? area)} coverage={temporal?.coverage} profile={profile} report={report}
           query={query} privateData={privateData} stats={data.diagnostics?.[listenerId]} />}
-        {compare ? (
-          peer ? <Compare data={data} privateData={privateData} listener={listener} peer={peer} query={query}
+        {compare || discovery ? (
+          discovery || peer ? <Compare data={data} privateData={privateData} listener={listener} peer={discovery ? null : peer} query={query}
             state={state.comparison} change={changes => update({ comparison: { ...state.comparison, ...changes } })}
             open={(query, entity, opener, day) => explorer.visit({
               query, area: entity ? 'library' : 'history', entity, destination: day ? { scale: 'day', key: day } : null,

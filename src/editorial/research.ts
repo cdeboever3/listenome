@@ -1,11 +1,11 @@
-import type { Side, Interest } from '../analytics/compare.ts'
+import { blank, type Side, type Interest } from '../analytics/compare.ts'
 import type { AlbumStart } from '../analytics/discovery.ts'
 import type { Overlay } from '../data/harmonization.ts'
 import type { Candidate, Category, Evidence } from '../analytics/discovery.ts'
 import { linkStrength, slightLink } from '../analytics/discovery.ts'
 import { songTitle } from '../app/discoveryText.ts'
 import { fold } from '../domain/names.ts'
-import type { ReleasedPick, ResearchSource } from './contract.ts'
+import type { CatalogRecord, ReleasedPick, ResearchSource } from './contract.ts'
 import { supportFor } from './packet.ts'
 
 /** Studio groups in the projection plus those identified through the artist's own songs.
@@ -48,18 +48,26 @@ export function validSources(rows: ResearchSource[]) {
     new Set(rows.map(x => x.url)).size === rows.length && rows.some(x => x.basis === 'fact')
 }
 
-/** Resolve directly against the two open libraries, independently of automatic ranking and shortlist limits. */
-export function researchCandidate(a: Side, b: Side, overlay: Overlay, key: string, group: string, familiar: string[], category: Category, recipientSongs: string[] = []): Candidate | null {
-  const artist = b.items.artist.get(key), here = a.items.artist.get(key)
-  if (!artist || a.query.listenerId === b.query.listenerId || a.excludedArtists.has(key) || a.unmatchedNames.has(fold(artist.name)) ||
+/** Resolve against one listener and an optional friend, independently of automatic ranking and shortlist limits. */
+export function researchCandidate(a: Side, b: Side | null, overlay: Overlay, key: string, group: string, familiar: string[], category: Category, recipientSongs: string[] = [], record?: CatalogRecord): Candidate | null {
+  const here = a.items.artist.get(key), library = b ?? a
+  if (record && (b || record.artist !== key || record.group !== group || !shortText(record.name, 300) ||
+    !shortText(record.title, 300) || !shortText(record.credit, 300) || !['Album', 'EP'].includes(record.kind) ||
+    !(record.year === null || Number.isInteger(record.year)))) return null
+  const artist = library.items.artist.get(key) ?? (record && blank(key, record.name))
+  if (!artist || a.query.listenerId === b?.query.listenerId || a.excludedArtists.has(key) || a.unmatchedNames.has(fold(artist.name)) ||
     !Array.isArray(familiar) || !familiar.length || familiar.length > 4 || new Set(familiar).size !== familiar.length ||
     !['deeper', 'connection', 'outside', 'similar'].includes(category) || (category === 'deeper' && !here)) return null
-  const album = records(b, artist, overlay).find(x => x.fact.group === group)
+  const projected = records(library, artist, overlay).find(x => x.fact.group === group)
+  const album = projected ?? (record && {
+    fact: { ...record, genres: [], seasonal: false, votes: 0, editions: 0 }, observed: a.items.album.get(group) ?? null,
+    songs: 0, plays: 0, known: 0,
+  })
   if (!album) return null
   const evidence: Evidence[] = []
   for (const id of familiar) {
     const anchor = a.items.artist.get(id)
-    if (!anchor || id === key) return null
+    if (!anchor || (id === key && (b || category !== 'deeper'))) return null
     // A title match is a lead only. It cannot identify the exact performance or edition.
     // Keep the audit's slight rating even when an interview explains the performance.
     const links = overlay.context?.links.get(key)?.filter(l => (l.from === key ? l.to : l.from) === id && l.kind !== 'guests') ?? []
@@ -74,24 +82,24 @@ export function researchCandidate(a: Side, b: Side, overlay: Overlay, key: strin
   }
   if (category === 'similar' && !evidence.some(e => e.kind === 'similarity')) return null
   if (category === 'connection' && !evidence.some(e => e.kind === 'link')) return null
-  return { key, artist, here, albums: [album], songs: [], evidence, category, rank: 1 + [...b.items.artist.values()].filter(x => x.plays > artist.plays).length,
+  return { key, artist, here, albums: [album], songs: [], evidence, category, rank: b ? 1 + [...b.items.artist.values()].filter(x => x.plays > artist.plays).length : 0,
     novelty: here ? 'familiar' : 'new', score: 0 }
 }
 
-export function listeningEvidence(a: Side, b: Side, artist: string, familiar: string[], friendSong: string, recipientSongs: string[]) {
-  const song = b.items.recording.get(friendSong)
-  if (song?.artistKey !== artist || !Array.isArray(recipientSongs) || recipientSongs.length > 4 ||
+export function listeningEvidence(a: Side, b: Side | null, artist: string, familiar: string[], friendSong: string | null, recipientSongs: string[]) {
+  const song = friendSong && b ? b.items.recording.get(friendSong) : null
+  if ((b ? song?.artistKey !== artist : friendSong !== null) || !Array.isArray(recipientSongs) || recipientSongs.length > 4 ||
     new Set(recipientSongs).size !== recipientSongs.length) return null
   const songs = recipientSongs.map(k => a.items.recording.get(k)).filter((x): x is Interest =>
     !!x?.artistKey && (x.artistKey === artist || familiar.includes(x.artistKey)))
   return songs.length === recipientSongs.length ? { song, songs } : null
 }
 
-export function restoreResearch(a: Side, b: Side, overlay: Overlay, note: ReleasedPick) {
+export function restoreResearch(a: Side, b: Side | null, overlay: Overlay, note: ReleasedPick) {
   const r = note.research
-  if (r?.version !== researchVersion || !Array.isArray(r.recipientSongs) || !validSources(r.sources) || note.start?.kind !== 'album' ||
-    a.query.view !== 'personal' || b.query.view !== 'personal' || a.verifiedArtists || b.verifiedArtists) return null
-  const item = researchCandidate(a, b, overlay, note.artist, note.start.key, note.familiar, note.category, r.recipientSongs)
+  if ((!b && overlay.provenance && !r?.record) || r?.version !== researchVersion || !Array.isArray(r.recipientSongs) || !validSources(r.sources) || note.start?.kind !== 'album' ||
+    a.query.view !== 'personal' || (b && b.query.view !== 'personal') || a.verifiedArtists || b?.verifiedArtists) return null
+  const item = researchCandidate(a, b, overlay, note.artist, note.start.key, note.familiar, note.category, r.recipientSongs, r.record)
   return item && listeningEvidence(a, b, note.artist, note.familiar, r.friendSong, r.recipientSongs) &&
-    item.albums[0].fact.title === note.start.title && supportFor(item.albums[0]) === note.start.support ? item : null
+    item.albums[0].fact.title === note.start.title && (b ? supportFor(item.albums[0]) : 'our_suggestion') === note.start.support ? item : null
 }

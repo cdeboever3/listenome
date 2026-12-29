@@ -166,7 +166,190 @@
      ]
     }
    ]
+  },
+  {
+   "recipient": "mira-ellis",
+   "friend": null,
+   "status": "curated",
+   "input_sha256": "c20e93c57a0810ef9123fdfaed49c9c6919703f29907d978a62db1bcfff5ed98",
+   "picks": [
+    {
+     "artist": "night-ferry",
+     "category": "deeper",
+     "headline": "The last train is keeping time",
+     "description": "You keep coming back to “Passenger in Blue.” Try it once more, this time following the soft knock behind the vocal. The band built the pulse from a train door catching in its frame. When the drums drop out, see if you can still feel the carriage moving.",
+     "confidence": "medium",
+     "limitations": "Fictional example.",
+     "start": {
+      "kind": "album",
+      "key": "night-ferry-2",
+      "title": "All Runs Cancelled",
+      "support": "our_suggestion"
+     },
+     "familiar": [
+      "night-ferry"
+     ],
+     "evidence": [],
+     "claims": [],
+     "research": {
+      "version": 1,
+      "friendSong": null,
+      "recipientSongs": [
+       "recording-night-ferry-2-1"
+      ],
+      "sources": [
+       {
+        "title": "Night Ferry · Passenger in Blue session notes",
+        "basis": "fact",
+        "url": "https://example.org/demo-night-ferry",
+        "accessed": "2026-01-01",
+        "summary": "The band describes recording the door on the way home from rehearsal."
+       }
+      ]
+     }
+    },
+    {
+     "artist": "field-index",
+     "category": "deeper",
+     "headline": "Follow the birds into the chorus",
+     "description": "Return to “Marker Stones” with headphones. The field recording starts well before the first chord. When the voices come in, listen for a little upward turn that answers the birds outside.",
+     "confidence": "medium",
+     "limitations": "Fictional example.",
+     "start": {
+      "kind": "album",
+      "key": "field-index-1",
+      "title": "Common Ground",
+      "support": "our_suggestion"
+     },
+     "familiar": [
+      "field-index"
+     ],
+     "evidence": [],
+     "claims": [],
+     "research": {
+      "version": 1,
+      "friendSong": null,
+      "recipientSongs": [
+       "recording-field-index-1-1"
+      ],
+      "sources": [
+       {
+        "title": "Field Index · Marker Stones session notes",
+        "basis": "fact",
+        "url": "https://example.org/demo-field-index",
+        "accessed": "2026-01-01",
+        "summary": "The opening recording was made at the edge of an orchard."
+       }
+      ]
+     }
+    },
+    {
+     "artist": "glass-orchard",
+     "category": "deeper",
+     "headline": "One voice on each side of the glass",
+     "description": "On “Early Fruit,” try listening to just the left channel, then both. The two vocal takes part company on the ends of words. That slight delay gives the tune its lopsided swing.",
+     "confidence": "medium",
+     "limitations": "Fictional example.",
+     "start": {
+      "kind": "album",
+      "key": "glass-orchard-1",
+      "title": "Greenhouse Songs",
+      "support": "our_suggestion"
+     },
+     "familiar": [
+      "glass-orchard"
+     ],
+     "evidence": [],
+     "claims": [],
+     "research": {
+      "version": 1,
+      "friendSong": null,
+      "recipientSongs": [
+       "recording-glass-orchard-1-2"
+      ],
+      "sources": [
+       {
+        "title": "Glass Orchard · Early Fruit session notes",
+        "basis": "fact",
+        "url": "https://example.org/demo-glass-orchard",
+        "accessed": "2026-01-01",
+        "summary": "The singers tracked the same part separately, a day apart."
+       }
+      ]
+     }
+    },
+    {
+     "artist": "juniper-static",
+     "category": "deeper",
+     "headline": "A radio hiding in the rhythm section",
+     "description": "Start again with “Amber Dial.” Try counting along with the bursts of static between the bass notes. A recording of a radio searching for a station does the job of a hi-hat here.",
+     "confidence": "medium",
+     "limitations": "Fictional example.",
+     "start": {
+      "kind": "album",
+      "key": "juniper-static-2",
+      "title": "Buried Wires",
+      "support": "our_suggestion"
+     },
+     "familiar": [
+      "juniper-static"
+     ],
+     "evidence": [],
+     "claims": [],
+     "research": {
+      "version": 1,
+      "friendSong": null,
+      "recipientSongs": [
+       "recording-juniper-static-2-3"
+      ],
+      "sources": [
+       {
+        "title": "Juniper Static · Amber Dial session notes",
+        "basis": "fact",
+        "url": "https://example.org/demo-juniper-static",
+        "accessed": "2026-01-01",
+        "summary": "The session notes credit a shortwave receiver alongside the drum kit."
+       }
+      ]
+     }
+    },
+    {
+     "artist": "sable-cinema",
+     "category": "deeper",
+     "headline": "Watch the scene change with your eyes closed",
+     "description": "Give “Subtitles” another spin and follow the piano instead of the strings. Its little figure stays put as the chords shift around it. By the end it feels like a question.",
+     "confidence": "medium",
+     "limitations": "Fictional example.",
+     "start": {
+      "kind": "album",
+      "key": "sable-cinema-1",
+      "title": "After the Matinee",
+      "support": "our_suggestion"
+     },
+     "familiar": [
+      "sable-cinema"
+     ],
+     "evidence": [],
+     "claims": [],
+     "research": {
+      "version": 1,
+      "friendSong": null,
+      "recipientSongs": [
+       "recording-sable-cinema-1-2"
+      ],
+      "sources": [
+       {
+        "title": "Sable Cinema · Subtitles session notes",
+        "basis": "fact",
+        "url": "https://example.org/demo-sable-cinema",
+        "accessed": "2026-01-01",
+        "summary": "The score uses the same piano figure across three scenes."
+       }
+      ]
+     }
+    }
+   ]
   }
  ],
- "release_id": "e2ee0aa711e645ec"
+ "release_id": "64be36c7ad26f986"
 }

@@ -64,3 +64,14 @@ test('private choices without a private folder stay on the page', async () => {
   assert.equal(await list.change({ save: pick('one') }), true)
   assert.equal(list.state.picks.length, 1)
 })
+
+test('personal and friend saves of the same artist survive independently with original release attribution', async t => {
+  const path = folder(t)
+  const original = pick('one')
+  const personal = pick('one', { friend: null, friend_name: '', id: savedId('mira',null,'one'),
+    headline: 'The personal note', source: { ...original.source, release_id: 'later' } })
+  await changeSaved(path, { save: original })
+  await changeSaved(path, { save: personal })
+  assert.deepEqual(await readSaved(path), [personal, original])
+  assert.deepEqual(await changeSaved(path, { remove: personal.id }), [original])
+})

@@ -1,6 +1,6 @@
 # Listenome
 
-Explore music histories across services. Archive brings together History, Library, On This Day and Compare. Five fictional listeners across 2015–2025 are included, with an optional local importer for Spotify and Last.fm. The demo runs independently of every private file.
+Explore music histories across services. Archive brings together History, Library, On This Day, Compare and Discovery. Five fictional listeners across 2015–2025 are included, with an optional local importer for Spotify and Last.fm. The demo runs independently of every private file.
 
 ## Run locally
 
@@ -54,7 +54,9 @@ For private comparisons, start `npm run dev` in the Python environment from `pyp
 
 After each new resolution generation, run `python -m catalog musical-context` to add relationships and albums for shared songs. The optional [ListenBrainz similarity catalog](docs/similarity.md) adds public co-listening. `python -m catalog similarity` prints its plan and `--status` shows progress, both offline.
 
-See [musical research](docs/music-agent.md) for the one-pair research workflow, approvals and reversible releases. Try the read-only tools on fictional data with `echo '{"op":"profile"}' | node scripts/research.ts --demo`.
+Open [Discovery in the demo](http://127.0.0.1:5173/?demo=1#/discovery) for a fictional personal collection. In the prepared app, select a listener and open **Discovery** for a collection based on their own history. **Compare** defaults to Curated when the selected direction and filters support it. Automatic remains available. Personal collections have an explicit empty state.
+
+See [musical research](docs/music-agent.md) and [the reusable agent brief](agents/music-research.md) for scoped research, approvals, publication, cover queues and rollback. Try the read-only tools on fictional data with `echo '{"op":"profile"}' | node scripts/research.ts --demo`.
 
 Saved recommendations live in `../listenome-private/saved-recommendations.json`. In the demo they stay in the browser.
 
@@ -96,7 +98,7 @@ npm run benchmark
 
 The synthetic Chromium suite uses its own preview on port 4183. It writes ignored synthetic captures to `screenshots/`, including desktop, tablet, and phone views and dark-mode previews. The optional final command needs the private import and runs a separate Chromium check on port 4193 without screenshots or traces. It reports timings, heap, errors and blocked requests, including a [temporal workload](docs/imports.md#m45-performance-sample).
 
-Run `node scripts/compare.ts` with the prepared six-history generation to check all pairs. This writes sensitive examples and diagnostics to `../listenome-private/m5-evaluation.json` and prints only aggregates. The Compare browser tests use synthetic histories and write six ignored captures under `screenshots/Compare-*.png`.
+Run `node --max-old-space-size=6144 scripts/compare.ts` with the prepared six-history generation to check all pairs. This writes sensitive examples and diagnostics to `../listenome-private/m51-evaluation.json` and prints only aggregates. Compare and Discovery browser tests use synthetic histories and write desktop, tablet and phone captures under `screenshots/` in both themes. For a research release in the approved scope, `node scripts/check-research.ts RELEASE` checks the private loopback views with outbound requests blocked, verifies cover decoding and reports aggregates only. Find the active ID with `node scripts/editorial.ts releases`.
 
 Run `node scripts/memories.ts` for a local aggregate calendar sweep and sampled evidence checks. See the [private inspector instructions](docs/memories.md#local-review). For the optional local MusicBrainz reference catalog pipeline (`pyproject.toml`), run `pytest` from `listenome/`.
 

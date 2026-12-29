@@ -133,3 +133,20 @@ def test_context_is_bound_to_its_sources(tmp_path):
     assert load_context(tmp_path, {**source, "generation_id": "two"}) is None
     (tmp_path / "musical-context" / pointer["file"]).write_bytes(b"changed")
     assert load_context(tmp_path, source) is None
+
+
+def test_personal_discography_uses_official_primary_groups_and_artist_credit(catalog):
+    from catalog.research import lookup
+
+    artist = "10000000-0000-0000-0000-000000000001"
+    group = "20000000-0000-0000-0000-000000000001"
+    catalog.execute("ALTER TABLE cat.mb_core.artist ADD COLUMN comment VARCHAR")
+    catalog.execute("UPDATE cat.mb_core.artist SET gid = ? WHERE id = 1", [artist])
+    catalog.execute("UPDATE cat.mb_core.release_group SET gid = ? WHERE id = 1", [group])
+    assert lookup(catalog, {"search": "a"}) == [(artist, "A", None, 1990)]
+    assert lookup(catalog, {"artists": [artist], "groups": [group]}) == [
+        dict(artist=artist, name="A", group=group, title="Debut", credit="A", year=1999, kind="Album")]
+    assert "Hits" not in [item["title"] for item in lookup(catalog, {"artists": [artist]})]
+    assert lookup(catalog, {"artists": [group], "groups": [group]}) == []
+    catalog.execute("UPDATE cat.mb_core.release SET status = 2 WHERE id = 1")
+    assert lookup(catalog, {"artists": [artist], "groups": [group]}) == []

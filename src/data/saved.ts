@@ -5,14 +5,14 @@ import { localSavedRoute, maxSavedPicks } from './local-history.ts'
 
 export type SavedPick = {
   id: string; saved_at_utc: string
-  recipient: string; friend: string; friend_name: string
+  recipient: string; friend: string | null; friend_name: string
   artist: { key: string; name: string }
   start: { kind: 'album' | 'song'; key: string; title: string; support: Support } | null
   category: Category; headline: string; note: string
   source: { kind: 'curated' | 'automatic'; release_id: string | null; model: string | null; prompt_version: string | null
     engine_version: string; generation_id: string | null; snapshot_id: string | null; similarity_version: string | null }
 }
-export const savedId = (recipient: string, friend: string, artist: string) => [recipient, friend, artist].join('|')
+export const savedId = (recipient: string, friend: string | null, artist: string) => [recipient, friend, artist].join('|')
 
 const text = (value: unknown, limit = 300): value is string => typeof value === 'string' && value.length <= limit
 const maybe = (value: unknown) => value === null || text(value)
@@ -20,7 +20,7 @@ const maybe = (value: unknown) => value === null || text(value)
 export function isSavedPick(value: unknown): value is SavedPick {
   const x = value as SavedPick
   return !!x && typeof x === 'object' && text(x.id, 600) && !!x.id && text(x.saved_at_utc) && !Number.isNaN(Date.parse(x.saved_at_utc)) &&
-    text(x.recipient) && text(x.friend) && text(x.friend_name) && !!x.artist && text(x.artist.key) && text(x.artist.name) &&
+    text(x.recipient) && maybe(x.friend) && text(x.friend_name) && !!x.artist && text(x.artist.key) && text(x.artist.name) &&
     (x.start === null || (!!x.start && ['album', 'song'].includes(x.start.kind) && text(x.start.key) && text(x.start.title) && text(x.start.support))) &&
     text(x.category) && text(x.headline) && text(x.note, 2000) && !!x.source && ['curated', 'automatic'].includes(x.source.kind) &&
     text(x.source.engine_version) && [x.source.release_id, x.source.model, x.source.prompt_version, x.source.generation_id,

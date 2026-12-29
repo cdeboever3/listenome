@@ -1,8 +1,14 @@
 # Curated discovery
 
-Compare can show a collection written in advance by a curator model. The original packet curator chooses from ranked candidates and may choose nothing. The [research curator](music-agent.md) can follow other leads in one approved pair and cite public sources. The web app never calls a model. It reads one checked local file, and falls back to the automatic picks when that file is missing, damaged or out of date.
+## Personal and directional collections
 
-**Status.** The pipeline and a fictional demo collection work. An approved two-direction pilot ran on 2026-12-26. M5.2 replaces the planned ratings exercise with a direct review of five researched picks in Compare. Any further submission needs the product owner's approval of the exact request file, the service and the cost.
+[Musical research](music-agent.md) is the preferred editorial workflow. Read [the agent brief](../agents/music-research.md) before beginning. Start with a listening question, follow the most interesting evidence and make the useful musical detail easy to hear. Support a factual relationship with a credit or a reliable source. Attribute criticism. Mark interpretation through the wording of the suggestion. A score alone cannot explain why a record belongs here.
+
+The release key is the ordered recipient and friend, with null for a personal issue. Personal picks can use the whole catalog. Pairwise picks require friend listening. The starting record may be a separate editorial choice. **Why this pick** exposes the supporting plays, limits, public sources and any relevant catalog evidence. Use the requested format without treating the first collection as a writing template.
+
+An approved session produces a versioned private receipt and a content-addressed release. Publishing replaces one context, carries other compatible research directions forward with their original researcher labels and moves the pointer last. Serialize publications. Rollback restores an entire previous set. New history, identity, catalog, similarity or rule bindings require fresh checks. Reload after publishing. Saved records include the original note, start and source, keyed by recipient, optional friend and artist. They remain readable after rollback. A save of the same artist in a different context is independent.
+
+The original packet curator and two-direction pilot below remain historical tools. The pilot cannot publish. Packet publication targets a complete release and does not merge research contexts. Keep it separate from incremental research. Further external processing requires approval of the scope, provider and cost. The M5 pilot ratings exercise has been superseded by direct listening review.
 
 ## From ranked candidates to a collection
 

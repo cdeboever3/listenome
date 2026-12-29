@@ -227,8 +227,10 @@ export function checkCuration(packet: Packet, value: unknown): Checked {
 export type ResearchSource = {
   title: string; url: string; summary: string; basis: 'fact' | 'criticism'; accessed: string
 }
+// Core facts verified at publication for groups beyond the browser projection.
+export type CatalogRecord = { artist: string; name: string; group: string; credit: string; title: string; year: number | null; kind: string }
 export type ReleasedPick = {
-  research?: { version: number; sources: ResearchSource[]; friendSong: string; recipientSongs: string[] }
+  research?: { version: number; sources: ResearchSource[]; friendSong: string | null; recipientSongs: string[]; record?: CatalogRecord }
   artist: string; category: Category; headline: string; description: string
   start: { kind: 'song' | 'album'; key: string; title: string; support: Support }
   familiar: string[]; evidence: string[]; confidence: Pick['confidence']; limitations: string
@@ -239,7 +241,7 @@ export type Bindings = {
   similarity_version: string | null; engine_version: string; packet_version: number; prompt_version: string; output_version: number
   backend: string; model: string
 }
-export type Direction = { recipient: string; friend: string; input_sha256: string; status: 'curated' | 'abstained'; picks: ReleasedPick[] }
+export type Direction = { recipient: string; friend: string | null; researcher?: string; input_sha256: string; status: 'curated' | 'abstained'; picks: ReleasedPick[] }
 export const releaseVersion = 2
 export type Release = { release_version: typeof releaseVersion; release_id: string; generated_at_utc: string; bindings: Bindings; directions: Direction[] }
 
@@ -249,6 +251,26 @@ type Sources = Omit<Bindings, 'backend' | 'model' | keyof typeof currentRules>
 /** Accept a release only for the exact history, identities and catalog now open, and for the current rules. */
 export function matchesSource(release: Release, now: Sources) {
   const expected = { ...now, ...currentRules }
-  return release.release_version === releaseVersion && Array.isArray(release.directions) &&
+  if (!release?.bindings || release.release_version !== releaseVersion || !Array.isArray(release.directions)) return false
+  const contexts = new Set<string>()
+  for (const d of release.directions) {
+    const id = JSON.stringify([d?.recipient, d?.friend])
+    if (!d || !d.recipient || typeof d.recipient !== 'string' || d.recipient === d.friend || contexts.has(id) ||
+      (d.friend !== null && (!d.friend || typeof d.friend !== 'string')) || !/^[a-f0-9]{64}$/.test(d.input_sha256) ||
+      !Array.isArray(d.picks) || d.picks.length > maxPicks || d.status !== (d.picks.length ? 'curated' : 'abstained') ||
+      (d.researcher !== undefined && typeof d.researcher !== 'string')) return false
+    contexts.add(id)
+    const artists = new Set<string>()
+    for (const p of d.picks) {
+      if (!p?.start || !p.artist || artists.has(p.artist) || typeof p.headline !== 'string' || typeof p.description !== 'string' ||
+        typeof p.limitations !== 'string' || !['low', 'medium', 'high'].includes(p.confidence) ||
+        !Array.isArray(p.claims) || p.claims.some(c => !c?.basis) || !Array.isArray(p.evidence) || !Array.isArray(p.familiar) ||
+        !['song', 'album'].includes(p.start.kind) || typeof p.start.title !== 'string' || typeof p.start.key !== 'string' ||
+        (d.friend === null && (!p.research || p.research.friendSong !== null)) ||
+        (d.friend !== null && p.research && !p.research.friendSong)) return false
+      artists.add(p.artist)
+    }
+  }
+  return typeof release.bindings.model === 'string' &&
     (Object.keys(expected) as (keyof typeof expected)[]).every(k => release.bindings[k] === expected[k])
 }

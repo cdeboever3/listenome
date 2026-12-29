@@ -26,6 +26,10 @@ We considered a sleeve gallery, a year-by-year top-three list and a small artist
 
 [Side by side](compare.md) centers the music between mirrored shares. Keep both values visible at rest, move them above the bars on phones and preserve names when artwork is missing. First recorded days sit beside the chart. The friend’s library follows as a full-width collection with one large lead, then a grid. A jump control reaches it from the top. Covers carry the page. A title card stands in when no cover is available, and a caption names a cover from a different album. Keep category labels quiet and scores inside Why this pick. Pair-specific filters and open evidence survive a profile visit. The [design comparison](compare.md#what-connects-two-libraries) records the scatterplot, composition and genre alternatives.
 
+## Personal Discovery
+
+Keep the visual language of the friend collection. Give a single lead story space beside its exact cover and place the remaining stories below a thin rule. Stack the sleeve and text on phones. Keep starting points, profile links, saving and the evidence disclosure near the prose. The listener picker is enough context here. Leave date ranges, attribution switches and metrics on their analytical pages. Keep the empty state short and the recipient’s saved list accessible.
+
 ## Visualization principles
 
 - Favor Tufte-inspired information density. Use restrained rules and ticks, direct labels where space allows, and color that carries meaning. Let the editorial layout give the chart its context.
@@ -53,7 +57,7 @@ Archive uses inline chart disclosures and a short, optional temporal walkthrough
 ## Global interface
 
 - Desktop-first, responsive without losing core tasks on a tablet/phone. On smaller screens prioritize controls and content; allow labeled chart pan/zoom or accessible alternate summary views for dense plots, not tiny illegible axes.
-- Keep navigation, page titles and breadcrumbs consistent. Keep discovery in Compare.
+- Keep navigation, page titles and breadcrumbs consistent. Keep personal Discovery and the friend collection in Compare visually consistent.
 - A persistent context bar or equivalent controls selected listener, dates (presets/custom), metric and attribution view. Support entity level/time granularity where relevant.
 - Chart labels, tick fonts, tooltips, colors, margins and empty/error states use the same design tokens as the shell. Data first; avoid heavy card outlines, grid-of-KPI boilerplate or gratuitous chart descriptions.
 - Consistent artist/listener palettes within a view and stable identity assignments across views. With many artists, avoid promising a unique distinguishable color for every thousands of artists. Use direct labels, selection states, opacity and markers as necessary; avoid conveying meaning through color alone.
