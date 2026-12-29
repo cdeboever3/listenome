@@ -90,7 +90,7 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
     const song = note?.start.kind === 'song' ? origin.items.recording.get(note.start.key) ?? item.songs[0] : item.songs[0]
     const id = savedId(a.query.listenerId, b?.query.listenerId ?? null, item.key)
     const albumStart = album && <>{album.observed ? profile(origin, album.observed, 'album', album.fact.title, 'album' + item.key) : <em>{album.fact.title}</em>}
-      {album.fact.year && ' (' + album.fact.year + ')'}{!album.observed && !album.songs && <span className="find-hint"> our suggestion</span>}</>
+      {album.fact.year && ' (' + album.fact.year + ')'}</>
     const songStart = song && <>the song {profile(origin, song, 'recording', songTitle(song.name), 'song' + item.key)}</>
     const starts = (note?.start.kind === 'song' ? [songStart, albumStart] : [albumStart, songStart]).filter(Boolean)
     const start = note?.start.title ?? album?.fact.title ?? (song ? songTitle(song.name) : item.artist.name)
@@ -147,7 +147,7 @@ export function Discovery({ a, b, data, overlay, left, right, state, change, pro
             {album && <p>{album.observed ? right + '’s export names ' + album.fact.title + '.'
               : album.songs ? album.fact.title + ' comes from the reference catalog. It contains ' + (album.songs === 1 ? 'a song ' : album.songs + ' songs ') + right +
                 ' played. We don’t know which release ' + right + ' heard.'
-              : album.fact.title + ' is our suggestion. We don’t know whether ' + right + ' played that release.'}</p>}
+              : right + '’s listening history doesn’t show whether they played ' + album.fact.title + '.'}</p>}
             {research && <div className="find-sources">
               <b>{!privateData && personal ? 'Fictional session notes' : 'Public sources'}</b>
               <ul>{research.sources.map(x => <li key={x.url}>

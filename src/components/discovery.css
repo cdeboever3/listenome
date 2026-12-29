@@ -12,7 +12,6 @@
 .find-list ul { margin: 0 0 14px; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,320px),1fr)); column-gap: 40px; }
 .find-list li { display: flex; justify-content: space-between; align-items: start; gap: 14px; padding-block: 10px; border-bottom: 1px solid var(--line); }
 .find-list summary { cursor: pointer; color: var(--muted); font-size: 14px; padding-block: 4px; }
-.find-hint { color: var(--muted); }
 .find-list li > button { flex: none; white-space: nowrap; }
 .find-list li > div { min-width: 0; }
 .find-artist span { color: var(--muted); font-size: 13.5px; }

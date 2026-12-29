@@ -13,6 +13,11 @@ test('research notes disclose sources offline and save the selected album across
   }] }
   lead.start = { kind: 'album', key: 'hollow-pier-2', title: 'Winter Moorings', support: 'friend_export_names_album' }
   lead.evidence = []
+  const personal = release.directions.find(d => d.friend === null)!.picks[0]
+  const record = { artist: personal.artist, name: 'Night Ferry', credit: 'Night Ferry', group: 'night-ferry-new',
+    title: 'First Crossing', year: 2020, kind: 'Album' as const }
+  personal.research!.record = record
+  personal.start = { kind: 'album', key: record.group, title: record.title, support: 'our_suggestion' }
   const server = await createServer({ configFile: false, logLevel: 'silent',
     server: { host: '127.0.0.1', port: 0, hmr: false, watch: null } })
   try {
@@ -27,8 +32,13 @@ test('research notes disclose sources offline and save the selected album across
       })
       return route.continue()
     })
-    await page.goto(origin + '?demo=1#/compare')
     const first = page.locator('.find-lead')
+    await page.goto(origin + '?demo=1#/discovery')
+    await expect(first.locator('.find-start')).toHaveText('Start with First Crossing (2020)')
+    await first.getByText('Why this pick').press('Enter')
+    await expect(first.getByText(/doesn’t show whether they played First Crossing/)).toBeVisible()
+    await page.goto(origin + '?demo=1#/compare')
+    await expect(first.locator('.find-start')).toContainText('Winter Moorings')
     await first.getByText('Why this pick').press('Enter')
     const link = first.getByRole('link', { name: 'Band interview' })
     await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
